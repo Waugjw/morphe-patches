@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import app.morphe.extension.music.patches.jam.JamMirror;
 import app.morphe.extension.music.patches.jam.QueueCommand;
@@ -176,6 +177,7 @@ public final class EnableAudioVideoSwitchPatch {
     private static final long MAX_WAIT_FOR_QUEUE_CHANGE_MILLISECONDS = 100;
 
     private static final Object queueChanged = new Object();
+    private static final AtomicLong playbackVideoRevision = new AtomicLong();
     private record DeferredFade(SwitchRequest request, Condition current, Condition ready, Runnable resume, long deadline) {}
     private static final AtomicReference<DeferredFade> waitingForFade = new AtomicReference<>();
     private static final AtomicBoolean fadeCheckPosted = new AtomicBoolean();
@@ -185,6 +187,7 @@ public final class EnableAudioVideoSwitchPatch {
 
     static {
         VideoInformation.addVideoIdListener(id -> {
+            playbackVideoRevision.incrementAndGet();
             VersionPair pair = versionPair;
             if (pair != null && !pair.has(id)) versionPair = null;
             observeNativeHandoff();
@@ -645,6 +648,95 @@ public final class EnableAudioVideoSwitchPatch {
                 source.duration(), 0, current);
     }
 
+    enum SourceFailure {
+        SOURCE_ITEM_NULL, SOURCE_OCCURRENCE_MISMATCH, SOURCE_VIDEO_ID_MISMATCH, SOURCE_OFFLINE_BLOCKED
+    }
+
+    record SourceProbe(@Nullable Object item, @Nullable Object lane, int index, int size,
+                       boolean stable, boolean occurrenceMatches, boolean videoIdMatches, boolean duplicate,
+                       @Nullable Boolean savedCopy) {
+        @Nullable SourceFailure failure() {
+            if (item == null) return SourceFailure.SOURCE_ITEM_NULL;
+            if (!occurrenceMatches || duplicate) return SourceFailure.SOURCE_OCCURRENCE_MISMATCH;
+            if (!videoIdMatches) return SourceFailure.SOURCE_VIDEO_ID_MISMATCH;
+            if (!stable) return SourceFailure.SOURCE_OCCURRENCE_MISMATCH;
+            if (Boolean.TRUE.equals(savedCopy)) return SourceFailure.SOURCE_OFFLINE_BLOCKED;
+            return null;
+        }
+
+        SourceProbe withSavedCopy(boolean saved) {
+            return new SourceProbe(item, lane, index, size, stable, occurrenceMatches, videoIdMatches, duplicate, saved);
+        }
+    }
+
+    private static SourceProbe probeSource(QueueAccess access, String id, @Nullable Object expectedItem,
+                                           Condition selectionCurrent, boolean recovering) {
+        Object lane = access.patch_atvPrimaryLane();
+        int index = access.patch_atvCurrentIndex();
+        Object[] items = access.patch_atvItems();
+        int size = items == null ? -1 : items.length;
+        Object item = index >= 0 && index < size ? items[index] : null;
+        boolean matches = (expectedItem == null || expectedItem == item) && selectionCurrent.ok();
+        boolean idMatches = item != null && id.equals(access.patch_atvVideoId(item));
+        boolean duplicate = false;
+        if (recovering && idMatches) {
+            // The index must point to the source. Other slots are inspected only to reject
+            // an ambiguous recovery after a same-ID selection could have occurred.
+            for (int slot = 0; slot < size; slot++) {
+                if (slot != index && items[slot] != null && id.equals(access.patch_atvVideoId(items[slot]))) {
+                    duplicate = true;
+                    break;
+                }
+            }
+        }
+        boolean stable = index == access.patch_atvCurrentIndex() && lane == access.patch_atvPrimaryLane();
+        return new SourceProbe(item, lane, index, size, stable, matches, idMatches, duplicate, null);
+    }
+
+    static SourceProbe resolveSource(QueueAccess access, String id, @Nullable Object expectedItem,
+                                      Condition current, Condition selectionCurrent, BooleanSupplier hasSavedCopy,
+                                      long operation, long timeoutMs) {
+        SourceProbe initial = probeSource(access, id, expectedItem, selectionCurrent, false);
+        SourceProbe resolved = initial;
+        SourceFailure failure = initial.failure();
+        if (failure != null) {
+            logSourceProbe(operation, initial, "initial", current.ok());
+            if (expectedItem == null && initial.lane() != null && initial.occurrenceMatches()
+                    && (!initial.stable() || failure == SourceFailure.SOURCE_ITEM_NULL
+                        || failure == SourceFailure.SOURCE_VIDEO_ID_MISMATCH)) {
+                SourceProbe[] latest = {initial};
+                // Reuse the existing current-track alignment budget and queue/playback notifications.
+                boolean notified = await(() -> {
+                    if (!current.ok() || access.patch_atvPrimaryLane() != initial.lane()) return true;
+                    SourceProbe probe = probeSource(access, id, null, selectionCurrent, true);
+                    if (probe.lane() != initial.lane()) return true;
+                    latest[0] = probe;
+                    return probe.failure() == null || !probe.occurrenceMatches() || probe.duplicate();
+                }, timeoutMs);
+                resolved = latest[0];
+                if (resolved.lane() != access.patch_atvPrimaryLane() || !current.ok()) {
+                    resolved = initial;
+                }
+                logSourceProbe(operation, resolved, notified ? "recheck" : "timeout", current.ok());
+            }
+        }
+        if (resolved.failure() == null && current.ok()) {
+            resolved = resolved.withSavedCopy(hasSavedCopy.getAsBoolean());
+            if (resolved.failure() != null) logSourceProbe(operation, resolved, "saved-copy", current.ok());
+        }
+        return resolved;
+    }
+
+    private static void logSourceProbe(long operation, SourceProbe probe, String phase, boolean playbackCurrent) {
+        debug(operation, () -> (probe.failure() == null ? "SOURCE_ALIGNED" : probe.failure())
+                + " phase=" + phase + " index=" + probe.index() + " size=" + probe.size()
+                + " playbackCurrent=" + playbackCurrent + " queueStable=" + probe.stable()
+                + " lanePresent=" + (probe.lane() != null) + " itemNull=" + (probe.item() == null)
+                + " occurrenceMatches=" + probe.occurrenceMatches() + " videoIdMatches=" + probe.videoIdMatches()
+                + " duplicate=" + probe.duplicate() + " savedCopy=" + probe.savedCopy()
+                + " crossfadeEnabled=" + (Settings.CROSSFADE_ENABLED.isAvailable() && Settings.CROSSFADE_ENABLED.get()));
+    }
+
     private static void performSwitch(SwitchRequest request) {
         performSwitch(request, null, null, null);
     }
@@ -655,24 +747,29 @@ public final class EnableAudioVideoSwitchPatch {
         boolean handedToPicker = false;
         try {
             QueueAccess access = capturedQueue();
-            Condition current = () -> pendingSwitch.get() == request && isCurrentTrack(source)
-                    && access == capturedQueue() && access != null && access.patch_atvLocal()
-                    && !JamMirror.active() && (selection == null || selection.source().matches(access)
-                    && (movingVersion.get() == request || selection.current(access)));
-            if (access == null || !current.ok()) return;
-            Object sourceItem = itemAt(access, access.patch_atvCurrentIndex());
-            if (sourceItem == null || expectedItem != null && sourceItem != expectedItem || !source.id().equals(access.patch_atvVideoId(sourceItem))
-                    || OfflineVideoExporter.isExportable(source.id())) {
-                debug(request.operation(), () -> "SOURCE_OCCURRENCE_UNAVAILABLE");
-                if (!(Settings.CROSSFADE_ENABLED.isAvailable() && CrossfadePatch.isTransferInProgress())) {
+            long playbackRevision = playbackVideoRevision.get();
+            Condition requestCurrent = () -> pendingSwitch.get() == request && isCurrentTrack(source)
+                    && playbackVideoRevision.get() == playbackRevision
+                    && access == capturedQueue() && access != null && access.patch_atvLocal() && !JamMirror.active();
+            if (access == null || !requestCurrent.ok()) return;
+            Condition selectionCurrent = () -> selection == null || selection.source().matches(access)
+                    && (movingVersion.get() == request || selection.current(access));
+            SourceProbe resolved = resolveSource(access, source.id(), expectedItem, requestCurrent, selectionCurrent,
+                    () -> OfflineVideoExporter.isExportable(source.id()), request.operation(),
+                    AutoSongVersionPatch.WAIT_FOR_CURRENT_TRACK_MILLISECONDS);
+            if (resolved.failure() != null || !requestCurrent.ok() || !selectionCurrent.ok()) {
+                if (requestCurrent.ok() && !(Settings.CROSSFADE_ENABLED.isAvailable()
+                        && CrossfadePatch.isTransferInProgress())) {
                     showSwitchMessage(source, "morphe_music_audio_video_switch_unavailable");
                 }
                 return;
             }
 
-            Object lane = access.patch_atvPrimaryLane();
-            Condition sameItem = () -> current.ok() && access.patch_atvPrimaryLane() == lane
+            Object sourceItem = resolved.item();
+            Condition sameItem = () -> requestCurrent.ok() && selectionCurrent.ok()
+                    && access.patch_atvPrimaryLane() == resolved.lane()
                     && itemAt(access, access.patch_atvCurrentIndex()) == sourceItem;
+            if (!sameItem.ok()) return;
             long operation = request.operation();
             long cacheTicket = request.cacheTicket();
             Context context = Utils.getContext();

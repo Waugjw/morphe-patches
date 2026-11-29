@@ -411,6 +411,102 @@ public class EnableAudioVideoSwitchPatchTest {
         }
     }
 
+    @Test
+    public void diagnosesEverySourceGuardWithCrossfadeOnAndOff() {
+        for (boolean crossfade : new boolean[]{false, true}) {
+            BooleanSetting.privateSetValue(Settings.CROSSFADE_ENABLED, crossfade);
+            try {
+                TestQueue queue = new TestQueue(Runnable::run);
+                TestQueue empty = new TestQueue(Runnable::run) {
+                    @Override public int patch_atvCurrentIndex() { return -1; }
+                    @Override public Object[] patch_atvItems() { return new Object[0]; }
+                };
+                var missing = EnableAudioVideoSwitchPatch.resolveSource(empty, AUDIO_ID, null,
+                        () -> true, () -> true, () -> { throw new AssertionError(); }, 0, 0);
+                assertEquals(EnableAudioVideoSwitchPatch.SourceFailure.SOURCE_ITEM_NULL, missing.failure());
+                assertEquals(-1, missing.index());
+                assertEquals(0, missing.size());
+
+                var changed = EnableAudioVideoSwitchPatch.resolveSource(queue, AUDIO_ID, new Object(),
+                        () -> true, () -> true, () -> { throw new AssertionError(); }, 0, 0);
+                assertEquals(EnableAudioVideoSwitchPatch.SourceFailure.SOURCE_OCCURRENCE_MISMATCH, changed.failure());
+                assertTrue(changed.videoIdMatches());
+
+                AtomicInteger reads = new AtomicInteger();
+                TestQueue changedIndex = new TestQueue(Runnable::run) {
+                    @Override public int patch_atvCurrentIndex() { return reads.getAndIncrement(); }
+                };
+                var torn = EnableAudioVideoSwitchPatch.resolveSource(changedIndex, AUDIO_ID, changedIndex.item,
+                        () -> true, () -> true, () -> { throw new AssertionError(); }, 0, 0);
+                assertEquals(EnableAudioVideoSwitchPatch.SourceFailure.SOURCE_OCCURRENCE_MISMATCH, torn.failure());
+                assertTrue(torn.videoIdMatches());
+                assertFalse(torn.stable());
+
+                var wrongId = EnableAudioVideoSwitchPatch.resolveSource(queue, VIDEO_ID, null,
+                        () -> true, () -> true, () -> { throw new AssertionError(); }, 0, 0);
+                assertEquals(EnableAudioVideoSwitchPatch.SourceFailure.SOURCE_VIDEO_ID_MISMATCH, wrongId.failure());
+                assertEquals(1, wrongId.size());
+
+                var saved = EnableAudioVideoSwitchPatch.resolveSource(queue, AUDIO_ID, queue.item,
+                        () -> true, () -> true, () -> true, 0, 0);
+                assertEquals(EnableAudioVideoSwitchPatch.SourceFailure.SOURCE_OFFLINE_BLOCKED, saved.failure());
+                assertEquals(Boolean.TRUE, saved.savedCopy());
+            } finally {
+                BooleanSetting.privateSetValue(Settings.CROSSFADE_ENABLED, false);
+            }
+        }
+    }
+
+    @Test
+    public void rechecksNativeCurrentIndexOnPublicationWithoutPickingAnotherOccurrence() throws Exception {
+        for (boolean duplicate : new boolean[]{false, true}) {
+            for (boolean cancelled : new boolean[]{false, true}) {
+                Object matching = new Object(), second = new Object(), previous = new Object();
+                AtomicInteger index = new AtomicInteger(0);
+                AtomicBoolean current = new AtomicBoolean(true);
+                CountDownLatch sampled = new CountDownLatch(1);
+                TestQueue queue = new TestQueue(Runnable::run) {
+                    @Override public int patch_atvCurrentIndex() { return index.get(); }
+                    @Override public Object[] patch_atvItems() {
+                        return duplicate ? new Object[]{previous, matching, second} : new Object[]{previous, matching};
+                    }
+                    @Override public String patch_atvVideoId(Object item) {
+                        if (item == previous) {
+                            sampled.countDown();
+                            return VIDEO_ID;
+                        }
+                        return AUDIO_ID;
+                    }
+                };
+                var task = new java.util.concurrent.FutureTask<>(() -> EnableAudioVideoSwitchPatch.resolveSource(
+                        queue, AUDIO_ID, null, current::get, () -> true, () -> false, 0, 1_000));
+                Thread worker = new Thread(task);
+                worker.setDaemon(true);
+                worker.start();
+                try {
+                    assertTrue(sampled.await(2, TimeUnit.SECONDS));
+                    if (cancelled) current.set(false);
+                    index.set(1);
+                    EnableAudioVideoSwitchPatch.signalPlaybackChange();
+                    var result = task.get(2, TimeUnit.SECONDS);
+                    if (cancelled) {
+                        assertEquals(EnableAudioVideoSwitchPatch.SourceFailure.SOURCE_VIDEO_ID_MISMATCH, result.failure());
+                    } else if (duplicate) {
+                        assertEquals(EnableAudioVideoSwitchPatch.SourceFailure.SOURCE_OCCURRENCE_MISMATCH, result.failure());
+                        assertTrue(result.duplicate());
+                    } else {
+                        org.junit.Assert.assertNull(result.failure());
+                        assertSame(matching, result.item());
+                        assertEquals(1, result.index());
+                    }
+                    assertEquals(0, queue.enqueued);
+                } finally {
+                    worker.interrupt();
+                }
+            }
+        }
+    }
+
     private static final class TestPill extends View {
         float alpha;
 

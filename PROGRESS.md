@@ -576,3 +576,17 @@ Base `96bdb59f5a8af7cf670dd9712fb22bc9e3a0c381` trên `smart-av-switch/phase-4-s
 
 **Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Final.mpp` (19.984.719 byte, tăng 12.846 byte so với P8).
 **SHA-256** `4d463baf837573d1772489ce019ae702e62281402e547f709bf10502b1edc7ec`.
+
+## P9 Hotfix — SOURCE_OCCURRENCE_UNAVAILABLE
+
+Base `2a8019eba35acf869df7cfb495c0e09b5d7f8f43`. Hai dòng log từ điện thoại chỉ có lý do tổng hợp, kể cả khi Crossfade tắt. Chúng chưa xác định được điều kiện thực tế đã chặn op 16 và op 17.
+
+- **QueueAccess trên YTM 9.30.53**. Bridge trong `Lnzi;` dùng đúng storage `Lbais;` của manager. `patch_atvCurrentIndex` gọi `Lbais.a()` → `Lbaio.gc()`. Getter stock `Lbais.j()` cũng dùng `gc()` và đọc item qua `Lbaio.P(0, index)`. `patch_atvItems` đọc `Lbais.p(0)` rồi chuyển snapshot lane 0 sang mảng. `patch_atvPrimaryLane` gọi `Lbais.d(0)`. `patch_atvVideoId` gọi `Lbajo.t()`. Triển khai `Lnpz.t()` trả ID từ playback endpoint hoặc từ trường ID của renderer. ABI index/lane khớp với getter stock. Việc constructor đăng ký manager được xác nhận trong DEX. Log cũ thiếu dữ liệu để xác nhận instance nào đang giữ queue trên điện thoại.
+- **Bất đồng bộ có thể tái hiện trên host**. Index phía local là trường được đọc trong `Lbaie.gc()`, danh sách và model playback được đọc/cập nhật qua đường riêng. Fixture giữ playback A khi native index còn trỏ B, sau đó phát tín hiệu index chuyển tới A. Điều kiện P9 cũ từ chối ngay ở mẫu đầu, hotfix đợi và kiểm tra lại trong ngân sách 1.000 ms hiện có của AutoSongVersion. Chỉ chờ với yêu cầu chưa ràng buộc item khi thiếu item, ID chưa khớp hoặc index/lane đổi ngay trong lúc đọc mẫu. Phải giữ đúng queue/lane, video playback và thế hệ quan sát. Recheck chỉ dùng index native, từ chối phục hồi nếu có thêm bản trùng ID. Yêu cầu đã ràng buộc item tiếp tục đòi đúng danh tính.
+- **Điều kiện bản tải**. `OfflineVideoExporter.isExportable` truy vấn bản đã lưu đủ trong cơ sở dữ liệu, kể cả theo tài khoản khác. Trong DEX, `patch_atvLocal` đối chiếu enum LOCAL/REMOTE của queue. Cả hai tín hiệu đều không xác định nguồn stream đang phát. Giữ guard hiện có khi chưa xác minh được tín hiệu playback offline đủ tin cậy. `SOURCE_OFFLINE_BLOCKED` cùng `savedCopy=true` chỉ xác nhận guard bản tải đã chặn thao tác. Bài có bản tải vẫn có thể được phát trực tuyến.
+- **Chẩn đoán**. Debug Log tách `SOURCE_ITEM_NULL`, `SOURCE_OCCURRENCE_MISMATCH`, `SOURCE_VIDEO_ID_MISMATCH` và `SOURCE_OFFLINE_BLOCKED`. Log có phase, index, size, trạng thái playback/queue, lane, kết quả occurrence/ID, bản trùng và cờ Crossfade. `savedCopy=null` nghĩa là DB chưa được kiểm tra ở mẫu đó. `SOURCE_ALIGNED` xác nhận đồng bộ hàng chờ ở bước recheck. Không ghi ID bài hát hoặc dữ liệu xác thực trong các dòng mới.
+
+**Kiểm thử**. 87/87 ca JVM và patcher đã qua cùng 2/2 ca SQLite host và 241.803 chuỗi tài nguyên. Fixture kiểm tra bốn mã lỗi với cài đặt Crossfade bật/tắt, snapshot đổi index ngay trong lúc đọc, chuyển index sau tín hiệu, hủy khi nguồn mất hiệu lực và từ chối bản trùng. Bundle qua ART Android 13 trên YTM 9.15.51, 9.30.53, 9.47.51 và 9.47.52. YTM 9.30.53 qua với cấu hình 63 và 64 patch, với SDK dexdump/D8 và ART Android 14–15 bổ sung cho cấu hình 63 patch. DEX queue bridge của 9.30.53 giống bản P9. Chưa kiểm thử trên điện thoại và chưa xác nhận nguyên nhân hai lần lỗi đã báo.
+
+**Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Final-Hotfix.mpp` (19.988.037 byte).
+**SHA-256** `0a2b71299796a8f4a2a06c56eca3b150d77c62afc931d5f7cb9b02a47d936dea`.

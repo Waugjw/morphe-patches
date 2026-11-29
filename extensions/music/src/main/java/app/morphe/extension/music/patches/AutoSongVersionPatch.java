@@ -124,7 +124,7 @@ public final class AutoSongVersionPatch {
     private static final int RECENT_ALBUMS_TO_SEARCH = 5;
 
     private static final long MAX_HOLD_MILLISECONDS = 1_500;
-    private static final long WAIT_FOR_CURRENT_TRACK_MILLISECONDS = 1_000;
+    static final long WAIT_FOR_CURRENT_TRACK_MILLISECONDS = 1_000;
     private static final long WAIT_FOR_INSERT_MILLISECONDS = 4_000;
     private static final long WAIT_FOR_MOVE_MILLISECONDS = 1_500;
     private static final int TRACKS_TO_LOOK_AHEAD = 15;
