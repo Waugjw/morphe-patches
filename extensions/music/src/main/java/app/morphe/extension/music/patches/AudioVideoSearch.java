@@ -42,7 +42,7 @@ final class AudioVideoSearch {
     enum Direction { VIDEO, AUDIO }
 
     enum Status {
-        FOUND, NO_MATCH, PARTIAL_NO_MATCH, UNPLAYABLE, NETWORK_ERROR, HTTP_ERROR,
+        FOUND, NO_MATCH, PARTIAL_NO_MATCH, UNPLAYABLE, NETWORK_ERROR, HTTP_ERROR, CLIENT_ERROR,
         RESPONSE_TOO_LARGE, INVALID_JSON, SCHEMA_ERROR, TIMEOUT,
         METADATA_MISSING, BUDGET_EXHAUSTED, CANCELLED
     }
@@ -86,6 +86,10 @@ final class AudioVideoSearch {
         List<Recording> search(Source source, String query, Direction direction) throws IOException, JSONException;
         Playback playback(String videoId, boolean source) throws IOException, JSONException;
 
+        default Playback cachedPlayback(String videoId) throws IOException, JSONException {
+            return playback(videoId, false);
+        }
+
         default int verificationSlots() {
             return 4;
         }
@@ -117,6 +121,10 @@ final class AudioVideoSearch {
                     + "|radio\\s+edit|remaster(?:ed)?|demo|rework|version)\\b"
                     + "|翻唱|重混|混音|现场|現場|演唱会|演唱會|伴奏|纯音乐|純音樂|加速|减速|減速|慢速|加长|加長"
                     + "|カバー|ライブ|アコースティック|カラオケ|インスト|커버|라이브|어쿠스틱|가라오케"
+                    + "|リミックス|리믹스|ريمكس|ريميكس|รีมิกซ์|ремикс|remistura"
+                    + "|คัฟเวอร์|кавер|c[oó]ver|نسخة غنائية|trình diễn trực tiếp|прямой эфир|আনপ্লাগড"
+                    + "|สด|حفلة مباشرة|مباشر|akustik|акустика|أكوستيك|อะคูสติก|nhạc không lời"
+                    + "|инструментал|بدون غناء|บรรเลง|リマスター|리마스터|ремастер|إعادة الماستر|มาสเตอร์ใหม่"
                     + "|女生版|男生版|女声版|男声版|女聲版|男聲版",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final Pattern NOT_MV = Pattern.compile(
@@ -134,7 +142,7 @@ final class AudioVideoSearch {
             "[\\[(【]\\s*" + NOTES + "\\s*[\\])】]");
     private static final Pattern TITLE_NOTE_EDGE = Pattern.compile(
             "^" + NOTES + "\\s*[:|：-]\\s*|(?:\\s+|[|/·—–]\\s*)" + NOTES + "$");
-    private static final Pattern BILINGUAL_SEPARATOR = Pattern.compile("\\s*[|/·—–]\\s*|\\s+-\\s+");
+    private static final Pattern BILINGUAL_SEPARATOR = Pattern.compile("\\s*(?:\\|{1,2}|/|·)\\s*");
     private static final Pattern BILINGUAL_BRACKETS = Pattern.compile("(.+?)\\s*[\\[(【]([^\\[()\\]【】]+)[\\])】]$");
     private static final Pattern LANGUAGE_BOUNDARY = Pattern.compile("\\s*\\|{1,2}\\s*");
     private static final Pattern ARTIST_BOUNDARY = Pattern.compile("\\s+[-–—]\\s+");
@@ -166,6 +174,7 @@ final class AudioVideoSearch {
     private final UnaryOperator<String> romanizeTitle;
     private final EnumSet<Status> failures = EnumSet.noneOf(Status.class);
     private int candidateChecks;
+    private final Map<String, Playback> playbackResults = new LinkedHashMap<>();
     private int successfulSearches;
     @Nullable private Recording nativeSource;
     private final Map<String, String> discoveredBy = new LinkedHashMap<>();
@@ -175,7 +184,7 @@ final class AudioVideoSearch {
     }
 
     AudioVideoSearch(Catalog catalog, EnableAudioVideoSwitchPatch.Condition current, long operation) {
-        this(catalog, current, operation, CharactersConverter::toSimplified, HanReading::read);
+        this(catalog, current, operation, CharactersConverter::toSimplified, TitleReading::read);
     }
 
     AudioVideoSearch(Catalog catalog, EnableAudioVideoSwitchPatch.Condition current, long operation,
@@ -190,31 +199,29 @@ final class AudioVideoSearch {
     @Nullable
     SmartVideoCache.Mapping revalidateCache(Direction direction, List<SmartVideoCache.Mapping> rows,
                                             Consumer<SmartVideoCache.Mapping> invalidate) {
-        for (SmartVideoCache.Mapping pair : rows) {
-            String id = pair.target(direction);
-            Playback answer = playback(id, false);
-            // Generic unplayable, transport failures and partial metadata do not invalidate a link.
-            if (answer == null || !answer.playable() || answer.metadata() == null) continue;
-            Recording actual = answer.metadata();
-            if (!id.equals(actual.id()) || !isMusicType(actual.type())) continue;
-            boolean wrongDirection = (direction == Direction.AUDIO) != AUDIO_TYPE.equals(actual.type());
-            if (wrongDirection || hasConflictingArtistId(actual, pair.artistId())) {
-                invalidate.accept(pair);
-                continue;
-            }
-            Recording original = new Recording(id, pair.title(), List.of(new Artist(pair.artist(), pair.artistId())),
-                    "", "", "", "", false, "", pair.audioMs(), true);
-            boolean title = titlesAgree(original, actual)
-                    || containsNamedTitlePair(pair.title(), pair.artist(), cleanDisplayTitle(actual.title()));
-            if (!title || !versionsAgree(original, actual) || identities(actual).size() != 1
-                    || !hasDirectArtist(actual, new Artist(pair.artist(), pair.artistId()))) continue;
-            boolean mv = "verified_player_mv".equals(pair.evidence())
-                    && (direction == Direction.AUDIO || officialMvSource(actual));
-            if (actual.durationMs() <= 0 || !mv && !closeDuration(
-                    direction == Direction.AUDIO ? pair.videoMs() : pair.audioMs(), actual.durationMs(), true)) continue;
-            return current.ok() ? pair : null;
+        if (rows.isEmpty()) return null;
+        SmartVideoCache.Mapping pair = rows.get(0);
+        String id = pair.target(direction);
+        Playback answer = playback(id, false, true);
+        // Transport failures, a denied request and partial metadata leave the mapping intact.
+        if (answer == null || !answer.playable() || answer.metadata() == null) return null;
+        Recording actual = answer.metadata();
+        if (!id.equals(actual.id()) || !isMusicType(actual.type())) return null;
+        boolean wrongDirection = (direction == Direction.AUDIO) != AUDIO_TYPE.equals(actual.type());
+        if (wrongDirection || hasConflictingArtistId(actual, pair.artistId())) {
+            invalidate.accept(pair);
+            return null;
         }
-        return null;
+        Recording original = new Recording(id, pair.title(), List.of(new Artist(pair.artist(), pair.artistId())),
+                "", "", "", "", false, "", pair.audioMs(), true);
+        boolean title = titlesAgree(original, actual)
+                || containsNamedTitlePair(pair.title(), pair.artist(), cleanDisplayTitle(actual.title()));
+        if (!title || !versionsAgree(original, actual) || identities(actual).size() != 1
+                || !hasDirectArtist(actual, new Artist(pair.artist(), pair.artistId()))) return null;
+        boolean mv = "verified_player_mv".equals(pair.evidence())
+                && (direction == Direction.AUDIO || officialMvSource(actual));
+        return current.ok() && actual.durationMs() > 0 && (mv || closeDuration(
+                direction == Direction.AUDIO ? pair.videoMs() : pair.audioMs(), actual.durationMs(), true)) ? pair : null;
     }
 
     Result find(String id, String type, long durationMs, Direction direction, @Nullable String cachedId) {
@@ -330,11 +337,11 @@ final class AudioVideoSearch {
         int slots = Math.min(MAX_PLAYBACK_CHECKS, catalog.verificationSlots());
         for (Match match : matches) {
             if (!current.ok()) return failure();
-            if (candidateChecks >= slots) {
-                failures.add(Status.BUDGET_EXHAUSTED);
-                break;
-            }
             if (!checked.add(match.recording().id())) continue;
+            if (!playbackResults.containsKey(match.recording().id()) && candidateChecks >= slots) {
+                failures.add(Status.BUDGET_EXHAUSTED);
+                continue;
+            }
             best = prefer(best, verify(source, direction, match, nativeIds.contains(match.recording().id())));
             if (best != null && best.tier() == 3) break;
         }
@@ -347,7 +354,15 @@ final class AudioVideoSearch {
 
     private static Recording enrichSource(Recording source, Recording evidence) {
         if (contradicts(source, evidence)) return source;
-        return source.withFallback(evidence);
+        Recording merged = source.withFallback(evidence);
+        if (source.artists().size() == 1 && source.artists().get(0).channelId().isEmpty()
+                && !evidence.artists().isEmpty() && artistsAgree(source, evidence)) {
+            // A matching structured credit can add IDs; a publisher never replaces the player credit.
+            return new Recording(merged.id(), merged.title(), evidence.artists(), merged.album(), merged.albumId(),
+                    merged.channel(), merged.channelId(), merged.verifiedChannel(), merged.type(),
+                    merged.durationMs(), merged.musicCategory());
+        }
+        return merged;
     }
 
     @Nullable
@@ -365,6 +380,9 @@ final class AudioVideoSearch {
             return reject(advertised, "missing matching player metadata");
         }
         EnableAudioVideoSwitchPatch.debug(operation, () -> "player verified " + describe(actual));
+        if (nativeLink && contradicts(source, actual)) {
+            return reject(actual, "native counterpart conflicts with current recording");
+        }
         boolean hinted = !nativeLink && !titlesAgree(source, advertised) && titleHint(source, advertised);
         // A decorated PLAYER title needs both a complete title/artist pair and independent credits
         // from PLAYER itself. Search credits and transliteration alone cannot confirm it.
@@ -446,7 +464,13 @@ final class AudioVideoSearch {
 
     @Nullable
     private Playback playback(String id, boolean source) {
+        return playback(id, source, false);
+    }
+
+    @Nullable
+    private Playback playback(String id, boolean source, boolean cache) {
         if (!current.ok()) return null;
+        if (playbackResults.containsKey(id)) return playbackResults.get(id);
         if (!source) {
             if (candidateChecks == MAX_PLAYBACK_CHECKS) {
                 failures.add(Status.BUDGET_EXHAUSTED);
@@ -456,9 +480,12 @@ final class AudioVideoSearch {
         }
         EnableAudioVideoSwitchPatch.debug(operation, () -> (source ? "source" : "candidate") + " PLAYER start id=" + id);
         try {
-            return catalog.playback(id, source);
+            Playback answer = cache ? catalog.cachedPlayback(id) : catalog.playback(id, source);
+            playbackResults.put(id, answer);
+            return answer;
         } catch (IOException | JSONException ex) {
-            recordFailure(source ? "source PLAYER" : "candidate PLAYER", ex);
+            playbackResults.put(id, null);
+            recordFailure(cache ? "cache PLAYER" : source ? "source PLAYER" : "candidate PLAYER", ex);
         }
         return null;
     }
@@ -487,7 +514,7 @@ final class AudioVideoSearch {
             return new Result(!failures.isEmpty() ? Status.PARTIAL_NO_MATCH : Status.NO_MATCH, null);
         }
         for (Status status : List.of(Status.METADATA_MISSING, Status.TIMEOUT, Status.HTTP_ERROR, Status.RESPONSE_TOO_LARGE,
-                Status.INVALID_JSON, Status.SCHEMA_ERROR, Status.NETWORK_ERROR)) {
+                Status.INVALID_JSON, Status.SCHEMA_ERROR, Status.CLIENT_ERROR, Status.NETWORK_ERROR)) {
             if (failures.contains(status)) return new Result(status, null);
         }
         return new Result(Status.NO_MATCH, null);
@@ -543,7 +570,7 @@ final class AudioVideoSearch {
             return new Assessment(null, "recording version differs", artist);
         }
         boolean hinted = bothTitles && !title && !confirmed && !nativeLink && titleHint(source, candidate);
-        if (bothTitles && !nativeLink && !title && !hinted) {
+        if (bothTitles && !title && !hinted) {
             return new Assessment(null, "title differs", artist);
         }
         if (artist == ArtistEvidence.CONFLICT) {
@@ -685,33 +712,40 @@ final class AudioVideoSearch {
         List<String> variants = new ArrayList<>();
         variants.add(cleaned);
         String[] bilingual = BILINGUAL_SEPARATOR.split(cleaned, 3);
-        if (bilingual.length == 2 && hasHan(bilingual[0]) != hasHan(bilingual[1])
-                && LATIN.matcher(hasHan(bilingual[0]) ? bilingual[1] : bilingual[0]).find()) {
+        if (bilingual.length == 2 && differentScripts(bilingual[0], bilingual[1])) {
             variants.add(bilingual[0]);
             variants.add(bilingual[1]);
         }
         Matcher bracketed = BILINGUAL_BRACKETS.matcher(cleaned);
-        if (bracketed.matches() && hasHan(bracketed.group(1)) != hasHan(bracketed.group(2))
-                && LATIN.matcher(hasHan(bracketed.group(1)) ? bracketed.group(2) : bracketed.group(1)).find()) {
+        if (bracketed.matches() && differentScripts(bracketed.group(1), bracketed.group(2))) {
             variants.add(bracketed.group(1));
             variants.add(bracketed.group(2));
         }
 
         boolean hanReference = hasHan(reference);
+        String referenceKey = compactKey(reference);
+        String reading = null;
+        boolean readReference = false;
         for (String variant : variants) {
             String comparable = compactKey(variant);
             if (comparable.isEmpty()) continue;
-            if (compactKey(reference).equals(comparable)) return true;
-            if (hanReference && hasHan(variant)) {
-                if (compactKey(simplifyTitle.apply(reference)).equals(compactKey(simplifyTitle.apply(variant)))) {
-                    return true;
-                }
-            } else if (hanReference && LATIN.matcher(variant).find()) {
-                // Compare the entire reading. Subtitles or lyric fragments cannot match by substring.
-                String reading = romanizeTitle.apply(reference);
-                if (reading != null && !hasHan(reading) && compactLatin(reading).equals(compactLatin(variant))) {
-                    return true;
-                }
+            if (referenceKey.equals(comparable) || compactLatin(reference).equals(compactLatin(variant))) return true;
+            if (hanReference && hasHan(variant)
+                    && compactKey(simplifyTitle.apply(reference)).equals(compactKey(simplifyTitle.apply(variant)))) {
+                return true;
+            }
+            if (!readReference) {
+                reading = romanizeTitle.apply(reference);
+                readReference = true;
+            }
+            String otherReading = romanizeTitle.apply(variant);
+            if (reading != null && otherReading != null && !compactLatin(reading).isEmpty()
+                    && compactLatin(reading).equals(compactLatin(otherReading))) return true;
+            if (reading != null && LATIN.matcher(variant).find()
+                    && !compactLatin(reading).isEmpty() && compactLatin(reading).equals(compactLatin(variant))) return true;
+            if (otherReading != null && LATIN.matcher(reference).find()
+                    && !compactLatin(otherReading).isEmpty() && compactLatin(otherReading).equals(compactLatin(reference))) {
+                return true;
             }
         }
         return false;
@@ -748,6 +782,19 @@ final class AudioVideoSearch {
         return name.equals(first) && title.equals(second) || title.equals(first) && name.equals(second);
     }
 
+    private static boolean differentScripts(String first, String second) {
+        Character.UnicodeScript left = primaryScript(first);
+        Character.UnicodeScript right = primaryScript(second);
+        return left != null && right != null && left != right;
+    }
+
+    @Nullable
+    private static Character.UnicodeScript primaryScript(String value) {
+        return value.codePoints().filter(Character::isLetter)
+                .mapToObj(Character.UnicodeScript::of)
+                .filter(script -> script != Character.UnicodeScript.COMMON).findFirst().orElse(null);
+    }
+
     private static boolean hasHan(String text) {
         return HAN.matcher(text).find();
     }
@@ -760,13 +807,13 @@ final class AudioVideoSearch {
         return compactKey(DIACRITICS.matcher(Normalizer.normalize(text, Normalizer.Form.NFD)).replaceAll(""));
     }
 
-    private static final class HanReading {
+    private static final class TitleReading {
         @Nullable private static final Transliterator READER = create();
 
         @Nullable
         private static Transliterator create() {
             try {
-                return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? Transliterator.getInstance("Han-Latin") : null;
+                return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? Transliterator.getInstance("Any-Latin") : null;
             } catch (RuntimeException ex) {
                 return null;
             }
@@ -785,7 +832,17 @@ final class AudioVideoSearch {
     private static Set<String> versionTags(Recording item) {
         Set<String> versions = new HashSet<>();
         Matcher matches = VERSION.matcher(fold(baseTitle(item)));
-        while (matches.find()) versions.add(key(matches.group()));
+        while (matches.find()) versions.add(switch (key(matches.group())) {
+            case "重混", "混音", "リミックス", "리믹스", "ريمكس", "ريميكس", "รีมิกซ์", "ремикс", "remistura" -> "remix";
+            case "翻唱", "カバー", "커버", "คัฟเวอร์", "кавер", "cóver", "نسخة غنائية" -> "cover";
+            case "现场", "現場", "演唱会", "演唱會", "ライブ", "라이브", "สด", "حفلة مباشرة",
+                    "مباشر", "trình diễn trực tiếp", "прямой эфир" -> "live";
+            case "アコースティック", "어쿠스틱", "akustik", "акустика", "أكوستيك", "อะคูสติก", "আনপ্লাগড" -> "acoustic";
+            case "伴奏", "纯音乐", "純音樂", "インスト", "nhạc không lời", "инструментал", "بدون غناء", "บรรเลง" -> "instrumental";
+            case "カラオケ", "가라오케" -> "karaoke";
+            case "remastered", "リマスター", "리마스터", "ремастер", "إعادة الماستر", "มาสเตอร์ใหม่" -> "remaster";
+            default -> key(matches.group());
+        });
         return versions;
     }
 

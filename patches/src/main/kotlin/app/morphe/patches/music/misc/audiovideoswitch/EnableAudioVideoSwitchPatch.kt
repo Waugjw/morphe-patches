@@ -8,8 +8,13 @@
 package app.morphe.patches.music.misc.audiovideoswitch
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
+import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.getMutableMethod
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
+import app.morphe.patches.music.misc.mediasession.addSetMetadataWithSessionHook
+import app.morphe.patches.music.misc.mediasession.addSetPlaybackStateWithSessionHook
+import app.morphe.patches.music.misc.mediasession.mediaSessionHookPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.misc.settings.settingsPatch
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
@@ -36,6 +41,7 @@ val enableAudioVideoSwitchPatch = patch(
         sharedExtensionPatch,
         settingsPatch,
         musicVideoInformationPatch,
+        mediaSessionHookPatch,
         musicPlayerResponseMethodHookPatch,
     )
 
@@ -54,6 +60,27 @@ val enableAudioVideoSwitchPatch = patch(
                 )
             )
         )
+
+        val playback = "Lapp/morphe/extension/music/patches/AudioVideoSwitchPlayback;"
+        val mediaSession = "Landroid/media/session/MediaSession;"
+        addSetMetadataWithSessionHook("$playback->metadata(${mediaSession}Landroid/media/MediaMetadata;)V")
+        addSetPlaybackStateWithSessionHook("$playback->playback(${mediaSession}Landroid/media/session/PlaybackState;)V")
+
+        // Platform transport commands invalidate a pending seek/state correction.
+        val transportCommands = mapOf(
+            "onPlay" to emptyList(), "onPause" to emptyList(), "onSeekTo" to listOf("J"),
+            "onSkipToPrevious" to emptyList(), "onSkipToQueueItem" to listOf("J"),
+        )
+        classDefByOrNull { owner ->
+            owner.superclass == "Landroid/media/session/MediaSession\$Callback;" &&
+                transportCommands.all { (name, params) ->
+                    owner.methods.any { it.name == name && it.parameterTypes == params && it.returnType == "V" }
+                }
+        }?.methods?.forEach { command ->
+            if (transportCommands[command.name] == command.parameterTypes && command.returnType == "V") {
+                command.getMutableMethod().addInstruction(0, "invoke-static {}, $playback->transportChanged()V")
+            }
+        }
 
         installAudioVideoPillHook(EXTENSION_CLASS)
 

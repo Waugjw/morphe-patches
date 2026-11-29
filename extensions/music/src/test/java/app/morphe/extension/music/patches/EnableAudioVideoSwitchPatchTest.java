@@ -124,6 +124,59 @@ public class EnableAudioVideoSwitchPatchTest {
     }
 
     @Test
+    public void crossfadeSuspendsOnlyForSwitchAndActualVideo() {
+        boolean preference = Settings.CROSSFADE_ENABLED.get();
+        VideoInformation.setVideoId(AUDIO_ID);
+        assertFalse(CrossfadePatch.smartSwitchSuspended());
+        CrossfadePatch.startSmartSwitch(AUDIO_ID, VIDEO_ID);
+        assertTrue(CrossfadePatch.smartSwitchSuspended());
+        CrossfadePatch.finishSmartSwitch(AUDIO_ID, VIDEO_ID, false);
+        assertFalse(CrossfadePatch.smartSwitchSuspended());
+
+        CrossfadePatch.startSmartSwitch(AUDIO_ID, VIDEO_ID);
+        VideoInformation.setVideoId(VIDEO_ID);
+        CrossfadePatch.finishSmartSwitch(AUDIO_ID, VIDEO_ID, true);
+        assertTrue(CrossfadePatch.smartSwitchSuspended());
+        VideoInformation.setVideoId(AUDIO_ID);
+        CrossfadePatch.onSmartTrack(AUDIO_ID, true);
+        assertFalse(CrossfadePatch.smartSwitchSuspended());
+        assertEquals(preference, Settings.CROSSFADE_ENABLED.get());
+    }
+
+    @Test
+    public void autoSongVersionProtectsNativeManualVideoUntilTrackChanges() {
+        VideoInformation.setVideoId(AUDIO_ID);
+        EnableAudioVideoSwitchPatch.setCurrentTrack(AUDIO_ID, EnableAudioVideoSwitchPatch.AUDIO_TYPE);
+        assertFalse(EnableAudioVideoSwitchPatch.handlePillClick(null, true, true, true));
+        VideoInformation.setVideoId(VIDEO_ID);
+        EnableAudioVideoSwitchPatch.setCurrentTrack(VIDEO_ID, EnableAudioVideoSwitchPatch.VIDEO_TYPE);
+        assertTrue(AutoSongVersionPatch.protectsManualChoice(VIDEO_ID));
+        VideoInformation.setVideoId(AUDIO_ID);
+        assertFalse(AutoSongVersionPatch.protectsManualChoice(VIDEO_ID));
+    }
+
+    @Test
+    public void playbackSyncHandlesBothOffsetsAndNeverSeeksPastTheEnd() {
+        assertEquals(42_000, AudioVideoSwitchPlayback.targetPosition(30_000, 12_000L, 80_000));
+        assertEquals(30_000, AudioVideoSwitchPlayback.targetPosition(42_000, -12_000L, 60_000));
+        assertEquals(42_000, AudioVideoSwitchPlayback.targetPosition(42_000, null, 60_000));
+        assertEquals(39_500, AudioVideoSwitchPlayback.targetPosition(49_000, null, 40_000));
+        assertEquals(0, AudioVideoSwitchPlayback.targetPosition(5_000, -12_000L, 60_000));
+        assertEquals(-1, AudioVideoSwitchPlayback.targetPosition(30_000, null, 0));
+    }
+
+    @Test
+    public void playbackSyncOnlyCorrectsAnObservedStateMismatch() {
+        int paused = android.media.session.PlaybackState.STATE_PAUSED;
+        int playing = android.media.session.PlaybackState.STATE_PLAYING;
+        int none = android.media.session.PlaybackState.STATE_NONE;
+        assertEquals(none, AudioVideoSwitchPlayback.playbackCorrection(paused, paused));
+        assertEquals(none, AudioVideoSwitchPlayback.playbackCorrection(playing, playing));
+        assertEquals(paused, AudioVideoSwitchPlayback.playbackCorrection(paused, playing));
+        assertEquals(playing, AudioVideoSwitchPlayback.playbackCorrection(playing, paused));
+    }
+
+    @Test
     public void rejectsUnplayableMismatchedAndLiveTargetResponses() throws Exception {
         JSONObject status = new JSONObject().put("status", "OK");
         JSONObject details = new JSONObject().put("videoId", VIDEO_ID);
@@ -190,7 +243,7 @@ public class EnableAudioVideoSwitchPatchTest {
             task.run();
         });
         assertFalse(EnableAudioVideoSwitchPatch.switchInQueue(
-                new ContextWrapper(null), queue, AUDIO_ID, VIDEO_ID, queue.item, current::get));
+                new ContextWrapper(null), queue, AUDIO_ID, VIDEO_ID, queue.item, current::get, null));
         assertEquals(0, queue.enqueued);
     }
 
@@ -199,7 +252,7 @@ public class EnableAudioVideoSwitchPatchTest {
         TestQueue queue = new TestQueue(Runnable::run);
         Object previousOccurrence = new Object();
         assertFalse(EnableAudioVideoSwitchPatch.switchInQueue(
-                new ContextWrapper(null), queue, AUDIO_ID, VIDEO_ID, previousOccurrence, () -> true));
+                new ContextWrapper(null), queue, AUDIO_ID, VIDEO_ID, previousOccurrence, () -> true, null));
         assertEquals(0, queue.enqueued);
     }
 

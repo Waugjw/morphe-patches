@@ -7,24 +7,35 @@ package app.morphe.extension.music.patches;
 
 import androidx.annotation.Nullable;
 
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import com.google.gson.stream.MalformedJsonException;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
+import java.io.FilterInputStream;
+import java.io.FilterReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.nio.charset.CharacterCodingException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 
@@ -47,8 +58,20 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
             + " (Linux; U; Android 14)";
     private static final int MAX_MUSIC_RESULTS = 12;
     private static final int MAX_BODY_BYTES = 1_048_576;
-    // Only the Android Music search response contains the larger discovery payload.
-    private static final int MAX_MORPHE_SEARCH_BYTES = 2 * MAX_BODY_BYTES;
+    // Limit bytes processed, independently of the small projection retained in memory.
+    static final int MAX_MORPHE_SCAN_BYTES = 8 * MAX_BODY_BYTES;
+    private static final int MAX_MORPHE_DEPTH = 32;
+    private static final int MAX_PROJECTED_NODES = 2_000;
+    private static final int MAX_TOKEN_CHARS = 2_048;
+    private static final int MAX_RETAINED_CHARS = 48 * 1_024;
+    private static final Set<String> MORPHE_FIELDS = Set.of(
+            "flexColumns", "fixedColumns", "musicResponsiveListItemFlexColumnRenderer",
+            "musicResponsiveListItemFixedColumnRenderer", "text", "simpleText", "runs", "navigationEndpoint",
+            "watchEndpoint", "playlistItemData", "videoId", "overlay", "musicItemThumbnailOverlayRenderer",
+            "content", "musicPlayButtonRenderer", "playNavigationEndpoint", "title", "subtitle", "onTap",
+            "thumbnailOverlay", "browseEndpoint", "browseId", "browseEndpointContextSupportedConfigs",
+            "browseEndpointContextMusicConfig", "pageType", "watchEndpointMusicSupportedConfigs",
+            "watchEndpointMusicConfig", "musicVideoType");
     private static final int MAX_REQUESTS = 8;
     private static final int MAX_DEPTH = 22;
     private static final int CONNECT_TIMEOUT_MS = 1_500;
@@ -178,23 +201,77 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
 
     @Override
     public Playback playback(String videoId, boolean source) throws IOException, JSONException {
+        return requestPlayback(videoId, source ? "SOURCE_PLAYER" : "PLAYER");
+    }
+
+    @Override
+    public Playback cachedPlayback(String videoId) throws IOException, JSONException {
+        return requestPlayback(videoId, "CACHE_PLAYER");
+    }
+
+    private Playback requestPlayback(String videoId, String stage) throws IOException, JSONException {
         JSONObject response = request(INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY, Client.ANDROID_MUSIC,
-                new JSONObject().put("videoId", videoId), source ? "SOURCE_PLAYER" : "PLAYER", source);
+                new JSONObject().put("videoId", videoId), stage, "SOURCE_PLAYER".equals(stage));
+        return parsePlayback(response, videoId, operation);
+    }
+
+    static Playback parsePlayback(JSONObject response, String videoId, long operation) throws RequestFailure {
         JSONObject status = response.optJSONObject("playabilityStatus");
-        JSONObject details = response.optJSONObject("videoDetails");
-        Recording recording = null;
-        if (details != null && videoId.equals(details.optString("videoId"))) {
-            JSONObject micro = child(child(response, "microformat"), "playerMicroformatRenderer");
-            long seconds = details.optLong("lengthSeconds", 0);
-            recording = new Recording(videoId, details.optString("title"), List.of(), "", "",
-                    details.optString("author"), details.optString("channelId"), false,
-                    knownType(details.optString("musicVideoType")), playbackDuration(response, seconds),
-                    micro != null && "Music".equalsIgnoreCase(micro.optString("category")));
+        String value = status == null ? "" : status.optString("status", "");
+        String code = switch (value) {
+            case "OK", "ERROR", "UNPLAYABLE", "LOGIN_REQUIRED", "AGE_CHECK_REQUIRED",
+                    "CONTENT_CHECK_REQUIRED", "LIVE_STREAM_OFFLINE" -> value;
+            default -> "UNKNOWN";
+        };
+        String reason = playbackReason(status);
+        EnableAudioVideoSwitchPatch.debug(operation, () -> "PLAYER id=" + videoId
+                + " playabilityStatus=" + code + " reason=" + reason);
+        switch (code) {
+            case "OK" -> { }
+            case "LOGIN_REQUIRED", "AGE_CHECK_REQUIRED", "CONTENT_CHECK_REQUIRED", "LIVE_STREAM_OFFLINE", "UNPLAYABLE" -> {
+                if ("client_unsupported".equals(reason) || "embedding_denied".equals(reason)) {
+                    throw new RequestFailure(Status.CLIENT_ERROR);
+                }
+                return new Playback(false, null);
+            }
+            case "ERROR" -> throw new RequestFailure("unavailable".equals(reason)
+                    || "private".equals(reason) || "region_denied".equals(reason)
+                    ? Status.UNPLAYABLE : Status.CLIENT_ERROR);
+            default -> throw new RequestFailure(Status.SCHEMA_ERROR);
         }
-        if ("OK".equals(status.optString("status")) && recording == null) {
+
+        JSONObject details = response.optJSONObject("videoDetails");
+        if (details == null || details.optString("videoId").isEmpty()) {
             throw new RequestFailure(Status.METADATA_MISSING);
         }
-        return new Playback(EnableAudioVideoSwitchPatch.isPlayableResponse(videoId, response), recording);
+        if (!videoId.equals(details.optString("videoId"))) throw new RequestFailure(Status.SCHEMA_ERROR);
+        if (!EnableAudioVideoSwitchPatch.isPlayableResponse(videoId, response)) return new Playback(false, null);
+        JSONObject micro = child(child(response, "microformat"), "playerMicroformatRenderer");
+        Recording recording = new Recording(videoId, details.optString("title"), List.of(), "", "",
+                details.optString("author"), details.optString("channelId"), false,
+                knownType(details.optString("musicVideoType")), playbackDuration(response, details.optLong("lengthSeconds", 0)),
+                micro != null && "Music".equalsIgnoreCase(micro.optString("category")));
+        return new Playback(true, recording);
+    }
+
+    // Categorize the reason without ever writing arbitrary server text or URLs to Logcat.
+    private static String playbackReason(@Nullable JSONObject status) {
+        if (status == null) return "missing";
+        JSONObject screen = child(child(status, "errorScreen"), "playerErrorMessageRenderer");
+        String reason = (status.optString("reason") + " " + text(child(screen, "reason"))
+                + " " + text(child(screen, "subreason"))).toLowerCase(Locale.ROOT);
+        if (reason.contains("latest version") || reason.contains("not available on this app")
+                || reason.contains("not supported on this app") || reason.contains("watch on youtube")) {
+            return "client_unsupported";
+        }
+        if (reason.contains("embedded") || reason.contains("embedding")) return "embedding_denied";
+        if (reason.contains("country") || reason.contains("region")) return "region_denied";
+        if (reason.contains("private")) return "private";
+        if (reason.contains("sign in") || reason.contains("log in")) return "sign_in_required";
+        if (reason.contains("age-restricted") || reason.contains("confirm your age")) return "age_restricted";
+        if (reason.contains("video unavailable") || reason.contains("video is unavailable")
+                || reason.contains("removed")) return "unavailable";
+        return reason.isBlank() ? "missing" : "other";
     }
 
     private JSONObject request(String url, Client client, JSONObject payload, String stage, boolean discovery)
@@ -210,7 +287,8 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
             default -> discovery ? discoveryDeadline : deadlineNanos;
         };
         if (start >= phaseDeadline) throw new RequestFailure(Status.BUDGET_EXHAUSTED);
-        long requestDeadline = Math.min(phaseDeadline, start + TimeUnit.MILLISECONDS.toNanos(REQUEST_TIMEOUT_MS));
+        long requestLimit = "CACHE_PLAYER".equals(stage) ? 650 : REQUEST_TIMEOUT_MS;
+        long requestDeadline = Math.min(phaseDeadline, start + TimeUnit.MILLISECONDS.toNanos(requestLimit));
         int timeout = remainingMillis(requestDeadline, phaseDeadline);
         requests++;
         if (!discovery) verificationRequests++;
@@ -249,9 +327,10 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
             http = connection.getResponseCode();
             contentType = safeContentType(connection.getContentType());
             if (http != HttpURLConnection.HTTP_OK) throw new RequestFailure(Status.HTTP_ERROR);
+            HttpURLConnection activeConnection = connection;
             try (InputStream input = connection.getInputStream()) {
                 return readResponse(input, stage, bytesRead,
-                        () -> remainingMillis(requestDeadline, phaseDeadline));
+                        () -> connectionReadDeadline(activeConnection, requestDeadline, phaseDeadline));
             }
         } catch (IOException ex) {
             error = ex instanceof RequestFailure failure ? failure.status.name() : ex.getClass().getSimpleName();
@@ -270,6 +349,11 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         }
     }
 
+    private void connectionReadDeadline(HttpURLConnection connection, long requestDeadline, long phaseDeadline)
+            throws IOException {
+        connection.setReadTimeout(Math.min(READ_TIMEOUT_MS, remainingMillis(requestDeadline, phaseDeadline)));
+    }
+
     @FunctionalInterface
     interface ReadDeadline {
         void check() throws IOException;
@@ -277,8 +361,9 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
 
     static JSONObject readResponse(InputStream input, String stage, int[] bytesRead, ReadDeadline deadline)
             throws IOException {
-        boolean player = "PLAYER".equals(stage) || "SOURCE_PLAYER".equals(stage);
-        int limit = Source.MORPHE.name().equals(stage) ? MAX_MORPHE_SEARCH_BYTES : MAX_BODY_BYTES;
+        if (Source.MORPHE.name().equals(stage)) return new MorpheProjection(input, bytesRead, deadline).read();
+        boolean player = stage.endsWith("PLAYER");
+        int limit = MAX_BODY_BYTES;
         ByteArrayOutputStream buffer = new ByteArrayOutputStream(8192);
         byte[] chunk = new byte[8192];
         while (true) {
@@ -318,6 +403,177 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         }
         deadline.check();
         return response;
+    }
+
+    /** Project only music rows and the fields consumed by the existing search decoder. */
+    private static final class MorpheProjection {
+        private final JsonReader json;
+        private final ProjectionReader characters;
+        private final ReadDeadline deadline;
+        private final JSONArray rows = new JSONArray();
+        private int listCount;
+        private int cardCount;
+        private int retainedNodes;
+        private int retainedChars;
+
+        MorpheProjection(InputStream input, int[] bytesRead, ReadDeadline deadline) {
+            InputStream bounded = new FilterInputStream(input) {
+                @Override
+                public int read(byte[] buffer, int offset, int length) throws IOException {
+                    deadline.check();
+                    int count = in.read(buffer, offset, Math.min(length, MAX_MORPHE_SCAN_BYTES + 1 - bytesRead[0]));
+                    if (count > 0 && (bytesRead[0] += count) > MAX_MORPHE_SCAN_BYTES) {
+                        throw new RequestFailure(Status.RESPONSE_TOO_LARGE);
+                    }
+                    return count;
+                }
+            };
+            this.characters = new ProjectionReader(new InputStreamReader(bounded, StandardCharsets.UTF_8.newDecoder()));
+            this.json = new JsonReader(characters);
+            this.json.setStrictness(Strictness.STRICT);
+            this.deadline = deadline;
+        }
+
+        JSONObject read() throws IOException {
+            try {
+                if (json.peek() != JsonToken.BEGIN_OBJECT) throw new RequestFailure(Status.SCHEMA_ERROR);
+                json.beginObject();
+                boolean contents = false;
+                while (json.hasNext()) {
+                    String name = name();
+                    if ("contents".equals(name) && (json.peek() == JsonToken.BEGIN_OBJECT
+                            || json.peek() == JsonToken.BEGIN_ARRAY)) {
+                        contents = true;
+                        scan(1, true);
+                    } else {
+                        scan(1, false);
+                    }
+                }
+                json.endObject();
+                if (json.peek() != JsonToken.END_DOCUMENT) throw new RequestFailure(Status.INVALID_JSON);
+                if (!contents) throw new RequestFailure(Status.SCHEMA_ERROR);
+                deadline.check();
+                return new JSONObject().put("contents", rows);
+            } catch (MalformedJsonException | EOFException | CharacterCodingException | JSONException ex) {
+                throw new RequestFailure(Status.INVALID_JSON);
+            }
+        }
+
+        private String name() throws IOException {
+            characters.limitToken();
+            try {
+                return json.nextName();
+            } finally {
+                characters.releaseToken();
+            }
+        }
+
+        private void checkDepth(int depth) throws IOException {
+            if (depth > MAX_MORPHE_DEPTH) throw new RequestFailure(Status.RESPONSE_TOO_LARGE);
+        }
+
+        private void scan(int depth, boolean discover) throws IOException, JSONException {
+            checkDepth(depth);
+            switch (json.peek()) {
+                case BEGIN_OBJECT -> {
+                    json.beginObject();
+                    while (json.hasNext()) {
+                        if (!discover) {
+                            json.skipValue(); // Skip NAME, then check the depth of its value.
+                            scan(depth + 1, false);
+                            continue;
+                        }
+                        String field = name();
+                        boolean list = "musicResponsiveListItemRenderer".equals(field);
+                        boolean card = "musicCardShelfRenderer".equals(field);
+                        if ((list && listCount < MAX_MUSIC_RESULTS || card && cardCount < 2)
+                                && json.peek() == JsonToken.BEGIN_OBJECT) {
+                            rows.put(new JSONObject().put(field, project(depth + 1)));
+                            if (list) listCount++;
+                            else cardCount++;
+                        } else {
+                            scan(depth + 1, listCount < MAX_MUSIC_RESULTS || cardCount < 2);
+                        }
+                    }
+                    json.endObject();
+                }
+                case BEGIN_ARRAY -> {
+                    json.beginArray();
+                    while (json.hasNext()) scan(depth + 1, discover);
+                    json.endArray();
+                }
+                default -> json.skipValue();
+            }
+        }
+
+        private Object project(int depth) throws IOException, JSONException {
+            checkDepth(depth);
+            if (++retainedNodes > MAX_PROJECTED_NODES) throw new RequestFailure(Status.RESPONSE_TOO_LARGE);
+            return switch (json.peek()) {
+                case BEGIN_OBJECT -> {
+                    JSONObject object = new JSONObject();
+                    json.beginObject();
+                    while (json.hasNext()) {
+                        String field = name();
+                        if (MORPHE_FIELDS.contains(field)) object.put(field, project(depth + 1));
+                        else scan(depth + 1, false);
+                    }
+                    json.endObject();
+                    yield object;
+                }
+                case BEGIN_ARRAY -> {
+                    JSONArray array = new JSONArray();
+                    json.beginArray();
+                    while (json.hasNext()) {
+                        if (array.length() < 25) array.put(project(depth + 1));
+                        else scan(depth + 1, false);
+                    }
+                    json.endArray();
+                    yield array;
+                }
+                case STRING -> {
+                    characters.limitToken();
+                    try {
+                        String value = json.nextString();
+                        if (value.length() > MAX_TOKEN_CHARS || (retainedChars += value.length()) > MAX_RETAINED_CHARS) {
+                            throw new RequestFailure(Status.RESPONSE_TOO_LARGE);
+                        }
+                        yield value;
+                    } finally {
+                        characters.releaseToken();
+                    }
+                }
+                default -> {
+                    json.skipValue();
+                    yield JSONObject.NULL;
+                }
+            };
+        }
+    }
+
+    /** Bound allocations in JsonReader.nextName/nextString even for hostile tokens. */
+    private static final class ProjectionReader extends FilterReader {
+        private int remaining = -1;
+
+        ProjectionReader(InputStreamReader input) {
+            super(input);
+        }
+
+        void limitToken() {
+            remaining = MAX_TOKEN_CHARS * 6; // Allow JSON escapes in the wire representation.
+        }
+
+        void releaseToken() {
+            remaining = -1;
+        }
+
+        @Override
+        public int read(char[] buffer, int offset, int length) throws IOException {
+            if (remaining == 0) throw new RequestFailure(Status.RESPONSE_TOO_LARGE);
+            int count = super.read(buffer, offset, remaining < 0 ? length : Math.min(length, remaining));
+            if (remaining >= 0 && count > 0) remaining -= count;
+            return count;
+        }
     }
 
     static String safeContentType(@Nullable String header) {

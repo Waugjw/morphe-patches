@@ -393,3 +393,41 @@ Nhánh phát triển `smart-av-switch/phase-4-sqlite` trên fork `Waugjw/morphe-
 **Bundle** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-4.mpp` (19.916.117 byte).
 
 **SHA-256** `73f6220122b3762bbd40e29121e6e44bfce940761decaf27026d8b0adbe22668`.
+
+# Phase 5 — Search Recovery, Playback Synchronization & Crossfade
+
+Base `3076a270c79b6faeb0ea08423376215fafb2f01a`. Nhánh `smart-av-switch/phase-4-sqlite` trên fork `Waugjw/morphe-patches`. [Thiết kế và hướng dẫn build](docs/smart-av-switch.md)
+
+| Vấn đề | Vị trí sửa hoặc kiểm tra | Kiểm thử |
+| --- | --- | --- |
+| Hotfix 01 access-check; Hotfix VerifyError | Giữ fingerprint và bridge P2/P3. Hook Phase 5 dùng lời gọi MediaSession có descriptor xác định | `PillAccessCheckTest`, `AudioVideoPillApkTest` kiểm kiểu thanh ghi bridge bằng DEX analyzer, ma trận ART bên dưới |
+| Hotfix 02 thiếu nguồn fallback, sai credits và báo thành công sớm | `EnableAudioVideoSwitchPatch.readSourceMetadata`, `AudioVideoSearch.enrichSource` / `verify`, `EnableAudioVideoSwitchPatch.finishSwitch` | `nativeQueueMetadataKeepsChineseSearchWorkingWhenSourceEndpointsFail`, `playerArtistConflictRejectsTheSearchWinner`, `queueFinishRequiresPlaybackAndRemovalOfTheExactSource` |
+| Hotfix 03 ứng viên rớt trước PLAYER và lỗi nguồn che khuất kết quả | `AudioVideoSearch.rank`, `titleHint`, `failure` | `labelOnlyCandidateFromReportedTrackReachesPlayerDespiteMorpheSchemaError`, `distinguishesPartialAndCompleteNoMatchFromCompleteFailure` |
+| Hotfix 04–05 MORPHE quá 2 MiB | `AudioVideoSearchClient.MorpheProjection` | `morpheProjectsMetadataFromAResponseAboveTwoMiB` kiểm trích ứng viên thực tế từ JSON giả lập, giữ trần nguồn khác và trần byte quét MORPHE |
+| Hotfix 04–05 tiêu đề Unicode, biến thể và 5.000 ms | `AudioVideoSearch.titleHint`, `versionTags`, `closeDuration` | `guiXunDeviceTitlesReachPlayerWithTheirOriginalSearchMetadata`, `checksCollaboratorsAndIgnoresUnicodeWidthAndFormatting`, `localVersionLabelsCannotTurnAnOrdinaryRecordingIntoARemix`, `regularVideoAcceptsExactlyFiveSecondsAndRejectsOneMillisecondMoreOrUnknown` |
+| PLAYER HTTP 200 thiếu / sai nội dung | `AudioVideoSearchClient.parsePlayback` / `playbackReason` | `parsesPlayerStatusWithoutInventingCreditsOrMediaType` chạy JSON qua parser production. Có fixture OK thiếu trường, ID mâu thuẫn, LOGIN_REQUIRED và UNPLAYABLE do client |
+| Publisher ghi đè nghệ sĩ hoặc native counterpart sai | `AudioVideoSearch.enrichSource`, `classify` và `verify` | `nativeArtistSurvivesIndependentPublisherMetadata`, `nativeCounterpartWithConflictingTitleIsNeverSelected`, `publisherBadgeCannotReconcileConflictingStructuredArtistIds` |
+| Cache chặn fallback hoặc gọi PLAYER lặp | `AudioVideoSearch.revalidateCache` và memoization theo thao tác | `failedCacheCheckDoesNotRepeatPlayerOrConsumeDiscovery`, `cachedLinksRevalidateInBothDirectionsWithoutDiscoveryCalls`, `temporaryFailuresPreserveCacheAndOnlyConfirmedConflictsInvalidate` |
+| Đồng bộ vị trí và trạng thái hai chiều | `AudioVideoSwitchPlayback.Transition`, hook publication/lệnh transport, xác nhận queue cùng đối tượng | `playbackSyncHandlesBothOffsetsAndNeverSeeksPastTheEnd`, `playbackSyncOnlyCorrectsAnObservedStateMismatch`. Kiểm tra tính toán và chính sách bằng JVM |
+| Crossfade và AutoSongVersion | `CrossfadePatch.startSmartSwitch` / `finishSmartSwitch`, `AutoSongVersionPatch.protectsManualChoice` và gate current/queue lookahead | `crossfadeSuspendsOnlyForSwitchAndActualVideo`, `autoSongVersionProtectsNativeManualVideoUntilTrackChanges`. Kiểm tra trạng thái mô phỏng JVM |
+| Hủy thao tác, item trùng ID và bảo vệ SQLite | `switchInQueue`, `finishSwitch`, `SmartVideoCache` schema và generation P4 | `queueMutationRechecksRequestOnExecutor`, `repeatedVideoIdCannotReplaceAnotherQueueOccurrence`, `SmartVideoCacheTest` và test SQLite hệ thống |
+
+Vẫn cần thiết bị thật để xác nhận cả hai chiều chuyển trong khi đang phát hoặc đang pause, thao tác từ UI nội bộ xen giữa lệnh chuyển, Crossfade đang fade, Shuffle/Repeat, Cast, Jam, offline và timing trên Samsung RAM thấp. Hướng native giao đồng bộ cho app. Hướng fallback bỏ hiệu chỉnh nếu thiếu publication đích đáng tin cậy hoặc có lệnh transport mới. Nếu lệnh Next đã gửi và kết quả chưa rõ, giữ item nguồn. Item được chèn muộn có thể còn xuất hiện trong queue. Nhánh P5 không đụng tới khôi phục hàng chờ nâng cao.
+
+Cloud proxy trả `403 CONNECT` tới cả hai host YouTube. Chưa xác định nguyên nhân từ chối PLAYER của các ca trên điện thoại, chưa kiểm thử request MORPHE, matching hay playback trên mạng thật. Tín hiệu phiên âm và tiêu đề song ngữ chỉ đưa ứng viên tới xác minh, không mở rộng điều kiện chọn. Giữ SQLite v2, không kích hoạt negative cache.
+
+## Kết quả xác minh
+
+- 61/61 ca JVM và patcher qua, gồm fixture JSON production, phân tích thanh ghi `patch_atvSetTrackInfo` và áp APK thật kèm Jam. Hai ca SQLite host qua. Kiểm tra tài nguyên qua 241.775 chuỗi.
+- ART 33.10 Android 13 chạy trên host x86_64 với kiểm tra lỗi verifier nghiêm trọng. Kết quả áp từ chính bundle bàn giao.
+
+| YouTube Music | Patch được chọn | DEX qua ART | Xác minh bổ sung |
+| --- | ---: | ---: | --- |
+| 9.15.51 | 3, gồm Audio/Video và Jam | 10 | — |
+| 9.30.53 (93053240) | 63, gồm cấu hình người dùng có Crossfade và Jam | 11 | SDK dexdump/D8 và phân cấp lớp xuyên DEX |
+| 9.47.51 | 3, gồm Audio/Video và Jam | 10 | — |
+| 9.47.52 | 3, gồm Audio/Video và Jam | 10 | — |
+
+**Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-5.mpp` (19.934.418 byte, Morphe `2.5.0-dev.4`).
+
+**SHA-256** `0e7921a19b4cf35bd7dc090f390e856b1d9323e8710416acf8b436b6072a2ab5`.

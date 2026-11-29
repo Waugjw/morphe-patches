@@ -39,3 +39,34 @@ Test Python dùng schema Java trên SQLite của máy build. Test JVM chạy đi
 - Hoàn thiện Remix và nhãn phiên bản.
 - Tách ảnh hưởng của publisher khỏi nghệ sĩ nguồn.
 - Kiểm tra native counterpart khi có mâu thuẫn tên bài hoặc nghệ sĩ. Phase 4 đã chặn ghi lâu dài khi chứng cứ không đủ. Luồng phát và queue của Phase 3 vẫn giữ nguyên.
+
+# Phase 5 — Search Recovery, Playback Synchronization & Crossfade
+
+Phase 5 tiếp tục từ `3076a270c79b6faeb0ea08423376215fafb2f01a` trên cùng nhánh phát triển. Các mục Phase 4 phía trên ghi trạng thái tại thời điểm bàn giao cũ.
+
+## Search và bằng chứng
+
+- `AudioVideoSearchClient.MorpheProjection` dùng Gson đã được đóng gói trong shared-youtube. Chỉ trích renderer và các trường mà parser search đang dùng. Trần 8 MiB là số byte quét qua luồng, không phải kích thước JSON trong heap. Giới hạn thêm 32 cấp, 2.000 node giữ lại, 48 Ki ký tự giữ lại, 2.048 ký tự mỗi giá trị, 12 hàng danh sách và 2 thẻ. Nguồn khác giữ trần 1 MiB. Request có deadline và sẽ dừng khi ID nguồn hết hiệu lực.
+- PLAYER ghi mã `playabilityStatus` thuộc danh sách giới hạn và nhóm nguyên nhân được phân loại tại chỗ. Log không ghi nội dung lý do thô hoặc response. Phân biệt trạng thái từ chối phát, lỗi client, thiếu metadata, sai ID/schema và lỗi đường truyền. Trường artist credits, loại media, album có thể vắng mặt. Các trường thiếu đi qua kiểm tra bằng chứng như đã nhận, không được bổ sung metadata giả.
+- Metadata nghệ sĩ từ item native được giữ dưới dạng credit riêng. Kênh phát hành là trường khác. Native counterpart dùng cùng kiểm tra mâu thuẫn tiêu đề, phiên bản và nghệ sĩ trước và sau PLAYER. Tín hiệu bỏ dấu, chữ giản thể/phồn thể, dạng song ngữ và ICU Any-Latin chỉ dùng để xếp lượt xác minh. Lựa chọn tự động vẫn cần bằng chứng đúng bản, khả năng phát và độ dài phù hợp. Video thường giữ biên 5.000 ms.
+- Tra tối đa một mapping cache qua PLAYER, với tối đa 650 ms cho request đó. Kết quả PLAYER lưu tạm theo ID trong thao tác, kể cả khi lỗi. Toàn bộ tìm kiếm vẫn có 8 request, 13 giây danh nghĩa, 4 lượt xác minh. Lỗi tạm thời để nguyên SQLite và tiếp tục các nguồn còn ngân sách.
+
+## Phát và hàng chờ
+
+- Hướng có liên kết native hợp lệ vẫn giao app xử lý đồng bộ. Fallback giữ item nguồn phát trong lúc tìm. Trên queue executor, patch ghép đúng đối tượng item nguồn, chèn target bằng PLAY_NEXT rồi xác nhận item mới. Chụp vị trí và trạng thái từ MediaSession local ngay trước lệnh `skipToNext`. Khi đích đã được trình phát và queue xác nhận, patch bỏ item nguồn và xác minh đã xóa đúng đối tượng.
+- Seek tối đa một lần, sau khi có publication của MediaSession cho đúng ID và queue vẫn chọn đúng đối tượng đích. Offset từ SQLite áp dấu theo chiều chuyển. Khi offset chưa biết, vị trí là gần đúng và được chặn trước cuối bài 500 ms. Nếu thất lạc phiên, trạng thái chưa sẵn sàng, playback đã đổi, có lệnh transport mới hoặc tiến độ đích đã dịch đáng kể, bỏ hiệu chỉnh.
+- Hủy trước khi phát lệnh sẽ dọn item vừa chèn nếu xác nhận được đúng đối tượng. Khi lệnh đã gửi mà kết quả chưa rõ, giữ item nguồn và không phát lệnh Next/Previous bổ sung. Không xác nhận thành công hoặc lưu mapping trong trường hợp này. Ca này vẫn có thể để lại item vừa chèn nếu đích xuất hiện muộn.
+- Crossfade tạm ngưng ở runtime ngay trước chuyển, giữ preference của người dùng. Fallback đợi ngắn nếu một transition đã có chủ sở hữu. Native từ chối lần bấm đến trong transition chưa ổn định. Khi xác nhận Video, tiếp tục tạm ngưng. Khi quay lại Audio hoặc hết hạn thao tác, cho monitor khởi động lại theo preference và trạng thái phiên hiện tại.
+- AutoSongVersion kiểm tra lựa chọn thủ công ở luồng current-track, fetch gate và lookahead. Queue vẫn dùng lock cũ ngoài thời gian tìm kiếm mạng. Lựa chọn Video được bảo vệ đến khi rời track. Không ghi lựa chọn bằng cờ preference.
+- SQLite vẫn dùng schema v2 và generation Phase 4. Queue phải xác nhận đã chuyển trước khi lưu hay cập nhật thời điểm xác minh. Giữ bản ghi manual và offset đã xác minh. Negative cache tiếp tục hoãn.
+
+## Build Phase 5
+
+Dùng môi trường và lệnh kiểm thử ở trên. Bundle cuối dùng tham số sau.
+
+```sh
+./gradlew :patches:buildAndroid :patches:checkStringResources \
+  -PpatchesName='Smart Audio/Video Switch · Phase 5'
+```
+
+Đối chiếu kết quả cụ thể và hạn chế runtime trong [PROGRESS.md](../PROGRESS.md).

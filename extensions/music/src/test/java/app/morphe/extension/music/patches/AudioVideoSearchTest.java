@@ -505,8 +505,8 @@ public class AudioVideoSearchTest {
     }
 
     @Test
-    public void onlyMorpheSearchCanReadAValidResponseAboveOneMiB() throws IOException {
-        byte[] payload = ("{\"tracking\":\"" + "x".repeat(1_048_576)
+    public void morpheProjectsMetadataFromAResponseAboveTwoMiB() throws IOException {
+        byte[] payload = ("{\"tracking\":\"" + "x".repeat(2_097_152)
                 + "\",\"contents\":{\"musicCardShelfRenderer\":{\"title\":{\"simpleText\":\"归寻\"},"
                 + "\"onTap\":{\"watchEndpoint\":{\"videoId\":\"" + FIRST + "\"}}}}}")
                 .getBytes(StandardCharsets.UTF_8);
@@ -523,11 +523,37 @@ public class AudioVideoSearchTest {
                             stage, bounded, () -> {})).status);
             assertEquals(1_048_577, bounded[0]);
         }
-        int[] over = {0};
+        byte[] over = ("{\"unknown\":\"" + "x".repeat(AudioVideoSearchClient.MAX_MORPHE_SCAN_BYTES) + "\"}")
+                .getBytes(StandardCharsets.UTF_8);
+        int[] bounded = {0};
         assertEquals(Status.RESPONSE_TOO_LARGE, assertThrows(RequestFailure.class,
-                () -> AudioVideoSearchClient.readResponse(new ByteArrayInputStream(new byte[2_097_153]),
-                        "MORPHE", over, () -> {})).status);
-        assertEquals(2_097_153, over[0]);
+                () -> AudioVideoSearchClient.readResponse(new ByteArrayInputStream(over),
+                        "MORPHE", bounded, () -> {})).status);
+        assertEquals(AudioVideoSearchClient.MAX_MORPHE_SCAN_BYTES + 1, bounded[0]);
+    }
+
+    @Test
+    public void parsesPlayerStatusWithoutInventingCreditsOrMediaType() throws Exception {
+        String ok = "{\"playabilityStatus\":{\"status\":\"OK\"},\"videoDetails\":{\"videoId\":\"" + FIRST
+                + "\",\"title\":\"归寻\",\"author\":\"Publisher\",\"channelId\":\"label\",\"lengthSeconds\":\"195\"}}";
+        Playback playback = playerFixture(ok, FIRST);
+        assertTrue(playback.playable());
+        assertTrue(playback.metadata().artists().isEmpty());
+        assertEquals("", playback.metadata().type());
+        assertEquals(195_000, playback.metadata().durationMs());
+        assertEquals(Status.SCHEMA_ERROR, assertThrows(RequestFailure.class, () -> playerFixture(ok, SECOND)).status);
+        assertEquals(Status.METADATA_MISSING, assertThrows(RequestFailure.class,
+                () -> playerFixture("{\"playabilityStatus\":{\"status\":\"OK\"}}", FIRST)).status);
+        assertFalse(playerFixture("{\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\"}}", FIRST).playable());
+        assertEquals(Status.CLIENT_ERROR, assertThrows(RequestFailure.class,
+                () -> playerFixture("{\"playabilityStatus\":{\"status\":\"UNPLAYABLE\","
+                        + "\"reason\":\"Watch on YouTube\",\"secret\":\"ignored\"}}", FIRST)).status);
+    }
+
+    private static Playback playerFixture(String json, String id) throws IOException {
+        JSONObject response = AudioVideoSearchClient.readResponse(
+                new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)), "PLAYER", new int[1], () -> {});
+        return AudioVideoSearchClient.parsePlayback(response, id, 0);
     }
 
     @Test
@@ -561,14 +587,16 @@ public class AudioVideoSearchTest {
     }
 
     @Test
-    public void nativeCounterpartWithConflictingTitleIsNeverPersisted() {
+    public void nativeCounterpartWithConflictingTitleIsNeverSelected() {
         Recording source = row(AUDIO, "Song", "Artist", AUDIO_TYPE, 190_000);
         Recording unrelated = row(FIRST, "Different title", "Artist", VIDEO_TYPE, 190_000);
         TestCatalog catalog = new TestCatalog(source);
         catalog.counterparts = List.of(unrelated);
         catalog.playback.put(FIRST, new Playback(true, unrelated));
         Result result = search(catalog, Direction.VIDEO);
+        assertNull(result.videoId());
         assertNull(result.evidence());
+        assertTrue(catalog.checked.isEmpty());
     }
 
     @Test
@@ -608,6 +636,46 @@ public class AudioVideoSearchTest {
         assertNull(new AudioVideoSearch(catalog, () -> true)
                 .revalidateCache(Direction.VIDEO, List.of(pair), invalidated::add));
         assertEquals(List.of(pair), invalidated);
+    }
+
+    @Test
+    public void failedCacheCheckDoesNotRepeatPlayerOrConsumeDiscovery() {
+        Recording audio = row(AUDIO, "Song", "Artist", AUDIO_TYPE, 190_000);
+        TestCatalog catalog = new TestCatalog(audio) {
+            @Override public Playback cachedPlayback(String id) throws IOException {
+                checked.add(id);
+                throw new SocketTimeoutException();
+            }
+        };
+        catalog.add(Source.MUSIC, row(FIRST, "Song", "Artist", VIDEO_TYPE, 195_000));
+        catalog.add(Source.YOUTUBE, row(SECOND, "Song", "Artist", OFFICIAL_MUSIC_TYPE, 195_000));
+        AudioVideoSearch search = new AudioVideoSearch(catalog, () -> true);
+        assertNull(search.revalidateCache(Direction.VIDEO, List.of(cachePair()), pair -> fail()));
+        assertEquals(SECOND, search.find(AUDIO, AUDIO_TYPE, 190_000, Direction.VIDEO, null).videoId());
+        assertEquals(List.of(FIRST, SECOND), catalog.checked);
+        assertEquals(List.of(Source.values()), catalog.sources);
+    }
+
+    @Test
+    public void nativeArtistSurvivesIndependentPublisherMetadata() {
+        Recording local = row(AUDIO, "99次我爱他", "很美味", AUDIO_TYPE, 188_000);
+        Recording publisher = new Recording(AUDIO, local.title(), List.of(), "", "",
+                "Distributor", "publisher-id", true, AUDIO_TYPE, 188_000, true);
+        TestCatalog catalog = new TestCatalog(publisher);
+        catalog.add(Source.MUSIC, row(FIRST, local.title(), "很美味", VIDEO_TYPE, 200_000));
+        Result result = new AudioVideoSearch(catalog, () -> true)
+                .find(AUDIO, AUDIO_TYPE, 188_000, Direction.VIDEO, null, local);
+        assertEquals(FIRST, result.videoId());
+    }
+
+    @Test
+    public void localVersionLabelsCannotTurnAnOrdinaryRecordingIntoARemix() {
+        for (String version : List.of("ريمكس", "รีมิกซ์", "ремикс", "リミックス", "리믹스", "重混", "新版")) {
+            Recording local = row(AUDIO, "Bình yên", "Artist", AUDIO_TYPE, 190_000);
+            TestCatalog catalog = new TestCatalog(local);
+            catalog.add(Source.MUSIC, row(FIRST, "Bình yên (" + version + ")", "Artist", VIDEO_TYPE, 190_000));
+            assertNull(search(catalog, Direction.VIDEO).videoId());
+        }
     }
 
     private static SmartVideoCache.Mapping cachePair() {
@@ -663,7 +731,7 @@ public class AudioVideoSearchTest {
                 false, type, duration, true);
     }
 
-    private static final class TestCatalog implements Catalog {
+    private static class TestCatalog implements Catalog {
         final Recording source;
         List<Recording> counterparts = List.of();
         final Map<Source, List<Recording>> responses = new EnumMap<>(Source.class);
