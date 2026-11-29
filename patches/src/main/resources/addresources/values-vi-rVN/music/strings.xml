@@ -937,10 +937,12 @@ Lời bài hát đến từ các dịch vụ bên thứ ba không liên quan, t�
   <string name="morphe_music_rim_brightness_title">Độ sáng viền</string>
   <!-- Title of the row added to playlist menus, the filter button, and the Tags header. -->
   <string name="morphe_music_tags">Thẻ</string>
-    <string name="morphe_music_audio_video_choice_versions">Phiên bản video</string>
     <string name="morphe_music_audio_video_choice_current_picture">Phát video hiện tại</string>
-    <string name="morphe_music_audio_video_choice_find_mv">Tìm MV gốc</string>
-    <string name="morphe_music_audio_video_choice_find_official">Tìm bản chính thức</string>
+    <string name="morphe_music_audio_video_choice_label_mv">MV chính thức</string>
+    <string name="morphe_music_audio_video_choice_label_official">Bản phát hành chính thức</string>
+    <string name="morphe_music_audio_video_choice_label_other">Phiên bản khác</string>
+    <string name="morphe_music_background_audio_video_wifi_only_title">Chỉ tìm trong nền qua Wi-Fi</string>
+    <string name="morphe_music_background_audio_video_wifi_only_summary">Dùng Wi-Fi để tìm trong nền. Chuyển thủ công vẫn sử dụng mạng đang có.</string>
     <string name="morphe_music_audio_video_choice_title">Chọn phiên bản Audio/Video</string>
     <string name="morphe_music_audio_video_choice_query">Từ khóa tìm kiếm</string>
     <string name="morphe_music_audio_video_choice_retry">Tìm lại</string>

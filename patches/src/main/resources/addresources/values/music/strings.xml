@@ -1002,10 +1002,12 @@ Lyrics come from third-party services that are not affiliated with, sponsored, o
     <string name="morphe_music_rim_brightness_title">Rim brightness</string>
     <!-- Title of the row added to playlist menus, the filter button, and the Tags header. -->
     <string name="morphe_music_tags">Tags</string>
-    <string name="morphe_music_audio_video_choice_versions">Video versions</string>
     <string name="morphe_music_audio_video_choice_current_picture">Play current video</string>
-    <string name="morphe_music_audio_video_choice_find_mv">Find the original music video</string>
-    <string name="morphe_music_audio_video_choice_find_official">Find an official version</string>
+    <string name="morphe_music_audio_video_choice_label_mv">Official music video</string>
+    <string name="morphe_music_audio_video_choice_label_official">Official release</string>
+    <string name="morphe_music_audio_video_choice_label_other">Other version</string>
+    <string name="morphe_music_background_audio_video_wifi_only_title">Discover over Wi-Fi only</string>
+    <string name="morphe_music_background_audio_video_wifi_only_summary">Use Wi-Fi for background discovery. Manual switching still uses the available network.</string>
     <string name="morphe_music_audio_video_choice_title">Choose an Audio/Video version</string>
     <string name="morphe_music_audio_video_choice_query">Search keywords</string>
     <string name="morphe_music_audio_video_choice_retry">Search again</string>

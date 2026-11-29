@@ -44,7 +44,11 @@ public final class AudioVideoSwitchPlayback {
         media = new Media(previous != null && previous.session().get() == session
                 ? previous.session() : new WeakReference<>(session),
                 id, duration);
-        EnableAudioVideoSwitchPatch.notifyQueueChanged();
+        if (previous == null || previous.session().get() != session || !previous.id().equals(id)) {
+            EnableAudioVideoSwitchPatch.notifyQueueChanged();
+        } else if (previous.duration() != duration) {
+            EnableAudioVideoSwitchPatch.signalPlaybackChange();
+        }
     }
 
     /** Injection point for explicit platform media commands, distinct from playback publications. */
@@ -63,7 +67,15 @@ public final class AudioVideoSwitchPlayback {
         String nativeId = VideoInformation.getVideoId();
         if (!published.id().isEmpty() && !published.id().equals(nativeId)) return;
         publication = new Publication(published.session(), nativeId, state);
-        EnableAudioVideoSwitchPatch.notifyQueueChanged();
+        EnableAudioVideoSwitchPatch.signalPlaybackChange();
+    }
+
+    static boolean readyForSource(String id) {
+        Publication value = publication;
+        Media details = media;
+        return value != null && details != null && value.session() == details.session()
+                && value.session().get() != null && id.equals(value.id())
+                && ready(value.state()) && id.equals(VideoInformation.getVideoId());
     }
 
     @Nullable

@@ -41,7 +41,14 @@ import static app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.VID
 /** Matches recordings without depending on either the player or the queue. */
 final class AudioVideoSearch {
     enum Direction { VIDEO, AUDIO }
-    enum VersionGoal { MUSIC_VIDEO, OFFICIAL }
+    enum VersionKind { MUSIC_VIDEO, OFFICIAL, OTHER }
+
+    record Suggestion(Recording recording, VersionKind kind) {}
+    record Discovery(Recording source, Result result, List<Suggestion> suggestions) {
+        boolean hasMusicVideo() {
+            return suggestions.stream().anyMatch(row -> row.kind() == VersionKind.MUSIC_VIDEO);
+        }
+    }
 
     enum Status {
         FOUND, NO_MATCH, PARTIAL_NO_MATCH, UNPLAYABLE, AUTH_REQUIRED, NETWORK_ERROR, HTTP_ERROR, CLIENT_ERROR,
@@ -240,19 +247,45 @@ final class AudioVideoSearch {
     private List<Recording> choices = List.of();
     @Nullable private Recording sourceRecording;
     private boolean interactive;
-    @Nullable private VersionGoal versionGoal;
-    @Nullable private Recording warmedVersion;
-    @Nullable private Recording verifiedVersion;
+    private boolean collectSuggestions;
+    private boolean videoAlternatives;
+    private final Map<String, VersionKind> verifiedKinds = new LinkedHashMap<>();
+    private List<Suggestion> suggestions = List.of();
 
-    Result discoverVersion(String id, String type, long duration, VersionGoal goal,
-                           @Nullable Recording local, @Nullable String query, @Nullable Recording warmed) {
-        versionGoal = goal;
-        warmedVersion = warmed;
-        return discover(id, type, duration, Direction.VIDEO, null, local, query);
+    @Nullable
+    Discovery discoverAlternatives(String id, String type, long duration, @Nullable Recording local) {
+        collectSuggestions = true;
+        videoAlternatives = !AUDIO_TYPE.equals(type);
+        Result result = discover(id, type, duration, Direction.VIDEO, null, local, null);
+        if (sourceRecording == null || !current.ok()) return null;
+        SmartVideoCache.Mapping mapping = result.evidence();
+        if (mapping != null && (mapping.title().length() > 512 || mapping.artist().length() > 256
+                || mapping.artistId().length() > 128)) {
+            result = new Result(result.status(), result.videoId());
+        }
+        return new Discovery(discoveryMetadata(sourceRecording), result, suggestions);
     }
 
-    @Nullable Recording verifiedVersion() {
-        return verifiedVersion;
+    Result confirmSuggestion(Discovery discovery, Recording candidate) {
+        sourceRecording = discovery.source();
+        videoAlternatives = !AUDIO_TYPE.equals(sourceRecording.type());
+        choices = discovery.suggestions().stream().map(Suggestion::recording).toList();
+        return confirmChoice(candidate, Direction.VIDEO, catalog);
+    }
+
+    // Bound the retained metadata independently of the response size limits. Matching before
+    // publication still sees the original catalog data.
+    private static Recording discoveryMetadata(Recording item) {
+        List<Artist> artists = item.artists().stream().limit(8)
+                .map(artist -> new Artist(bounded(artist.name(), 256), bounded(artist.channelId(), 128))).toList();
+        return new Recording(item.id(), bounded(item.title(), 512), artists, bounded(item.album(), 256),
+                bounded(item.albumId(), 128), bounded(item.channel(), 256), bounded(item.channelId(), 128),
+                item.verifiedChannel(), bounded(item.type(), 64), item.durationMs(), item.musicCategory());
+    }
+
+    private static String bounded(String value, int limit) {
+        if (value.length() <= limit) return value;
+        return value.substring(0, Character.isHighSurrogate(value.charAt(limit - 1)) ? limit - 1 : limit);
     }
 
     private static Recording versionMetadata(Recording actual, Recording advertised) {
@@ -262,12 +295,14 @@ final class AudioVideoSearch {
                 actual.channel(), actual.channelId(), true, actual.type(), actual.durationMs(), actual.musicCategory());
     }
 
-    private boolean satisfiesVersionGoal(Recording source, Recording actual) {
-        if (versionGoal == null) return true;
-        if (versionGoal == VersionGoal.MUSIC_VIDEO) return officialMvSource(actual);
-        return VIDEO_TYPE.equals(actual.type()) || OFFICIAL_MUSIC_TYPE.equals(actual.type())
-                || !actual.channelId().isEmpty() && (actual.verifiedChannel() && sameOwner(source, actual)
-                    || source.artists().stream().anyMatch(artist -> actual.channelId().equals(artist.channelId())));
+    private static VersionKind classifyVersion(Recording source, Recording actual) {
+        if (officialMvSource(actual)) return VersionKind.MUSIC_VIDEO;
+        if (OFFICIAL_MUSIC_TYPE.equals(actual.type()) || !actual.channelId().isEmpty()
+                && (actual.verifiedChannel() && sameOwner(source, actual)
+                || source.artists().stream().anyMatch(artist -> actual.channelId().equals(artist.channelId())))) {
+            return VersionKind.OFFICIAL;
+        }
+        return VersionKind.OTHER;
     }
     @Nullable private String customQuery;
     private final Set<String> uncertainRows = new HashSet<>();
@@ -294,12 +329,11 @@ final class AudioVideoSearch {
             Recording actual = answer.metadata();
             if (!answer.playable() || actual == null || !candidate.id().equals(actual.id())
                     || !compatibleType(actual, direction) || !plausible(source, actual, direction)
-                    || !satisfiesVersionGoal(source, versionMetadata(actual, candidate))
-                    || versionGoal != null && (contradicts(source, actual)
+                    || videoAlternatives && (contradicts(source, actual)
                             || !titlesAgree(source, actual) && !titleHint(source, actual))) {
                 return new Result(Status.UNPLAYABLE, null);
             }
-            if (versionGoal != null) return new Result(Status.FOUND, actual.id());
+            if (videoAlternatives) return new Result(Status.FOUND, actual.id());
             String videoType = direction == Direction.VIDEO ? actual.type() : source.type();
             if (direction == Direction.VIDEO && videoType.isEmpty()) videoType = USER_MUSIC_TYPE;
             Artist artist = source.artists().isEmpty() ? new Artist("", "") : source.artists().get(0);
@@ -409,16 +443,9 @@ final class AudioVideoSearch {
             }
         }
 
-        if (warmedVersion != null && customQuery == null && eligibleId(id, warmedVersion.id())) {
-            checked.add(warmedVersion.id());
-            candidates.putIfAbsent(warmedVersion.id(), warmedVersion);
-            Match match = verify(source, direction, new Match(warmedVersion, 0, 0), false);
-            if (match != null) return found(match);
-        }
-
         // Only one native candidate may use a verification slot before independent discovery.
         Match best = null;
-        for (Match match : customQuery == null && versionGoal == null ? rank(source, direction, candidates, nativeIds) : List.<Match>of()) {
+        for (Match match : customQuery == null && !collectSuggestions ? rank(source, direction, candidates, nativeIds) : List.<Match>of()) {
             if (match.tier() != 3) continue;
             checked.add(match.recording().id());
             best = verify(source, direction, match, true);
@@ -514,7 +541,7 @@ final class AudioVideoSearch {
             if (!interactive && best != null && best.tier() == 3) break;
         }
         if (interactive && tied) best = null;
-        if (interactive && best == null) {
+        if (interactive && (best == null || collectSuggestions)) {
             List<Recording> available = new ArrayList<>();
             for (Match match : matches) {
                 Recording item = match.recording();
@@ -522,12 +549,19 @@ final class AudioVideoSearch {
                 if (accessDenied.contains(item.id())) continue;
                 if (answer != null && (!answer.playable() || answer.metadata() == null
                         || !item.id().equals(answer.metadata().id()) || !compatibleType(answer.metadata(), direction)
-                        || !plausible(source, answer.metadata(), direction)
-                        || !satisfiesVersionGoal(source, versionMetadata(answer.metadata(), item)))) continue;
+                        || !plausible(source, answer.metadata(), direction))) continue;
+                if (collectSuggestions && answer != null && contradicts(source, answer.metadata())) continue;
                 available.add(answer == null ? item : answer.metadata().withFallback(item));
                 if (available.size() == 8) break;
             }
             choices = List.copyOf(available);
+            if (collectSuggestions) {
+                suggestions = available.stream()
+                        .map(row -> new Suggestion(discoveryMetadata(row),
+                                verifiedKinds.getOrDefault(row.id(), VersionKind.OTHER)))
+                        .sorted(Comparator.comparing(Suggestion::kind))
+                        .toList();
+            }
         }
         return best == null ? failure() : found(best);
     }
@@ -596,8 +630,7 @@ final class AudioVideoSearch {
         Recording finalRecording = new Recording(confirmed.id(), title, confirmed.artists(),
                 confirmed.album(), confirmed.albumId(), confirmed.channel(), confirmed.channelId(),
                 confirmed.verifiedChannel(), confirmed.type(), actual.durationMs(), confirmed.musicCategory());
-        if (versionGoal != null && (!satisfiesVersionGoal(source, versionMetadata(actual, advertised))
-                || !versionsAgree(source, actual)
+        if (videoAlternatives && (!versionsAgree(source, actual)
                 || !(titlesAgree(source, actual) || verifiedPair)
                 || !(artistEvidence(source, actual) == ArtistEvidence.LINKED || corroboratedArtist))) {
             return reject(actual, "player did not confirm the requested version");
@@ -605,8 +638,15 @@ final class AudioVideoSearch {
         Assessment result = classify(source, finalRecording, direction, nativeLink, true, verifiedPair, corroboratedArtist);
         logCandidate(finalRecording, "player", result);
         Match matchResult = result.match();
-        return matchResult == null ? null : new Match(matchResult.recording(), matchResult.tier(), matchResult.evidence(),
-                versionGoal == null ? evidenceFor(source, actual, direction) : null);
+        if (matchResult == null) return null;
+        if (collectSuggestions && !uncertainRows.contains(actual.id())
+                && versionsAgree(source, actual)
+                && (titlesAgree(source, actual) || verifiedPair)
+                && (artistEvidence(source, actual) == ArtistEvidence.LINKED || corroboratedArtist)) {
+            verifiedKinds.put(actual.id(), classifyVersion(source, versionMetadata(actual, advertised)));
+        }
+        return new Match(matchResult.recording(), matchResult.tier(), matchResult.evidence(),
+                videoAlternatives ? null : evidenceFor(source, actual, direction));
     }
 
     @Nullable
@@ -718,7 +758,6 @@ final class AudioVideoSearch {
 
     private Result found(Match match) {
         if (!current.ok()) return failure();
-        if (versionGoal != null) verifiedVersion = match.recording();
         return new Result(Status.FOUND, match.recording().id(), match.mapping());
     }
 
@@ -730,7 +769,7 @@ final class AudioVideoSearch {
             if (interactive && !nativeLink) {
                 if (!plausible(source, candidate, direction)) continue;
                 int score = discoveryScore(source, candidate, false);
-                if (versionGoal != null && satisfiesVersionGoal(source, candidate)) score += 12;
+                if (collectSuggestions && classifyVersion(source, candidate) != VersionKind.OTHER) score += 12;
                 if (score == 0 && customQuery == null && !candidate.title().isEmpty()
                         && !source.title().isEmpty() && !candidate.artists().isEmpty()) continue;
                 matches.add(new Match(candidate, 0, score));

@@ -76,11 +76,14 @@ public final class SmartVideoCache {
 
     /** Fence old disk and RAM writes immediately, even while the delete is still queued. */
     public static boolean beginClear() {
-        return EPOCH.beginClear(EnableAudioVideoSwitchPatch::clearRamMappings);
+        if (!EPOCH.beginClear(EnableAudioVideoSwitchPatch::clearRamMappings)) return false;
+        BackgroundAudioVideoSearch.clear();
+        return true;
     }
 
     public static void endClear() {
         EPOCH.endClear();
+        BackgroundAudioVideoSearch.refresh();
     }
 
     static List<Mapping> lookup(@Nullable Context context, long ticket, String id,

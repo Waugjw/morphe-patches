@@ -921,66 +921,71 @@ public class AudioVideoSearchTest {
     }
 
     @Test
-    public void videoVersionGoalsSeparateAnOfficialReleaseFromAnMv() {
+    public void discoversDistinctVersionsInOnePassAndLabelsVerifiedRows() {
         Recording original = row(AUDIO, "Moon", "Artist", USER_MUSIC_TYPE, 180_000);
-        Recording release = row(FIRST, "Moon", "Artist", OFFICIAL_MUSIC_TYPE, 180_000);
+        Recording official = row(FIRST, "Moon", "Artist", OFFICIAL_MUSIC_TYPE, 180_000);
         Recording mv = row(SECOND, "Moon", "Artist", VIDEO_TYPE, 192_000);
+        Recording other = row(THIRD, "Moon", "Artist", USER_MUSIC_TYPE, 183_000);
         TestCatalog catalog = new TestCatalog(original);
-        catalog.add(Source.MUSIC, release);
+        catalog.add(Source.MUSIC, official, mv, original, other);
+        catalog.add(Source.YOUTUBE, mv);
         AudioVideoSearch search = new AudioVideoSearch(catalog, () -> true);
-        assertNull(search.discoverVersion(AUDIO, original.type(), original.durationMs(),
-                VersionGoal.MUSIC_VIDEO, null, null, null).videoId());
-        assertEquals(List.of(FIRST), catalog.checked);
-        assertTrue(search.choices().isEmpty());
-
-        Result official = new AudioVideoSearch(catalog, () -> true).discoverVersion(
-                AUDIO, original.type(), original.durationMs(), VersionGoal.OFFICIAL, null, null, null);
-        assertEquals(FIRST, official.videoId());
-        assertNull(official.evidence());
-
-        catalog.add(Source.YOUTUBE, mv, original);
-        AudioVideoSearch mvSearch = new AudioVideoSearch(catalog, () -> true);
-        Result result = mvSearch.discoverVersion(AUDIO, original.type(), original.durationMs(),
-                VersionGoal.MUSIC_VIDEO, null, null, null);
-        assertEquals(SECOND, result.videoId());
-        assertNull(result.evidence());
-        assertEquals(SECOND, mvSearch.verifiedVersion().id());
+        Discovery result = search.discoverAlternatives(AUDIO, original.type(), original.durationMs(), null);
+        assertEquals(List.of(Source.MORPHE, Source.MUSIC, Source.YOUTUBE), catalog.sources);
+        assertEquals(3, catalog.checked.stream().distinct().count());
+        assertTrue(result.hasMusicVideo());
+        assertEquals(List.of(VersionKind.MUSIC_VIDEO, VersionKind.OFFICIAL, VersionKind.OTHER),
+                result.suggestions().stream().map(Suggestion::kind).toList());
+        assertEquals(List.of(SECOND, FIRST, THIRD), result.suggestions().stream().map(row -> row.recording().id()).toList());
+        assertNull(result.result().evidence());
     }
 
     @Test
-    public void warmedMvUsesOneFreshPlayerAndFallsBackIfDenied() {
+    public void unverifiedMvIsUnlabelledAndFreshPlaybackIsRequiredToAcceptIt() {
         Recording original = row(AUDIO, "Moon", "Artist", USER_MUSIC_TYPE, 180_000);
-        Recording warm = row(FIRST, "Moon", "Artist", VIDEO_TYPE, 191_000);
-        Recording fallback = row(SECOND, "Moon", "Artist", VIDEO_TYPE, 191_000);
-        TestCatalog catalog = new TestCatalog(original);
-        catalog.add(Source.MUSIC, warm, fallback);
-        var result = new AudioVideoSearch(catalog, () -> true).discoverVersion(AUDIO, original.type(),
-                original.durationMs(), VersionGoal.MUSIC_VIDEO, null, null, warm);
-        assertEquals(FIRST, result.videoId());
-        assertEquals(List.of(FIRST), catalog.checked);
-        assertTrue(catalog.sources.isEmpty());
-
-        catalog.playback.put(FIRST, new Playback(false, null));
-        catalog.checked.clear();
-        result = new AudioVideoSearch(catalog, () -> true).discoverVersion(AUDIO, original.type(),
-                original.durationMs(), VersionGoal.MUSIC_VIDEO, null, null, warm);
-        assertEquals(SECOND, result.videoId());
-        assertEquals(List.of(FIRST, SECOND), catalog.checked);
-    }
-
-    @Test
-    public void manuallyConfirmedVideoVersionProducesNoAudioVideoMapping() {
-        Recording original = row(AUDIO, "Moon", "Artist", USER_MUSIC_TYPE, 180_000);
-        Recording mv = row(FIRST, "Moon", "Artist", VIDEO_TYPE, 192_000);
-        TestCatalog catalog = new TestCatalog(original);
+        Recording mv = row(FIRST, "Moon", "Artist", VIDEO_TYPE, 191_000);
+        TestCatalog catalog = new TestCatalog(original) {
+            @Override public int verificationSlots() { return 0; }
+        };
         catalog.add(Source.MUSIC, mv);
-        AudioVideoSearch search = new AudioVideoSearch(catalog, () -> true);
-        assertNull(search.discoverVersion(AUDIO, original.type(), original.durationMs(),
-                VersionGoal.MUSIC_VIDEO, null, "Moon Artist", null).videoId());
-        assertEquals(1, search.choices().size());
-        Result confirmed = search.confirmChoice(search.choices().get(0), Direction.VIDEO, catalog);
-        assertEquals(FIRST, confirmed.videoId());
-        assertNull(confirmed.evidence());
+        Discovery discovered = new AudioVideoSearch(catalog, () -> true)
+                .discoverAlternatives(AUDIO, original.type(), original.durationMs(), null);
+        assertFalse(discovered.hasMusicVideo());
+        assertEquals(List.of(new Suggestion(mv, VersionKind.OTHER)), discovered.suggestions());
+        AudioVideoSearch verifier = new AudioVideoSearch(catalog, () -> true);
+        Result selected = verifier.confirmSuggestion(discovered, mv);
+        assertEquals(List.of(FIRST), catalog.checked);
+        assertNull(selected.evidence());
+        catalog.playback.put(FIRST, new Playback(false, null));
+        assertNull(verifier.confirmSuggestion(discovered, mv).videoId());
+    }
+
+    @Test
+    public void emptyDiscoveryCanLeaveTheCurrentVideoAvailable() {
+        Recording original = row(AUDIO, "Moon", "Artist", USER_MUSIC_TYPE, 180_000);
+        TestCatalog catalog = new TestCatalog(original);
+        Discovery discovery = new AudioVideoSearch(catalog, () -> true)
+                .discoverAlternatives(AUDIO, original.type(), original.durationMs(), null);
+        assertTrue(discovery.suggestions().isEmpty());
+        assertFalse(discovery.hasMusicVideo());
+    }
+
+    @Test
+    public void discoveryRetainsAtMostEightUniqueIdsEvenWithUnverifiedRows() {
+        Recording original = row(AUDIO, "Moon", "Artist", USER_MUSIC_TYPE, 180_000);
+        TestCatalog catalog = new TestCatalog(original) {
+            @Override public int verificationSlots() { return 0; }
+        };
+        for (int n = 0; n < 12; n++) {
+            Recording item = row(String.format(Locale.ROOT, "V%010d", n), "Moon", "Artist", VIDEO_TYPE, 180_000);
+            catalog.add(Source.MUSIC, item);
+            catalog.add(Source.YOUTUBE, item);
+        }
+        Discovery discovery = new AudioVideoSearch(catalog, () -> true)
+                .discoverAlternatives(AUDIO, original.type(), original.durationMs(), null);
+        assertEquals(8, discovery.suggestions().size());
+        assertEquals(8, discovery.suggestions().stream().map(row -> row.recording().id()).distinct().count());
+        assertFalse(discovery.hasMusicVideo());
     }
 
     private static Recording withAlbum(Recording item) {

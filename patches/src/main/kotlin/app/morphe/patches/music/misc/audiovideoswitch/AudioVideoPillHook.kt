@@ -129,25 +129,25 @@ internal fun installAudioVideoPillHook(extension: String) {
     val controller = binding.originalClassDef
     // Resolve the constructor adjacent to setOnClickListener. Some versions
     // share this synthetic listener among several unrelated views.
-    val listenerConstructor = binding.originalMethod.code()[
-        binding.instructionMatches.last().index - 1
-    ].reference<MethodReference>() ?: error("Missing audio/video pill click listener")
+    val listenerConstructor = binding.originalMethod.code()
+        .getOrNull(binding.instructionMatches.last().index - 1)
+        ?.reference<MethodReference>() ?: error("Missing audio/video pill click listener")
     require(listenerConstructor.name == "<init>")
     val click = classDefBy(listenerConstructor.definingClass).methods.single {
         it.name == "onClick" && it.parameterTypes == listOf("Landroid/view/View;")
     }
     val clickCode = click.code()
-    val concreteController = clickCode.indexOfFirst {
-        it.opcode == Opcode.CHECK_CAST && it.reference<TypeReference>()?.type == controller.type
-    }
-    val controllerRead = clickCode.indexOfFirst { it.opcode == Opcode.IGET_OBJECT &&
-        it.reference<FieldReference>()?.type == controller.type }
-    val clickIndex = maxOf(concreteController, controllerRead) + 1
-    require(clickIndex > 0 && clickCode[clickIndex].opcode == Opcode.IGET_OBJECT) {
-        "Missing audio/video pill click dispatch"
-    }
-    val receiver = (clickCode[clickIndex - 1] as OneRegisterInstruction).registerA
-    val scratch = (clickCode[clickIndex] as OneRegisterInstruction).registerA
+    val clickIndex = clickCode.withIndex().mapNotNull { (index, instruction) ->
+        val cast = instruction.opcode == Opcode.CHECK_CAST && instruction.reference<TypeReference>()?.type == controller.type
+        val read = instruction.opcode == Opcode.IGET_OBJECT && instruction.reference<FieldReference>()?.type == controller.type
+        val dispatch = clickCode.getOrNull(index + 1) as? TwoRegisterInstruction ?: return@mapNotNull null
+        val register = instruction as? OneRegisterInstruction ?: return@mapNotNull null
+        (index + 1).takeIf { (cast || read) && dispatch.opcode == Opcode.IGET_OBJECT &&
+            dispatch.registerB == register.registerA && dispatch.reference<FieldReference>()?.definingClass == controller.type }
+    }.singleOrNull() ?: error("Cannot uniquely resolve the audio/video pill controller dispatch in $click")
+    val dispatch = clickCode[clickIndex] as TwoRegisterInstruction
+    val receiver = dispatch.registerB
+    val scratch = dispatch.registerA
 
     val unavailable = Fingerprint(
         parameters = emptyList(),
@@ -178,11 +178,18 @@ internal fun installAudioVideoPillHook(extension: String) {
         } == true
     }
     val renderCode = render.code()
-    val alphaIndex = renderCode.indexOfFirst { it.reference<MethodReference>()?.name == "setAlpha" }
-    val alphaCall = renderCode[alphaIndex] as FiveRegisterInstruction
-    val availableField = renderCode[alphaIndex + 1].reference<FieldReference>()
-        ?: error("Missing audio/video pill availability field")
-    require(renderCode[alphaIndex + 1].opcode == Opcode.IPUT_BOOLEAN && availableField.definingClass == controller.type)
+    val alphaIndex = renderCode.indices.singleOrNull { index ->
+        val ref = renderCode[index].reference<MethodReference>()
+        ref?.definingClass == TOGGLE && ref.name == "setAlpha" && ref.parameterTypes == listOf("F")
+    } ?: error("Cannot uniquely resolve audio/video pill alpha in $render")
+    val alphaCall = renderCode[alphaIndex] as? FiveRegisterInstruction
+        ?: error("Unexpected audio/video pill alpha invoke format in $render")
+    require(alphaCall.registerCount == 2) { "Invalid audio/video pill alpha arguments in $render" }
+    val availability = renderCode.getOrNull(alphaIndex + 1)
+    val availableField = availability?.reference<FieldReference>()
+    require(availability?.opcode == Opcode.IPUT_BOOLEAN && availableField?.definingClass == controller.type) {
+        "Missing audio/video pill availability write in $render"
+    }
     val toggleField = controller.fields.single { it.type == TOGGLE }
     val selection = Fingerprint(
         definingClass = TOGGLE,
@@ -193,9 +200,11 @@ internal fun installAudioVideoPillHook(extension: String) {
             methodCall(definingClass = TOGGLE, name = "setContentDescription"),
         ),
     ).match()
-    val audioSelected = selection.originalMethod.code().first().reference<FieldReference>()
-        ?: error("Missing audio/video pill selection field")
-    require(audioSelected.definingClass == TOGGLE && audioSelected.type == "Z")
+    val audioSelected = selection.originalMethod.code().mapNotNull {
+        it.reference<FieldReference>()?.takeIf { ref ->
+            it.opcode == Opcode.IPUT_BOOLEAN && ref.definingClass == TOGGLE && ref.type == "Z"
+        }
+    }.distinct().singleOrNull() ?: error("Cannot uniquely resolve audio/video selection in ${selection.originalMethod}")
     val toggle = classDefBy(TOGGLE)
     val iconTint = toggle.methods.single { method ->
         method.parameterTypes == listOf("Z") && method.returnType == "V" &&
@@ -228,8 +237,8 @@ internal fun installAudioVideoPillHook(extension: String) {
 
     installPlaybackTypeHook(extension)
     tintAvailabilityRegister?.let { registers ->
-        tintSelector!!.getMutableMethod().addInstructions(
-            tintAvailability!!.index + 1,
+        tintSelector.getMutableMethod().addInstructions(
+            tintAvailability.index + 1,
             """
                 invoke-static {p0, v${registers.registerA}}, $extension->renderPillAvailable(Landroid/view/View;Z)Z
                 move-result v${registers.registerA}
@@ -274,20 +283,43 @@ internal fun installAudioVideoPillHook(extension: String) {
     // Use the same broadcasting mode provider as Crossfade, independently of patch selection.
     val provider = dispatcher.fields.mapNotNull { field ->
         val owner = runCatching { classDefBy(field.type) }.getOrNull() ?: return@mapNotNull null
-        if (owner.methods.none { it.parameterTypes.isEmpty() && it.returnType == modeType }) return@mapNotNull null
+        val getter = owner.methods.singleOrNull {
+            it.parameterTypes.isEmpty() && it.returnType == modeType
+                && AccessFlags.PUBLIC.isSet(it.accessFlags) && !AccessFlags.STATIC.isSet(it.accessFlags)
+        } ?: return@mapNotNull null
         val setter = owner.methods.singleOrNull {
             it.parameterTypes == listOf(modeType) && it.returnType == "V" &&
                 AccessFlags.PUBLIC.isSet(it.accessFlags) && !AccessFlags.STATIC.isSet(it.accessFlags)
         } ?: return@mapNotNull null
-        field to setter
+        Triple(field, setter, getter)
     }.singleOrNull()
-    val modes = classDefBy(modeType).fields.filter {
+    val modeClass = classDefBy(modeType)
+    val modes = modeClass.fields.filter {
         it.type == modeType && AccessFlags.ENUM.isSet(it.accessFlags)
     }.toList()
     if (provider != null && modes.size >= 2) {
-        val (field, setter) = provider
+        val (field, setter, getter) = provider
         mutableClassDefBy(dispatcher.type).apply {
             interfaces.add("${extension.removeSuffix(";")}\$NativeModeAccess;")
+            val audioCheck = nativeSwitch.code().filter {
+                it.opcode == Opcode.INVOKE_STATIC || it.opcode == Opcode.INVOKE_STATIC_RANGE
+            }.mapNotNull { it.reference<MethodReference>() }.distinct().singleOrNull {
+                it.definingClass == field.type && it.parameterTypes == listOf(modeType) && it.returnType == "Z"
+            }
+            if (audioCheck != null) {
+                interfaces.add("${extension.removeSuffix(";")}\$NativeModeReadAccess;")
+                addBridge(
+                    "patch_atvIsAudioMode", emptyList(), "Z", 2,
+                    body = """
+                        iget-object v0, p0, $field
+                        invoke-virtual {v0}, $getter
+                        move-result-object v0
+                        invoke-static {v0}, $audioCheck
+                        move-result v0
+                        return v0
+                    """,
+                )
+            }
             addBridge(
                 "patch_atvPublishMode", listOf("Z"), "V", 4,
                 body = """

@@ -53,53 +53,26 @@ final class AudioVideoChoiceDialog {
         if (active != null && stillCurrent != null && !stillCurrent.ok()) active.dismiss();
     }
 
-    static void showVersions(EnableAudioVideoSwitchPatch.Condition current, Runnable picture,
-                             Consumer<AudioVideoSearch.VersionGoal> search, Runnable cancel) {
-        Activity activity = Utils.getActivity();
-        if (activity == null || activity.isFinishing() || activity.isDestroyed() || !current.ok()) {
-            cancel.run();
-            return;
-        }
-        if (active != null) active.dismiss();
-        CharSequence[] actions = {str(PREFIX + "current_picture"), str(PREFIX + "find_mv"),
-                str(PREFIX + "find_official")};
-        boolean[] submitted = {false};
-        AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle(str(PREFIX + "versions"))
-                .setItems(actions, (ignored, which) -> {
-                    if (!current.ok()) return;
-                    submitted[0] = true;
-                    try {
-                        if (which == 0) picture.run();
-                        else search.accept(which == 1 ? AudioVideoSearch.VersionGoal.MUSIC_VIDEO
-                                : AudioVideoSearch.VersionGoal.OFFICIAL);
-                    } catch (RuntimeException ex) {
-                        cancel.run();
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .create();
-        dialog.setOnDismissListener(ignored -> {
-            if (active == dialog) {
-                active = null;
-                stillCurrent = null;
-            }
-            if (!submitted[0]) cancel.run();
-        });
-        active = dialog;
-        stillCurrent = current;
-        try {
-            dialog.show();
-        } catch (RuntimeException ex) {
-            active = null;
-            stillCurrent = null;
-            cancel.run();
-        }
+    static void showDiscovery(AudioVideoSearch.Discovery discovery, EnableAudioVideoSwitchPatch.Condition current,
+                              @Nullable Runnable picture, Consumer<AudioVideoSearch.Recording> choose, Runnable cancel) {
+        Map<String, AudioVideoSearch.VersionKind> labels = new HashMap<>();
+        var options = discovery.suggestions().stream().map(suggestion -> {
+            labels.put(suggestion.recording().id(), suggestion.kind());
+            return suggestion.recording();
+        }).toList();
+        show(options, null, current, choose, null, picture, labels, cancel);
     }
 
     static void show(List<AudioVideoSearch.Recording> options, @Nullable String query,
                      EnableAudioVideoSwitchPatch.Condition current, Consumer<AudioVideoSearch.Recording> choose,
                      Consumer<String> retry, Runnable cancel) {
+        show(options, query, current, choose, retry, null, Map.of(), cancel);
+    }
+
+    private static void show(List<AudioVideoSearch.Recording> options, @Nullable String query,
+                             EnableAudioVideoSwitchPatch.Condition current, Consumer<AudioVideoSearch.Recording> choose,
+                             @Nullable Consumer<String> retry, @Nullable Runnable picture,
+                             Map<String, AudioVideoSearch.VersionKind> labels, Runnable cancel) {
         Activity activity = Utils.getActivity();
         if (activity == null || activity.isFinishing() || activity.isDestroyed() || !current.ok()) {
             cancel.run();
@@ -116,32 +89,47 @@ final class AudioVideoChoiceDialog {
         keywords.setFilters(new InputFilter[]{new InputFilter.LengthFilter(200)});
         keywords.setHint(str(PREFIX + "query"));
         if (query != null) keywords.setText(query);
-        content.addView(keywords);
+        if (retry != null) content.addView(keywords);
 
         Map<String, Bitmap> thumbnails = new HashMap<>();
         ArrayAdapter<AudioVideoSearch.Recording> adapter = new ArrayAdapter<>(activity, android.R.layout.simple_list_item_1, options) {
             @Override public android.view.View getView(int position, android.view.View recycled, ViewGroup parent) {
                 AudioVideoSearch.Recording item = getItem(position);
-                LinearLayout row = new LinearLayout(activity);
-                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                row.setPaddingRelative(0, padding / 2, 0, padding / 2);
-                ImageView artwork = new ImageView(activity);
-                artwork.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                LinearLayout row;
+                ImageView artwork;
+                TextView label;
+                if (recycled instanceof LinearLayout layout) {
+                    row = layout;
+                    artwork = (ImageView) row.getChildAt(0);
+                    label = (TextView) row.getChildAt(1);
+                } else {
+                    row = new LinearLayout(activity);
+                    row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                    row.setPaddingRelative(0, padding / 2, 0, padding / 2);
+                    artwork = new ImageView(activity);
+                    artwork.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    row.addView(artwork, new LinearLayout.LayoutParams(4 * padding, 3 * padding));
+                    label = new TextView(activity);
+                    label.setPaddingRelative(padding / 2, 0, 0, 0);
+                    row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                }
                 Bitmap thumbnail = thumbnails.get(item.id());
                 if (thumbnail == null) artwork.setImageResource(android.R.drawable.ic_media_play);
                 else artwork.setImageBitmap(thumbnail);
-                row.addView(artwork, new LinearLayout.LayoutParams(4 * padding, 3 * padding));
-                TextView label = new TextView(activity);
-                label.setPaddingRelative(padding / 2, 0, 0, 0);
+                var kind = labels.get(item.id());
+                String category = kind == null ? "" : str(PREFIX + switch (kind) {
+                    case MUSIC_VIDEO -> "label_mv";
+                    case OFFICIAL -> "label_official";
+                    case OTHER -> "label_other";
+                }) + "\n";
                 String artist = item.artists().stream().map(AudioVideoSearch.Artist::name)
                         .collect(java.util.stream.Collectors.joining(", "));
                 long seconds = item.durationMs() / 1000;
                 String length = seconds > 0 ? String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60) : "—";
-                label.setText((item.title().isEmpty() ? item.id() : item.title())
+                label.setText(category + (item.title().isEmpty() ? item.id() : item.title())
                         + "\n" + str(PREFIX + "artist", artist.isEmpty() ? "—" : artist)
                         + "\n" + str(PREFIX + "channel", item.channel().isEmpty() ? "—" : item.channel())
                         + " · " + length);
-                row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
                 return row;
             }
         };
@@ -154,13 +142,16 @@ final class AudioVideoChoiceDialog {
         }
 
         AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle(str(PREFIX + "title"))
-                .setView(content).setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(str(PREFIX + "retry"), null);
+                .setView(content).setNegativeButton(android.R.string.cancel, null);
+        if (retry != null) builder.setPositiveButton(str(PREFIX + "retry"), null);
+        if (picture != null) builder.setNeutralButton(str(PREFIX + "current_picture"), null);
         AlertDialog dialog = builder.create();
         boolean[] submitted = {false};
         AtomicBoolean token = new AtomicBoolean(true);
         dialog.setOnDismissListener(ignored -> {
             token.set(false);
+            thumbnails.clear();
+            list.setAdapter(null);
             if (active == dialog) {
                 active = null;
                 stillCurrent = null;
@@ -190,13 +181,16 @@ final class AudioVideoChoiceDialog {
         };
         list.setOnItemClickListener((parent, view, position, id) ->
                 submit.accept(() -> choose.accept(options.get(position))));
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view ->
+        if (retry != null) dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view ->
                 submit.accept(() -> retry.accept(keywords.getText().toString().trim())));
+        if (picture != null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> submit.accept(picture));
 
         if (options.isEmpty()) return;
         Utils.runOnBackgroundThread(() -> {
             long started = android.os.SystemClock.elapsedRealtime();
+            var requested = new java.util.HashSet<String>();
             for (AudioVideoSearch.Recording item : options) {
+                if (!requested.add(item.id())) continue;
                 if (android.os.SystemClock.elapsedRealtime() - started > 4_000) return;
                 if (!token.get() || !current.ok()) return;
                 Bitmap thumbnail = loadThumbnail(item.id(), token);
@@ -235,7 +229,8 @@ final class AudioVideoChoiceDialog {
                 if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outWidth > 320 || bounds.outHeight > 240) return null;
                 return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
             }
-        } catch (Exception ex) {
+        } catch (java.io.IOException | RuntimeException ex) {
+            EnableAudioVideoSwitchPatch.debug(0, () -> "THUMBNAIL_FAILED " + ex.getClass().getSimpleName());
             return null;
         } finally {
             if (connection != null) connection.disconnect();

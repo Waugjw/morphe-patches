@@ -126,6 +126,7 @@ val backgroundAudioVideoSearchPatch = patch(
         setExtensionIsPatchIncluded("Lapp/morphe/extension/music/patches/BackgroundAudioVideoSearch;")
         PreferenceScreen.PLAYER.addPreferences(
             SwitchPreference("morphe_music_background_audio_video_search", summary = true),
+            SwitchPreference("morphe_music_background_audio_video_wifi_only", summary = true),
         )
     }
 }

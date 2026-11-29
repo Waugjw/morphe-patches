@@ -552,3 +552,27 @@ Base `fd70bb9bce9670050b08f152c53a97b753ff8fda` trên `smart-av-switch/phase-4-s
 
 **Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-8.mpp` (19.971.873 byte).
 **SHA-256** `ec2b12d2a91300dee9f006659e8a37bbb47ae20f091cbf5910796374a5e21cdc`.
+
+# Phase 9 — Final Optimization and Background Discovery
+
+Base `96bdb59f5a8af7cf670dd9712fb22bc9e3a0c381` trên `smart-av-switch/phase-4-sqlite`.
+
+| Báo lỗi P8 | Bằng chứng và thay đổi P9 |
+| --- | --- |
+| Thông báo lỗi khi Crossfade đang chuyển | Mã P8 lấy mẫu trạng thái fade rồi lấy mẫu lại qua `canStartSmartSwitch`. Hai mẫu có thể cho kết quả khác nhau khi chuyển bài bắt đầu hoặc kết thúc giữa hai lời gọi. Nhánh queue còn lấy mẫu lần ba sau khi bị từ chối và có thể báo lỗi khi fade vừa kết thúc. P9 dùng một quyết định READY/WAIT/CAST cho mỗi lần kiểm tra, giữ đúng occurrence, đợi cả tín hiệu fade và playback. Yêu cầu có hạn theo ngân sách sẵn có của Crossfade và không chiếm worker trong lúc đợi. |
+| Nút tai nghe vẫn phát Video B | Với loại nội dung video và UI đang chọn Video, điều kiện `stalePill` của P8 là false nên đường stock được xét trước cặp Audio–Video. Tắt hình làm điều kiện đảo chiều ở lần bấm sau. P9 ghi cặp đã chuyển tại đúng slot/occurrence trong session và tra cặp trước native hoặc icon, cho cả Audio–Video lẫn Video–Video. Đường stock chỉ được ghi nhận nếu xác nhận đúng hướng, ID và ngữ cảnh queue. |
+| Phát video hiện tại bị đen | Đối chiếu bytecode 9.30.53 cho thấy đường same-item stock gọi bộ điều phối playback trước setter mode. Đường P8 chỉ dùng setter. P9 gọi hàm native có kiểm tra quyền và để stock điều phối playback. Khi có Crossfade, nhánh rút gọn từng chỉ phát thông báo mode sẽ nhường quyền cho hàm stock trong yêu cầu này. Xác nhận này dựa trên bytecode và test đường gọi, chưa đo khung hình trên điện thoại. |
+
+- Background dò đúng bài hiện tại sau 6 giây ổn định. Giữ một worker và một snapshot tối đa tám ID trong RAM, TTL 5 phút. Một lượt discovery phân loại MV chính thức, bản phát hành chính thức và phiên bản khác. Phân loại chính thức dựa trên PLAYER cùng bằng chứng bài/nghệ sĩ. Metadata chưa đủ bằng chứng vẫn có thể đi vào bảng chọn ở nhóm phiên bản khác, với PLAYER xác minh mới theo lựa chọn. Tùy chọn Wi-Fi chỉ chi phối lượt nền. Quyền mạng dùng quyền sẵn trong manifest YTM.
+- Nếu chưa có hoặc không có kết quả, mở thẳng video hiện tại và để lượt nền còn hợp lệ tự chạy xong. Có kết quả thì dùng danh sách P6 với nút hiện video hiện tại. Dấu chấm là overlay drawable của ImageView Video khi nhận diện được, không tạo view nhận sự kiện hoặc mục TalkBack. Đổi nguồn, hết TTL, tắt và xóa cache loại đề xuất cũ.
+- SQLite tiếp tục chỉ lưu mapping Audio–Video đã xác nhận sau queue commit. Đề xuất nền không dựa vào việc có một mapping để kết luận hết ứng viên. Foreground có thể dùng lại discovery cùng occurrence và hướng Audio → Video. Khi dùng kết quả đã chuẩn bị, xác minh PLAYER vẫn được thực hiện theo quyền hiện hành.
+- Search dùng nguyên trần 8 request, deadline 13 giây và các giới hạn response. Fixture ba ứng viên gọi ba catalog và kiểm tra ba ID đúng một lần trong lượt phân loại, kể cả khi MV xuất hiện ở hai nguồn. Chọn một hàng gọi thêm một PLAYER riêng. P8 giữ một đề xuất tự động và có thể chờ tới deadline Search sau khi người dùng chọn một nhánh. P9 mở bảng từ RAM hoặc đi thẳng vào video hiện tại mà không đợi Search. P9 giữ tới tám hàng, với tối đa khoảng 80 KiB dữ liệu ký tự UTF-16 cho một nguồn và tám hàng, trước overhead đối tượng. Thumbnail chỉ tải khi mở bảng và mỗi ID một lần trong vòng đời bảng. Adapter tái sử dụng row. Không có số liệu latency, RSS hay pin trên điện thoại để so sánh.
+
+## Kiểm thử và bàn giao
+
+- 85/85 ca JVM và patcher đã qua, gồm hồi quy P1–P8 và các fixture discovery P9. Hai ca SQLite host và 241.803 chuỗi tài nguyên đã qua.
+- Áp đúng bundle bàn giao vào YouTube Music 9.15.51, 9.30.53, 9.47.51 và 9.47.52. Cả bốn qua ART Android 13 trên host. 9.30.53 chạy cả 63 patch và 64 patch có tìm kiếm nền. Bản 63 patch qua thêm dexdump/D8 và ART Android 14–15. Kiểm tra DEX xác nhận marker nền đổi đúng theo cấu hình và các bridge đọc mode, chuẩn bị mode và gọi stock có mặt trong cả bốn phiên bản. Cả bốn APK gốc có resource `video_icon`.
+- Ca tái hiện P8 cho hai thứ tự cập nhật Crossfade và việc nút tai nghe ở Video B dùng mô phỏng điều kiện trên source gốc. Ca màn hình đen được đối chiếu với thứ tự lời gọi trong bytecode native. Chưa xác nhận trên thiết bị thật các khung hình, tua/phát/tạm dừng, Crossfade giữa hiệu ứng, Shuffle/Repeat/Autoplay, TalkBack, Wi-Fi, Cast, Jam hoặc mạng PLAYER. Các phiên bản Android 8–12 và 16 trở lên chưa chạy ART ở P9.
+
+**Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Final.mpp` (19.984.719 byte, tăng 12.846 byte so với P8).
+**SHA-256** `4d463baf837573d1772489ce019ae702e62281402e547f709bf10502b1edc7ec`.

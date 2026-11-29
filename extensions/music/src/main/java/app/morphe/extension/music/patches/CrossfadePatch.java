@@ -2123,8 +2123,21 @@ public class CrossfadePatch {
         return crossfadeInProgress || autoAdvanceCrossfadeActive || outgoingFadePreStarted;
     }
 
-    static boolean canStartSmartSwitch() {
-        return !isTransferInProgress() && !isAudioRoutedToCast();
+    enum SwitchGate { READY, WAIT, CAST }
+
+    static SwitchGate smartSwitchGate() {
+        // Query the comparatively expensive route first. A single transfer sample distinguishes
+        // deferral from refusal; checking the two independently can misclassify a transition.
+        if (smartSwitchCast()) return SwitchGate.CAST;
+        return isTransferInProgress() ? SwitchGate.WAIT : SwitchGate.READY;
+    }
+
+    static boolean smartSwitchCast() {
+        return isAudioRoutedToCast();
+    }
+
+    static long smartSwitchWaitBudgetMs() {
+        return (long) READY_TIMEOUT_MS + getCrossfadeDurationMs();
     }
 
     // Set the load mode without broadcasting a mode change to the still-playing source.
@@ -2135,8 +2148,13 @@ public class CrossfadePatch {
         return true;
     }
 
-    static void observeNativeSmartSwitch(VideoToggleAccess toggle, String source, boolean toVideo) {
-        if (toVideo) startSmartSwitch(source, null);
+    static void observeNativeSmartSwitch(VideoToggleAccess toggle, String source, boolean toVideo, boolean pictureOnly) {
+        if (toVideo) {
+            startSmartSwitch(source, null);
+            // The stock same-item branch also updates the playback pipeline. The older
+            // forced-mode shortcut publishes only the UI state and suppresses that branch.
+            if (pictureOnly) audioModeWasForced = false;
+        }
         WeakReference<VideoToggleAccess> observer = new WeakReference<>(toggle);
         SmartSwitch attempt = smartSwitch;
         mainHandler.postDelayed(() -> {

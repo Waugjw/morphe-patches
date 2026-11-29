@@ -276,29 +276,10 @@ public class EnableAudioVideoSwitchPatchTest {
     }
 
     @Test
-    public void busyCrossfadeWaitsForSignalAndCancelsWithStaleSource() throws Exception {
-        AtomicBoolean valid = new AtomicBoolean(true);
-        AtomicBoolean fading = new AtomicBoolean(true);
-        for (boolean cancel : new boolean[]{false, true}) {
-            fading.set(true);
-            valid.set(true);
-            CountDownLatch checked = new CountDownLatch(1);
-            var task = new java.util.concurrent.FutureTask<>(() -> EnableAudioVideoSwitchPatch.awaitTransferEnd(
-                    valid::get, () -> { checked.countDown(); return fading.get(); }));
-            Thread worker = new Thread(task);
-            worker.setDaemon(true);
-            worker.start();
-            try {
-                assertTrue(checked.await(2, TimeUnit.SECONDS));
-                assertFalse(task.isDone());
-                if (cancel) valid.set(false);
-                else fading.set(false);
-                EnableAudioVideoSwitchPatch.signalPlaybackChange();
-                assertEquals(!cancel, task.get(2, TimeUnit.SECONDS));
-            } finally {
-                worker.interrupt();
-            }
-        }
+    public void fadeResumesOnlyAfterTransferAndPlaybackAreBothReady() {
+        assertTrue(EnableAudioVideoSwitchPatch.shouldDeferFade(true, true));
+        assertTrue(EnableAudioVideoSwitchPatch.shouldDeferFade(false, false));
+        assertFalse(EnableAudioVideoSwitchPatch.shouldDeferFade(false, true));
     }
 
     @Test
@@ -316,6 +297,11 @@ public class EnableAudioVideoSwitchPatchTest {
     public void backgroundDefaultsOffAndYieldingDoesNotDuplicateTheCurrentItem() {
         assertFalse(BackgroundAudioVideoSearch.isPatchIncluded());
         assertFalse(Settings.BACKGROUND_AUDIO_VIDEO_SEARCH.get());
+        assertFalse(Settings.BACKGROUND_AUDIO_VIDEO_WIFI_ONLY.get());
+        assertFalse(BackgroundAudioVideoSearch.allowNetwork(true, true, false));
+        assertFalse(BackgroundAudioVideoSearch.allowNetwork(false, false, false));
+        assertTrue(BackgroundAudioVideoSearch.allowNetwork(true, true, true));
+        assertTrue(BackgroundAudioVideoSearch.allowNetwork(false, true, false));
         Object queue = new Object(), lane = new Object(), item = new Object();
         long ticket = SmartVideoCache.ticket();
         AtomicBoolean current = new AtomicBoolean(true);
@@ -343,10 +329,13 @@ public class EnableAudioVideoSwitchPatchTest {
     public void headphonesOnAnExistingVideoRevealThePictureDirectly() {
         VideoInformation.setVideoId(VIDEO_ID);
         EnableAudioVideoSwitchPatch.setCurrentTrack(VIDEO_ID, EnableAudioVideoSwitchPatch.VIDEO_TYPE);
-        AtomicBoolean videoMode = new AtomicBoolean();
-        EnableAudioVideoSwitchPatch.NativeModeAccess nativeMode = videoMode::set;
-        assertTrue(EnableAudioVideoSwitchPatch.handlePillClick(nativeMode, true, true, true));
-        assertTrue(videoMode.get());
+        AtomicBoolean nativePlayback = new AtomicBoolean();
+        var dispatcher = new EnableAudioVideoSwitchPatch.NativeClickAccess() {
+            @Override public boolean patch_atvCanSwitchNatively() { return true; }
+            @Override public void patch_atvRunNativeSwitch() { nativePlayback.set(true); }
+        };
+        assertTrue(EnableAudioVideoSwitchPatch.handlePillClick(dispatcher, true, true, true));
+        assertTrue(nativePlayback.get());
         assertEquals(VIDEO_ID, VideoInformation.getVideoId());
     }
 

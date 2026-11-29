@@ -5,27 +5,39 @@
 
 package app.morphe.extension.music.patches;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
 import app.morphe.extension.music.settings.Settings;
-import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.Setting;
 
-/** One speculative search for the current, fully identified local track. */
+/** One discovery job and one small, occurrence-bound result in memory. */
 public final class BackgroundAudioVideoSearch {
+    private static final long STABLE_MS = 6_000;
+    static final long DISCOVERY_TTL_MS = 5 * 60_000;
     private static final Object lock = new Object();
     @Nullable private static Work active;
     @Nullable private static Source attempted;
     @Nullable private static Warm warm;
     private static boolean listening;
+    private static long startGeneration;
     private static final SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
         if (Settings.BACKGROUND_AUDIO_VIDEO_SEARCH.key.equals(key)
+                || Settings.BACKGROUND_AUDIO_VIDEO_WIFI_ONLY.key.equals(key)
                 || Settings.ENABLE_AUDIO_VIDEO_SWITCH.key.equals(key)) {
             refresh();
+            EnableAudioVideoSwitchPatch.refreshPills();
             AudioVideoChoiceDialog.scheduleRecheck();
         }
     };
@@ -52,14 +64,25 @@ public final class BackgroundAudioVideoSearch {
 
     static final class Work {
         final Source source;
+        final CountDownLatch done = new CountDownLatch(1);
         volatile boolean cancelled;
+        boolean running;
+        long startToken;
+        long nextNetworkCheck;
+        boolean networkAllowed;
 
         Work(Source source) {
             this.source = source;
         }
 
         boolean current() {
-            return canContinue(enabled(), EnableAudioVideoSwitchPatch.manualSwitchInProgress());
+            if (!canContinue(enabled(), false)) return false;
+            long now = SystemClock.elapsedRealtime();
+            if (now >= nextNetworkCheck) {
+                networkAllowed = networkPermitsDiscovery();
+                nextNetworkCheck = now + 1_000;
+            }
+            return networkAllowed && !(Settings.CROSSFADE_ENABLED.isAvailable() && CrossfadePatch.smartSwitchCast());
         }
 
         boolean canContinue(boolean featureEnabled, boolean userPending) {
@@ -68,41 +91,58 @@ public final class BackgroundAudioVideoSearch {
         }
     }
 
-    record Warm(Source source, @Nullable SmartVideoCache.Mapping mapping,
-                @Nullable AudioVideoSearch.Recording version) {}
+    record Warm(Source source, AudioVideoSearch.Discovery discovery, long expires) {
+        boolean valid(long now, long ticket, Object queue, Object item, String id) {
+            return now < expires && source.ticket() == ticket && source.queue() == queue
+                    && source.item() == item && source.id().equals(id);
+        }
+    }
+
+    static boolean allowNetwork(boolean wifiOnly, boolean connected, boolean wifi) {
+        return connected && (!wifiOnly || wifi);
+    }
+
+    private static boolean networkPermitsDiscovery() {
+        Context context = Utils.getContext();
+        if (context == null || context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE)
+                != PackageManager.PERMISSION_GRANTED) return false;
+        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+        if (manager == null) return false;
+        NetworkCapabilities capabilities = manager.getNetworkCapabilities(manager.getActiveNetwork());
+        return capabilities != null && allowNetwork(Settings.BACKGROUND_AUDIO_VIDEO_WIFI_ONLY.get(),
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI));
+    }
 
     static void refresh() {
         if (!isPatchIncluded()) return;
-        Work work;
         Source source = enabled() ? EnableAudioVideoSwitchPatch.backgroundSource() : null;
+        Work scheduled = null;
+        boolean clearBadge = false;
         synchronized (lock) {
             if (!listening && Utils.getContext() != null) {
                 Setting.preferences.preferences.registerOnSharedPreferenceChangeListener(listener);
                 listening = true;
             }
-            if (!enabled()) {
-                if (active != null) active.cancelled = true;
-                attempted = null;
+            if (warm != null && !warm.source().same(source)) {
                 warm = null;
-                return;
+                clearBadge = true;
             }
-            if (warm != null && !warm.source().same(source)) warm = null;
             if (source == null) attempted = null;
-            if (active != null) {
-                if (!active.source.same(source)) active.cancelled = true;
-                return;
+            if (active != null && !active.source.same(source)) {
+                active.cancelled = true;
+                if (!active.running) active = null;
             }
-            if (!canSchedule(source, attempted, EnableAudioVideoSwitchPatch.manualSwitchInProgress())) return;
-            attempted = source;
-            active = work = new Work(source);
+            if (active == null && canSchedule(source, attempted, EnableAudioVideoSwitchPatch.manualSwitchInProgress())) {
+                attempted = source;
+                active = scheduled = new Work(source);
+                scheduled.startToken = ++startGeneration;
+            }
         }
-        try {
-            Utils.runOnBackgroundThread(() -> search(work));
-        } catch (RuntimeException ex) {
-            synchronized (lock) {
-                if (active == work) active = null;
-            }
-            Logger.printDebug(() -> "Could not schedule background audio/video search");
+        if (clearBadge) EnableAudioVideoSwitchPatch.refreshPills();
+        if (scheduled != null) {
+            long token = scheduled.startToken;
+            Utils.runOnMainThreadDelayed(() -> start(token), STABLE_MS);
         }
     }
 
@@ -110,12 +150,35 @@ public final class BackgroundAudioVideoSearch {
         return source != null && !source.same(previous) && !userPending;
     }
 
-    static void cancelForUser() {
-        if (!isPatchIncluded()) return;
-        Source source = enabled() ? EnableAudioVideoSwitchPatch.backgroundSource() : null;
+    static void clear() {
         synchronized (lock) {
-            if (active != null) active.cancelled = true;
-            if (source != null) attempted = source;
+            if (active != null) {
+                active.cancelled = true;
+                if (!active.running) active = null;
+            }
+            warm = null;
+            attempted = null;
+        }
+        EnableAudioVideoSwitchPatch.refreshPills();
+        AudioVideoChoiceDialog.scheduleRecheck();
+    }
+
+    private static void start(long token) {
+        Work work;
+        synchronized (lock) {
+            work = active;
+            if (work == null || work.startToken != token) return;
+            if (!work.canContinue(enabled(), EnableAudioVideoSwitchPatch.manualSwitchInProgress())) {
+                active = null;
+                return;
+            }
+            work.running = true;
+        }
+        try {
+            Utils.runOnBackgroundThread(() -> search(work));
+        } catch (RuntimeException ex) {
+            finish(work);
+            EnableAudioVideoSwitchPatch.debug(0, () -> "DISCOVERY_SCHEDULE_FAILED " + ex.getClass().getSimpleName());
         }
     }
 
@@ -123,47 +186,85 @@ public final class BackgroundAudioVideoSearch {
     static Warm warmed(String id, long ticket, Object queue, Object item) {
         if (!enabled()) return null;
         synchronized (lock) {
-            if (warm == null) return null;
-            Source source = warm.source();
-            return source.id().equals(id) && source.ticket() == ticket && source.queue() == queue
-                    && source.item() == item ? warm : null;
+            Warm result = warm;
+            return result != null && result.valid(SystemClock.elapsedRealtime(), ticket, queue, item, id) ? result : null;
         }
     }
 
+    static boolean hasMusicVideo(String id) {
+        if (!enabled()) return false;
+        Warm candidate;
+        synchronized (lock) {
+            candidate = warm;
+        }
+        return candidate != null && id.equals(candidate.source().id())
+                && SystemClock.elapsedRealtime() < candidate.expires()
+                && SmartVideoCache.current(candidate.source().ticket())
+                && candidate.source().current().ok() && candidate.discovery().hasMusicVideo();
+    }
+
+    @Nullable
+    static AudioVideoSearch.Discovery joinAudio(Source source) throws InterruptedException {
+        Work match;
+        synchronized (lock) {
+            match = active;
+            if (match == null || !match.running || match.cancelled || !match.source.same(source)) match = null;
+        }
+        if (match != null) {
+            EnableAudioVideoSwitchPatch.debug(0, () -> "DISCOVERY_JOIN");
+            if (!match.done.await(AudioVideoSearchClient.SEARCH_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                throw new InterruptedException("Discovery deadline");
+            }
+        }
+        Warm result = warmed(source.id(), source.ticket(), source.queue(), source.item());
+        return result == null ? null : result.discovery();
+    }
+
     private static void search(Work work) {
-        Source source = work.source;
         try {
-            if (!work.current() || EnableAudioVideoSwitchPatch.hasRememberedPair(source.id())) return;
-            Context context = Utils.getContext();
-            if (context == null) return;
-            boolean audioSource = EnableAudioVideoSwitchPatch.AUDIO_TYPE.equals(source.type());
-            var direction = AudioVideoSearch.Direction.VIDEO;
-            if (!work.current()) return;
-            if (audioSource && !SmartVideoCache.lookup(context, source.ticket(), source.id(), direction, 0).isEmpty()) {
+            if (!work.current()) {
+                EnableAudioVideoSwitchPatch.debug(0, () -> "DISCOVERY_INELIGIBLE");
                 return;
             }
+            Source source = work.source;
             var client = new AudioVideoSearchClient(work::current, 0);
             var search = new AudioVideoSearch(client, work::current, 0);
             var local = EnableAudioVideoSwitchPatch.backgroundMetadata(source, work::current);
-            var result = audioSource
-                    ? search.discover(source.id(), source.type(), source.duration(), direction, null, local, null)
-                    : search.discoverVersion(source.id(), source.type(), source.duration(),
-                            AudioVideoSearch.VersionGoal.MUSIC_VIDEO, local, null, null);
-            var version = search.verifiedVersion();
-            if ((result.evidence() != null || version != null) && work.current()) {
-                synchronized (lock) {
-                    if (active == work && !work.cancelled && enabled()) {
-                        warm = new Warm(source, result.evidence(), version);
-                    }
-                }
+            var discovery = search.discoverAlternatives(source.id(), source.type(), source.duration(), local);
+            if (discovery == null || discovery.suggestions().isEmpty() || !work.current()) {
+                EnableAudioVideoSwitchPatch.debug(0, () -> "DISCOVERY_EMPTY_OR_CANCELLED");
+                return;
             }
-        } catch (RuntimeException ex) {
-            Logger.printDebug(() -> "Background audio/video search cancelled: " + ex.getClass().getSimpleName());
-        } finally {
+            Warm entry = new Warm(source, discovery, SystemClock.elapsedRealtime() + DISCOVERY_TTL_MS);
             synchronized (lock) {
-                if (active == work) active = null;
+                if (active != work || work.cancelled || !enabled() || !SmartVideoCache.current(source.ticket())) return;
+                warm = entry;
             }
-            refresh();
+            EnableAudioVideoSwitchPatch.debug(0, () -> "DISCOVERY_READY count=" + discovery.suggestions().size());
+            EnableAudioVideoSwitchPatch.refreshPills();
+            long expires = entry.expires();
+            Utils.runOnMainThreadDelayed(() -> expire(expires), DISCOVERY_TTL_MS);
+        } catch (RuntimeException ex) {
+            EnableAudioVideoSwitchPatch.debug(0, () -> "DISCOVERY_FAILED " + ex.getClass().getSimpleName());
+        } finally {
+            finish(work);
         }
+    }
+
+    private static void expire(long deadline) {
+        synchronized (lock) {
+            if (warm == null || warm.expires() != deadline) return;
+            warm = null;
+        }
+        EnableAudioVideoSwitchPatch.refreshPills();
+        AudioVideoChoiceDialog.scheduleRecheck();
+    }
+
+    private static void finish(Work work) {
+        synchronized (lock) {
+            if (active == work) active = null;
+        }
+        work.done.countDown();
+        refresh();
     }
 }

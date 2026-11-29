@@ -290,6 +290,8 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting ENABLE_AUDIO_VIDEO_SWITCH = new BooleanSetting("morphe_music_enable_audio_video_switch", FALSE, true, parentNot(Settings.HIDE_AUDIO_VIDEO_TOGGLE));
     public static final BooleanSetting BACKGROUND_AUDIO_VIDEO_SEARCH = new BooleanSetting(
             "morphe_music_background_audio_video_search", FALSE, parent(ENABLE_AUDIO_VIDEO_SWITCH));
+    public static final BooleanSetting BACKGROUND_AUDIO_VIDEO_WIFI_ONLY = new BooleanSetting(
+            "morphe_music_background_audio_video_wifi_only", FALSE, parent(BACKGROUND_AUDIO_VIDEO_SEARCH));
     public static final BooleanSetting HIDE_LYRICS_SHARE_BUTTON = new BooleanSetting("morphe_music_hide_lyrics_share_button", FALSE, true);
     public static final BooleanSetting HIDE_LYRICS_TRANSLATE_BUTTON = new BooleanSetting("morphe_music_hide_lyrics_translate_button", FALSE, true);
     public static final BooleanSetting HIDE_REPEAT_BUTTON = new BooleanSetting("morphe_music_hide_repeat_button", FALSE, true);
