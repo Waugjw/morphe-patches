@@ -516,3 +516,22 @@ Chưa có điện thoại/emulator để xác nhận khung hình đầu tiên, �
 
 **Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-6.mpp` (19.956.289 byte).
 **SHA-256** `bfacc7415ab6cb99a5337f697eb18b118fb2be4437358fc5af4644c74c38fc72`.
+
+# Phase 7 — Background Audio/Video Search
+
+Base `294d9bbfb59216b59136e81052b1738bb3478800` trên `smart-av-switch/phase-4-sqlite`.
+
+- **Crossfade**. Replay host dùng guard P6 và mô phỏng Crossfade kéo dài 2.100 ms. Lệnh chờ 1.500 ms trả false sau khoảng 1.518 ms, dù đúng guard cho phép chuyển sau khi hiệu ứng kết thúc. Trong fallback, false này được trả từ `switchInQueue` ra `completeSwitch` và dẫn tới `showSwitchMessage`. Đường stock cũng từng từ chối ngay khi Crossfade bận. Đây là đường lỗi đã tái hiện từ mã, chưa gắn chính xác từng lần bấm trong Logcat vào một thao tác runtime cụ thể.
+- **Giữ yêu cầu**. Worker chờ tín hiệu kết thúc Crossfade hoặc thay đổi playback/queue. Kiểm tra lại queue, lane, thứ tự hàng, item nguồn, quyền truy cập và thao tác hiện tại trước khi thực hiện. Người dùng bấm chuyển lần nữa có thể thay thế yêu cầu đang chờ. Nếu fade bắt đầu trở lại trước khi chèn queue, trả quyền điều khiển rồi chờ lại ngoài lock của AutoSongVersion. Không ngắt fade, không đặt thêm thời gian chờ tối đa. Guard Cast tiếp tục có hiệu lực.
+- **Patch tùy chọn**. `Background Audio/Video Search` phụ thuộc `Enable audio/video switch`, mặc định không được chọn. Công tắc nhóm Trình phát mặc định tắt và có mô tả pin/dữ liệu. Khi tắt, đánh dấu công việc cũ bị hủy và xóa đề xuất RAM. Request đang chờ I/O có thể cần hết timeout mạng hiện có để trả về. Kết quả cũ bị bỏ và không phát request kế tiếp.
+- **Giới hạn nền**. Chỉ dùng một worker và một item hiện tại có ID, loại media và danh tính hàng chờ rõ ràng. Chưa dò bài kế tiếp vì ABI hiện tại chưa cung cấp loại media của item tiếp theo đủ tin cậy. Bỏ qua nếu đã có SQLite hoặc mapping phiên phát. Chỉ giữ tối đa một đề xuất đã xác minh chặt trong RAM, kiểm tra lại khi dùng cho chuyển thủ công. Nền không ghi mapping, mở bảng chọn, hiện toast, tải stream hay sửa queue. Bấm nút chuyển hủy phép suy đoán ngay, cho thao tác trực tiếp chạy theo luồng riêng.
+- **Phạm vi P8**. Khi video hiện tại đang ở chế độ tai nghe và quyền native cho phép, nút Video yêu cầu hiện hình ảnh của chính video đang phát. Áp dụng giống nhau khi nền bật/tắt hoặc thiếu patch. Giữ bảng chọn P6 cho các ứng viên tìm kiếm chưa chắc chắn.
+
+## Kiểm thử và bàn giao
+
+- 79/79 ca JVM và patcher, gồm 2 ca SQLite và ca tương thích Jam. Kiểm tra 241.791 chuỗi tài nguyên. Regression bao gồm Crossfade còn bận, hủy khi đổi nguồn, đổi thứ tự queue, giữ tác vụ nền duy nhất, ưu tiên thao tác trực tiếp và hiện hình ảnh của video đang phát.
+- Áp chính bundle bàn giao cho YouTube Music 9.15.51, 9.30.53, 9.47.51 và 9.47.52. Cả bốn qua ART Android 13 trên host. 9.30.53 với 63 patch qua dexdump/D8 và ART Android 14–15. Cấu hình 64 patch có thêm tìm kiếm nền qua ART Android 13. Kiểm tra DEX xác nhận marker patch nền tắt ở cấu hình 63, bật ở 64 và gate vẫn tồn tại trong cả hai.
+- Chưa kiểm thử playback, hiện khung hình đầu tiên hoặc lưu lượng tìm kiếm nền trên điện thoại thật. Các bài kiểm tra nền trên host xác minh gate, hủy và xếp lịch bằng mô phỏng. ART kiểm tra bytecode. Chưa chạy ART Android 8–12 hoặc từ 16 trở lên.
+
+**Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-7.mpp` (19.961.239 byte).
+**SHA-256** `74ab9d518e8d89b3d4e5e04b95fea1fe819ba25ff84ebe00e6883194c35b1aa3`.

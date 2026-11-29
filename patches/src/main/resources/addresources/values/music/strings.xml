@@ -1005,7 +1005,8 @@ Lyrics come from third-party services that are not affiliated with, sponsored, o
     <string name="morphe_music_audio_video_choice_title">Choose an Audio/Video version</string>
     <string name="morphe_music_audio_video_choice_query">Search keywords</string>
     <string name="morphe_music_audio_video_choice_retry">Search again</string>
-    <string name="morphe_music_audio_video_choice_picture">Show current video</string>
     <string name="morphe_music_audio_video_choice_artist">Artist: %1$s</string>
     <string name="morphe_music_audio_video_choice_channel">Channel: %1$s</string>
+    <string name="morphe_music_background_audio_video_search_title">Background Audio/Video Search</string>
+    <string name="morphe_music_background_audio_video_search_summary">Looks up the current track in advance. May use additional battery and mobile data.</string>
 </resources>

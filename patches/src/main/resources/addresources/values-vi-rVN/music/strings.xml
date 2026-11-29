@@ -940,7 +940,8 @@ Lời bài hát đến từ các dịch vụ bên thứ ba không liên quan, t�
     <string name="morphe_music_audio_video_choice_title">Chọn phiên bản Audio/Video</string>
     <string name="morphe_music_audio_video_choice_query">Từ khóa tìm kiếm</string>
     <string name="morphe_music_audio_video_choice_retry">Tìm lại</string>
-    <string name="morphe_music_audio_video_choice_picture">Hiện hình ảnh video đang phát</string>
     <string name="morphe_music_audio_video_choice_artist">Nghệ sĩ: %1$s</string>
     <string name="morphe_music_audio_video_choice_channel">Kênh: %1$s</string>
+    <string name="morphe_music_background_audio_video_search_title">Tìm kiếm Audio/Video trong nền</string>
+    <string name="morphe_music_background_audio_video_search_summary">Tìm trước phiên bản tương ứng của bài đang phát. Có thể tốn thêm pin và dữ liệu di động.</string>
 </resources>

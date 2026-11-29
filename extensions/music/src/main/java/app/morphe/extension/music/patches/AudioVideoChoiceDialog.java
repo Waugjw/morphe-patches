@@ -53,9 +53,9 @@ final class AudioVideoChoiceDialog {
         if (active != null && stillCurrent != null && !stillCurrent.ok()) active.dismiss();
     }
 
-    static void show(List<AudioVideoSearch.Recording> options, @Nullable String query, boolean offerPicture,
+    static void show(List<AudioVideoSearch.Recording> options, @Nullable String query,
                      EnableAudioVideoSwitchPatch.Condition current, Consumer<AudioVideoSearch.Recording> choose,
-                     Consumer<String> retry, Runnable picture, Runnable cancel) {
+                     Consumer<String> retry, Runnable cancel) {
         Activity activity = Utils.getActivity();
         if (activity == null || activity.isFinishing() || activity.isDestroyed() || !current.ok()) {
             cancel.run();
@@ -112,7 +112,6 @@ final class AudioVideoChoiceDialog {
         AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle(str(PREFIX + "title"))
                 .setView(content).setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(str(PREFIX + "retry"), null);
-        if (offerPicture) builder.setNeutralButton(str(PREFIX + "picture"), null);
         AlertDialog dialog = builder.create();
         boolean[] submitted = {false};
         AtomicBoolean token = new AtomicBoolean(true);
@@ -149,7 +148,6 @@ final class AudioVideoChoiceDialog {
                 submit.accept(() -> choose.accept(options.get(position))));
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view ->
                 submit.accept(() -> retry.accept(keywords.getText().toString().trim())));
-        if (offerPicture) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> submit.accept(picture));
 
         if (options.isEmpty()) return;
         Utils.runOnBackgroundThread(() -> {

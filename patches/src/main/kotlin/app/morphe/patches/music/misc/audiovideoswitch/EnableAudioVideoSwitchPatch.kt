@@ -28,6 +28,7 @@ import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreferen
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
 import app.morphe.util.findInstructionIndicesReversedOrThrow
+import app.morphe.util.setExtensionIsPatchIncluded
 import com.android.tools.smali.dexlib2.Opcode
 
 private const val EXTENSION_CLASS =
@@ -109,5 +110,22 @@ val enableAudioVideoSwitchPatch = patch(
                 )
             }
         }
+    }
+}
+
+
+val backgroundAudioVideoSearchPatch = patch(
+    name = "Background Audio/Video Search",
+    description = "Looks up the current track's counterpart in the background. Can increase battery and network usage.",
+    default = false,
+) {
+    dependsOn(enableAudioVideoSwitchPatch)
+    compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
+
+    execute {
+        setExtensionIsPatchIncluded("Lapp/morphe/extension/music/patches/BackgroundAudioVideoSearch;")
+        PreferenceScreen.PLAYER.addPreferences(
+            SwitchPreference("morphe_music_background_audio_video_search", summary = true),
+        )
     }
 }

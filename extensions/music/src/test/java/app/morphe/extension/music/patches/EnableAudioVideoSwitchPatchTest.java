@@ -276,6 +276,80 @@ public class EnableAudioVideoSwitchPatchTest {
     }
 
     @Test
+    public void busyCrossfadeWaitsForSignalAndCancelsWithStaleSource() throws Exception {
+        AtomicBoolean valid = new AtomicBoolean(true);
+        AtomicBoolean fading = new AtomicBoolean(true);
+        for (boolean cancel : new boolean[]{false, true}) {
+            fading.set(true);
+            valid.set(true);
+            CountDownLatch checked = new CountDownLatch(1);
+            var task = new java.util.concurrent.FutureTask<>(() -> EnableAudioVideoSwitchPatch.awaitTransferEnd(
+                    valid::get, () -> { checked.countDown(); return fading.get(); }));
+            Thread worker = new Thread(task);
+            worker.setDaemon(true);
+            worker.start();
+            try {
+                assertTrue(checked.await(2, TimeUnit.SECONDS));
+                assertFalse(task.isDone());
+                if (cancel) valid.set(false);
+                else fading.set(false);
+                EnableAudioVideoSwitchPatch.signalPlaybackChange();
+                assertEquals(!cancel, task.get(2, TimeUnit.SECONDS));
+            } finally {
+                worker.interrupt();
+            }
+        }
+    }
+
+    @Test
+    public void waitingSnapshotRejectsReorderingEvenWhenTheSourceSurvives() {
+        Object source = new Object(), next = new Object(), later = new Object();
+        assertTrue(EnableAudioVideoSwitchPatch.sameQueueOrder(
+                new Object[]{source, next, later}, new Object[]{source, next, later}));
+        assertFalse(EnableAudioVideoSwitchPatch.sameQueueOrder(
+                new Object[]{source, next, later}, new Object[]{source, later, next}));
+        assertFalse(EnableAudioVideoSwitchPatch.sameQueueOrder(
+                new Object[]{source, next}, new Object[]{source, next, later}));
+    }
+
+    @Test
+    public void backgroundDefaultsOffAndYieldingDoesNotDuplicateTheCurrentItem() {
+        assertFalse(BackgroundAudioVideoSearch.isPatchIncluded());
+        assertFalse(Settings.BACKGROUND_AUDIO_VIDEO_SEARCH.get());
+        Object queue = new Object(), lane = new Object(), item = new Object();
+        long ticket = SmartVideoCache.ticket();
+        AtomicBoolean current = new AtomicBoolean(true);
+        var source = new BackgroundAudioVideoSearch.Source(AUDIO_ID, EnableAudioVideoSwitchPatch.AUDIO_TYPE,
+                180_000, ticket, queue, lane, item, current::get);
+        var sameOccurrence = new BackgroundAudioVideoSearch.Source(AUDIO_ID, EnableAudioVideoSwitchPatch.AUDIO_TYPE,
+                181_000, ticket, queue, lane, item, current::get);
+        var newOccurrence = new BackgroundAudioVideoSearch.Source(AUDIO_ID, EnableAudioVideoSwitchPatch.AUDIO_TYPE,
+                180_000, ticket, queue, lane, new Object(), current::get);
+        assertFalse(BackgroundAudioVideoSearch.canSchedule(sameOccurrence, source, false));
+        assertFalse(BackgroundAudioVideoSearch.canSchedule(newOccurrence, source, true));
+        assertTrue(BackgroundAudioVideoSearch.canSchedule(newOccurrence, source, false));
+        var work = new BackgroundAudioVideoSearch.Work(source);
+        assertFalse(work.canContinue(false, false));
+        assertFalse(work.canContinue(true, true));
+        assertTrue(work.canContinue(true, false));
+        current.set(false);
+        assertFalse(work.canContinue(true, false));
+        current.set(true);
+        work.cancelled = true;
+        assertFalse(work.canContinue(true, false));
+    }
+
+    @Test
+    public void headphonesOnAnExistingVideoRevealThePictureDirectly() {
+        VideoInformation.setVideoId(VIDEO_ID);
+        EnableAudioVideoSwitchPatch.setCurrentTrack(VIDEO_ID, EnableAudioVideoSwitchPatch.VIDEO_TYPE);
+        AtomicBoolean videoMode = new AtomicBoolean();
+        EnableAudioVideoSwitchPatch.NativeModeAccess nativeMode = videoMode::set;
+        assertTrue(EnableAudioVideoSwitchPatch.handlePillClick(nativeMode, true, true, true));
+        assertTrue(videoMode.get());
+    }
+
+    @Test
     public void queueMutationRechecksRequestOnExecutor() {
         AtomicBoolean current = new AtomicBoolean(true);
         TestQueue queue = new TestQueue(task -> {

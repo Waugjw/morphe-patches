@@ -197,6 +197,21 @@ internal fun installAudioVideoPillHook(extension: String) {
             return v0
         """,
     )
+    mutableClassDefBy(dispatcher.type).apply {
+        interfaces.add("${extension.removeSuffix(";")}\$NativeClickAccess;")
+        val invoke = if (AccessFlags.PRIVATE.isSet(nativeSwitch.accessFlags)) "invoke-direct" else "invoke-virtual"
+        addBridge(
+            "patch_atvRunNativeSwitch", emptyList(), "V", 2,
+            body = """
+                invoke-virtual {p0}, ${dispatcher.type}->$NATIVE_ACCESS()Z
+                move-result v0
+                if-eqz v0, :done
+                $invoke {p0}, $nativeSwitch
+                :done
+                return-void
+            """,
+        )
+    }
     // Use the same broadcasting mode provider as Crossfade, independently of patch selection.
     val provider = dispatcher.fields.mapNotNull { field ->
         val owner = runCatching { classDefBy(field.type) }.getOrNull() ?: return@mapNotNull null

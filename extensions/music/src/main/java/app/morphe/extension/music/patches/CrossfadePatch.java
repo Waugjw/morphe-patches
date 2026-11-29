@@ -596,6 +596,7 @@ public class CrossfadePatch {
                 autoAdvanceCrossfadeActive = false;
                 queueAdvancedByMonitor = false;
                 outgoingFadePreStarted = false;
+                EnableAudioVideoSwitchPatch.signalPlaybackChange();
                 logDebug(() -> "9.x: manual skip aborted volume-fade, proceeding with normal crossfade");
             }
 
@@ -1249,6 +1250,7 @@ public class CrossfadePatch {
                         + " fade-out already in flight (pre-started at swap time)");
                 pendingOutPlayer = null;
                 outgoingFadePreStarted = false;
+                EnableAudioVideoSwitchPatch.signalPlaybackChange();
             } else {
                 // Otherwise the outgoing track can end before its volume reaches zero.
                 long fadeOutDuration = fadeDuration;
@@ -1586,6 +1588,7 @@ public class CrossfadePatch {
             Utils.getContext().sendBroadcast(intent);
         }
         heldAudioEffectSessionCloses.clear();
+        EnableAudioVideoSwitchPatch.signalPlaybackChange();
     }
 
     private static void animateCrossfade(final ExoPlayerAccess inPlayer, final long durationOverrideMs) {
@@ -2116,9 +2119,12 @@ public class CrossfadePatch {
 
     // A transition already owns two players and may have advanced the queue. Let it finish
     // rather than snapping to a different player or resuming a paused session.
+    static boolean isTransferInProgress() {
+        return crossfadeInProgress || autoAdvanceCrossfadeActive || outgoingFadePreStarted;
+    }
+
     static boolean canStartSmartSwitch() {
-        return !crossfadeInProgress && !autoAdvanceCrossfadeActive && !outgoingFadePreStarted
-                && !isAudioRoutedToCast();
+        return !isTransferInProgress() && !isAudioRoutedToCast();
     }
 
     // Set the load mode without broadcasting a mode change to the still-playing source.
