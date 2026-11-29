@@ -533,6 +533,118 @@ public class AudioVideoSearchTest {
     }
 
     @Test
+    public void oversizedTokensAndDeepSideDataDoNotHideLaterRows() throws IOException {
+        String card = "{\"musicCardShelfRenderer\":{\"title\":{\"simpleText\":\"Moon\"},"
+                + "\"subtitle\":{\"simpleText\":\"" + "y".repeat(32_000) + "\"},"
+                + "\"onTap\":{\"watchEndpoint\":{\"videoId\":\"" + FIRST + "\"}}}}";
+        String data = "{\"contents\":[{\"" + "x".repeat(32_000) + "\":\"ignored\"},"
+                + "[".repeat(45) + "null" + "]".repeat(45) + "," + card + "]}";
+        AudioVideoSearchClient.ProjectionStats stats = new AudioVideoSearchClient.ProjectionStats();
+        JSONObject parsed = AudioVideoSearchClient.readResponse(
+                new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)), "MORPHE", new int[1], () -> {}, stats);
+        assertEquals(List.of(FIRST), AudioVideoSearchClient.parseSearch(parsed, Source.MORPHE).stream()
+                .map(Recording::id).toList());
+        assertEquals(2, stats.oversizedTokens);
+        assertTrue(stats.skippedDepth > 0);
+        assertFalse(stats.wireLimit);
+    }
+
+    @Test
+    public void projectionBudgetSkipsOverfullRowWithoutEatingTheNextCandidate() throws IOException {
+        String large = "\"text\":\"" + "x".repeat(1_800) + "\"";
+        List<String> runs = new ArrayList<>();
+        for (int i = 0; i < 25; i++) runs.add("{" + large + "}");
+        String textRuns = "{\"runs\":[" + String.join(",", runs) + "]}";
+        String bad = "{\"musicCardShelfRenderer\":{\"title\":" + textRuns
+                + ",\"subtitle\":{\"runs\":[" + String.join(",", java.util.Collections.nCopies(25, textRuns)) + "]}}}";
+        String good = "{\"musicCardShelfRenderer\":{\"onTap\":{\"watchEndpoint\":{\"videoId\":\"" + FIRST + "\"}}}}";
+        String data = "{\"contents\":[" + bad + "," + good + "]}";
+        AudioVideoSearchClient.ProjectionStats stats = new AudioVideoSearchClient.ProjectionStats();
+        JSONObject parsed = AudioVideoSearchClient.readResponse(
+                new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)), "MORPHE", new int[1], () -> {}, stats);
+        assertEquals(FIRST, AudioVideoSearchClient.parseSearch(parsed, Source.MORPHE).get(0).id());
+        assertTrue(stats.skippedCharacters > 0);
+        assertTrue(stats.skippedNodes > 0);
+        assertFalse(stats.wireLimit);
+    }
+
+    @Test
+    public void musicListItemModelProjectsOnlyPlaybackMetadata() throws IOException {
+        String raw = """
+                {"contents":{"musicListItemWrapperModel":{"musicListItemData":{
+                  "title":"澤國同學 - 八千裡路明月照「揮筆生花問桀驁 也敢與月爭高」【動態歌詞/PinyinLyrics】♪",
+                  "subtitle":"视频 • ORT Music",
+                  "onTap":{"innertubeCommand":{"watchEndpoint":{"videoId":"%s",
+                    "watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{
+                      "musicVideoType":"MUSIC_VIDEO_TYPE_UGC"}}}}}
+                }}}}
+                """.formatted(FIRST);
+        JSONObject projected = AudioVideoSearchClient.readResponse(
+                new ByteArrayInputStream(raw.getBytes(StandardCharsets.UTF_8)), "MORPHE", new int[1], () -> {});
+        Recording item = AudioVideoSearchClient.parseSearch(projected, Source.MORPHE).get(0);
+        assertEquals(FIRST, item.id());
+        assertEquals(USER_MUSIC_TYPE, item.type());
+        assertEquals("ORT Music", item.channel());
+        assertTrue(item.artists().isEmpty());
+        assertEquals(0, item.durationMs());
+
+        Recording source = row(AUDIO, "八千里路明月照", "泽国同学", AUDIO_TYPE, 187_000);
+        TestCatalog catalog = new TestCatalog(source);
+        catalog.add(Source.MORPHE, item);
+        catalog.playback.put(FIRST, new Playback(false, null));
+        AudioVideoSearch search = new AudioVideoSearch(catalog, () -> true, 0,
+                title -> title.replace("澤國同學", "泽国同学").replace("裡", "里"), title -> null);
+        assertEquals(Status.UNPLAYABLE, search.find(AUDIO, AUDIO_TYPE, 187_000, Direction.VIDEO, null).status());
+        assertEquals(List.of(FIRST), catalog.checked);
+    }
+
+    @Test
+    public void sessionUsesOnlyFreshNativeMusicPlayerHeadersOnItsOrigin() {
+        String endpoint = AudioVideoSearchClient.playerEndpoint("https://youtubei.googleapis.com/youtubei/v1/player?alt=proto");
+        assertEquals("https://youtubei.googleapis.com/youtubei/v1/player", endpoint);
+        assertNull(AudioVideoSearchClient.playerEndpoint("https://music.youtube.com.example/youtubei/v1/player"));
+        assertNull(AudioVideoSearchClient.playerEndpoint("https://music.youtube.com/youtubei/v1/search"));
+        assertNull(AudioVideoSearchClient.playerEndpoint("https://youtubei.googleapis.com:8443/youtubei/v1/player"));
+        assertNull(AudioVideoSearchClient.sessionFor(endpoint, Map.of("cookie", "test-session"), 100));
+        assertNull(AudioVideoSearchClient.sessionFor(endpoint,
+                Map.of("Authorization", "Bearer test-session", "X-YouTube-Client-Name", "1"), 100));
+        AudioVideoSearchClient.PlayerSession session = AudioVideoSearchClient.sessionFor(endpoint,
+                Map.of("authorization", "Bearer test-session", "X-YouTube-Client-Name", "21",
+                        "x-goog-visitor-id", "test-visitor", "x-goog-pageid", "test-page"), 100);
+        assertNotNull(session);
+        assertEquals(endpoint, session.endpoint());
+        assertEquals("test-visitor", session.visitor());
+        assertTrue(session.fresh(119_999));
+        assertFalse(session.fresh(120_100));
+        assertFalse(session.toString().contains("test-session"));
+    }
+
+    @Test
+    public void quotedLyricsAndExactDisplayArtistAdmitTheReportedSearchWithoutKeepingDj() {
+        Recording source = row(AUDIO, "八千里路明月照", "泽国同学", AUDIO_TYPE, 187_000);
+        TestCatalog catalog = new TestCatalog(source);
+        catalog.add(Source.MUSIC, row(FIRST, "【歌词】泽国同学：《八千里路明月照》『引文』♪", "", OFFICIAL_MUSIC_TYPE, 188_000),
+                row(SECOND, "《八千里路明月照》 泽国同学“引文”", "", OFFICIAL_MUSIC_TYPE, 188_000),
+                row(THIRD, "八千里路明月照 (DJ鹏版)", "泽国同学", OFFICIAL_MUSIC_TYPE, 169_000));
+        catalog.playback.put(FIRST, new Playback(false, null));
+        catalog.playback.put(SECOND, new Playback(true, row(SECOND, source.title(), "泽国同学", OFFICIAL_MUSIC_TYPE, 188_000)));
+        assertEquals(SECOND, search(catalog, Direction.VIDEO).videoId());
+        assertEquals(List.of(FIRST, SECOND), catalog.checked);
+    }
+
+    @Test
+    public void decoratedLatinTitleRequiresMatchingPlayerEvidence() {
+        Recording source = row(AUDIO, "Mar Abierto", "Luna", AUDIO_TYPE, 187_000);
+        TestCatalog catalog = new TestCatalog(source);
+        catalog.add(Source.YOUTUBE, row(FIRST, "[Lyrics] Luna — Mar Abierto «en otra orilla»", "", OFFICIAL_MUSIC_TYPE, 188_000),
+                row(SECOND, "Mar Abierto (DJ)", "Luna", OFFICIAL_MUSIC_TYPE, 188_000),
+                row(THIRD, "Otra canción «Mar Abierto»", "Luna", OFFICIAL_MUSIC_TYPE, 188_000));
+        catalog.playback.put(FIRST, new Playback(true, row(FIRST, source.title(), "Other artist", OFFICIAL_MUSIC_TYPE, 188_000)));
+        assertNull(search(catalog, Direction.VIDEO).videoId());
+        assertEquals(List.of(FIRST), catalog.checked);
+    }
+
+    @Test
     public void parsesPlayerStatusWithoutInventingCreditsOrMediaType() throws Exception {
         String ok = "{\"playabilityStatus\":{\"status\":\"OK\"},\"videoDetails\":{\"videoId\":\"" + FIRST
                 + "\",\"title\":\"归寻\",\"author\":\"Publisher\",\"channelId\":\"label\",\"lengthSeconds\":\"195\"}}";
@@ -544,7 +656,8 @@ public class AudioVideoSearchTest {
         assertEquals(Status.SCHEMA_ERROR, assertThrows(RequestFailure.class, () -> playerFixture(ok, SECOND)).status);
         assertEquals(Status.METADATA_MISSING, assertThrows(RequestFailure.class,
                 () -> playerFixture("{\"playabilityStatus\":{\"status\":\"OK\"}}", FIRST)).status);
-        assertFalse(playerFixture("{\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\"}}", FIRST).playable());
+        assertFalse(playerFixture("{\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\","
+                + "\"reason\":\"Watch on YouTube\"}}", FIRST).playable());
         assertEquals(Status.CLIENT_ERROR, assertThrows(RequestFailure.class,
                 () -> playerFixture("{\"playabilityStatus\":{\"status\":\"UNPLAYABLE\","
                         + "\"reason\":\"Watch on YouTube\",\"secret\":\"ignored\"}}", FIRST)).status);

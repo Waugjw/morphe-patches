@@ -431,3 +431,26 @@ Cloud proxy trả `403 CONNECT` tới cả hai host YouTube. Chưa xác định 
 **Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-5.mpp` (19.934.418 byte, Morphe `2.5.0-dev.4`).
 
 **SHA-256** `0e7921a19b4cf35bd7dc090f390e856b1d9323e8710416acf8b436b6072a2ab5`.
+
+# P5 Fix — Search & Android Compatibility
+
+Base `bafc77672b7d1899fa8e1c44b4966512ee67e745`. Phạm vi sửa gồm đường PLAYER, parser Search và matching. SQLite, đồng bộ phát, Crossfade và AutoSongVersion giữ hành vi P5.
+
+- **PLAYER**. Dùng phiên từ hook dựng request native hiện có. Chỉ nhận header xác thực của request HTTPS `/youtubei/v1/player` từ các origin Music/API YouTube hợp lệ. Dùng lại trong RAM tối đa 2 phút, chỉ cho PLAYER cùng origin, và xóa snapshot khi thấy request PLAYER ẩn danh mới. Không dùng cho Search. PLAYER gửi phiên bản app và API level thực của thiết bị, cùng header định danh client theo cơ chế Morphe hiện có. Nếu server trả `LOGIN_REQUIRED`, kết quả vẫn bị từ chối. Log chỉ ghi có hay không có phiên và nhóm kết quả.
+- **Phản hồi lớn của MORPHE**. Tái hiện `RESPONSE_TOO_LARGE bytesRead=32768` trên đúng source P5 bằng một tên trường dài. Stack trace chỉ vào `ProjectionReader` cũ, nơi ngân sách đọc một token cạn ở 12.288 ký tự wire. Con số byte trong Logcat không đủ để khẳng định trường hoặc giới hạn đã chạm trên thiết bị thật. Parser mới đọc qua token quá lớn và loại giá trị hoặc tên trường đó. Log tách wire, token, depth, nodes và retained characters. Giữ trần quét 8 MiB, giữ tối đa 32 cấp trong projection, 2.000 node và 48 Ki ký tự. Bỏ qua nhánh sâu bằng giới hạn cấu trúc JSON cứng 96 cấp. Hàng hiện đại `musicListItemWrapperModel` được lấy qua watch endpoint, giữ tên kênh ở mức thông tin hiển thị.
+- **Matching**. Nhận diện cặp tiêu đề/nghệ sĩ hai thứ tự, ngoặc, gạch nối, tiêu đề song ngữ và trích lời ở cuối. Phát hiện DJ, remix và nhãn phiên bản địa phương. Ứng viên từ tiêu đề trang trí vẫn cần PLAYER xác nhận đúng bản, nghệ sĩ và khả năng phát. Video thường giữ ngưỡng 5.000 ms. Fixture dạng hiển thị đa ngôn ngữ và DJ dùng để kiểm thử, không gắn logic với video ID.
+- **API Android**. `minSdk` của extension Music và Shared YouTube là 26 (Android 8.0). APK YouTube Music 9.15.51 và 9.30.53 dùng trong kiểm thử khai báo API 26. Hai APK 9.47.51 và 9.47.52 yêu cầu API 28. MediaSession và thao tác transport dùng API 21 trở lên. Transliterator của Android được gọi từ API 29, còn API 26–28 vẫn chạy NFKC, đối chiếu metadata chính xác, tách tiêu đề/nghệ sĩ và nhận dạng nhãn phiên bản qua regex. Gson đóng gói cùng shared-youtube. Kiểm tra R8 backport các factory Java mới và giữ API ngoài lớp ICU có điều kiện ở mức nền.
+
+## Bằng chứng mạng và giới hạn
+
+- Truy cập ẩn danh endpoint Google của YouTubei được từ Cloud. PLAYER của ứng viên thử cho cả 7.27.52 và 9.30.53 đều trả HTTP 200 với `LOGIN_REQUIRED`. Hai phản hồi Search ẩn danh từ client 9.30.53 và 7.27.52 có kích thước lần lượt 4.015.142 và 4.196.406 byte. Parser production trên host trích 8 ứng viên từ mỗi phản hồi và bỏ qua các trường quá dài hoặc sâu. Mẫu 9.30.53 có độ sâu JSON tối đa 60 cấp và chứa tiêu đề DJ trong báo cáo. Hai video 188 giây không xuất hiện trong danh sách thu được từ mẫu này.
+- Hai host `music.youtube.com` và `www.youtube.com` vẫn bị proxy chặn. Chưa xác minh phiên tài khoản Android hoặc kết quả chuyển bài trên Samsung. Desktop ART xác minh DEX, không thực thi UI, phát nhạc hoặc đi qua phiên tài khoản.
+
+## Kết quả kiểm thử và bàn giao
+
+- 67/67 ca JVM và patcher, 2/2 ca SQLite host và 241.775 chuỗi tài nguyên qua kiểm tra. Có fixture cho phiên PLAYER, giới hạn token/depth/node/ký tự, schema Search mới, tiêu đề nhiều ngôn ngữ và DJ. Kiểm tra DEX xác nhận hook phiên native trên APK 9.30.53 và Gson `setNestingLimit` có trong bundle.
+- YouTube Music 9.15.51, 9.30.53, 9.47.51 và 9.47.52 đều qua ART 33.10 trên host. Cấu hình đủ 63 patch trên 9.30.53 qua SDK dexdump/D8 và ART 33.10, 34.18, 35.14 trên cùng 11 DEX.
+- Android 8–12 và 16 trở lên chưa chạy ART hoặc thiết bị. API tối thiểu được đối chiếu bằng manifest, Android SDK API metadata và DEX thực. Chưa chạy UI hoặc phiên đăng nhập trên thiết bị ở bất kỳ phiên bản Android nào.
+
+**Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-5-Fix.mpp` (19.939.692 byte).
+**SHA-256** `5c7d90ea47b7fdadb99636c92d22f18296ba86c595c1cbe31515a952bf2fb4c4`.

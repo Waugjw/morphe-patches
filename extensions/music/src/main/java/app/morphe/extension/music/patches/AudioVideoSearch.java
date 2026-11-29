@@ -9,6 +9,7 @@ import android.icu.text.Transliterator;
 import android.os.Build;
 
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 
 import org.json.JSONException;
 
@@ -117,7 +118,7 @@ final class AudioVideoSearch {
             "(?:\\s|[\\[(【])(?:feat\\.?|ft\\.?|featuring)\\s+([^\\])】]+)[\\])】]?$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final Pattern VERSION = Pattern.compile(
-            "\\b(cover|remix|live|acoustic|instrumental|karaoke|nightcore|sped\\s*up|slowed|extended"
+            "\\b(cover|remix(?:es)?|live|acoustic|instrumental|karaoke|nightcore|sped\\s*up|slowed|extended"
                     + "|radio\\s+edit|remaster(?:ed)?|demo|rework|version)\\b"
                     + "|翻唱|重混|混音|现场|現場|演唱会|演唱會|伴奏|纯音乐|純音樂|加速|减速|減速|慢速|加长|加長"
                     + "|カバー|ライブ|アコースティック|カラオケ|インスト|커버|라이브|어쿠스틱|가라오케"
@@ -125,6 +126,8 @@ final class AudioVideoSearch {
                     + "|คัฟเวอร์|кавер|c[oó]ver|نسخة غنائية|trình diễn trực tiếp|прямой эфир|আনপ্লাগড"
                     + "|สด|حفلة مباشرة|مباشر|akustik|акустика|أكوستيك|อะคูสติก|nhạc không lời"
                     + "|инструментал|بدون غناء|บรรเลง|リマスター|리마스터|ремастер|إعادة الماستر|มาสเตอร์ใหม่"
+                    + "|(?<![a-z0-9])dj(?![a-z0-9])|电音版|電音版|夜店版|ディージェイ版"
+                    + "|氛围版|氛圍版|戏腔版|戲腔版"
                     + "|女生版|男生版|女声版|男声版|女聲版|男聲版",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final Pattern NOT_MV = Pattern.compile(
@@ -134,8 +137,8 @@ final class AudioVideoSearch {
     private static final Pattern TITLE_SEPARATOR = Pattern.compile("\\s+[-–—|:]\\s+");
     private static final Pattern GUEST_SEPARATOR = Pattern.compile("\\s*(?:,|、|&|＆|\\band\\b)\\s*");
 
-    private static final String NOTE = "(?:viet\\s*sub|pinyin|lyrics?(?:\\s+video)?|"
-            + "lời\\s+(?:bài\\s+hát|nhạc)|phụ\\s*đề|(?:动[态態]|動[態态])?歌[词詞]|字幕|拼音|"
+    private static final String NOTE = "(?:viet\\s*sub|pinyin(?:\\s*lyrics)?|lyrics?(?:\\s+video)?|"
+            + "lời\\s+(?:bài\\s+hát|nhạc)|phụ\\s*đề|(?:动[态態]|動[態态])?(?:mv\\s*)?歌[词詞]|字幕|拼音|"
             + "官方\\s*mv|(?:official\\s+)?(?:music\\s+video|m/v|mv)|official\\s+video)";
     private static final String NOTES = NOTE + "(?:\\s*[+&/|,·]\\s*" + NOTE + ")*";
     private static final Pattern TITLE_NOTE = Pattern.compile(
@@ -145,12 +148,15 @@ final class AudioVideoSearch {
     private static final Pattern BILINGUAL_SEPARATOR = Pattern.compile("\\s*(?:\\|{1,2}|/|·)\\s*");
     private static final Pattern BILINGUAL_BRACKETS = Pattern.compile("(.+?)\\s*[\\[(【]([^\\[()\\]【】]+)[\\])】]$");
     private static final Pattern LANGUAGE_BOUNDARY = Pattern.compile("\\s*\\|{1,2}\\s*");
-    private static final Pattern ARTIST_BOUNDARY = Pattern.compile("\\s+[-–—]\\s+");
+    private static final Pattern ARTIST_BOUNDARY = Pattern.compile("\\s+(?:-|–|—|:|by)\\s+|\\s*[:—]\\s*");
+    private static final Pattern BOOK_TITLE_PAIR = Pattern.compile("(.+?)\\s*《([^《》]+)》|《([^《》]+)》\\s*(.+)");
+    private static final Pattern LEADING_ARTIST = Pattern.compile("^[\\[(【]([^\\[()\\]【】]+)[\\])】]\\s*(.+)");
     private static final Pattern TITLE_GENRE = Pattern.compile("^【(?:中国风|中國風)】\\s*");
+    private static final Pattern LEADING_NOTE = Pattern.compile(
+            "^\\s*[\\[(【]\\s*" + NOTES + "\\s*[\\])】]\\s*");
     private static final Pattern TRAILING_MUSIC_MARKS = Pattern.compile("[♪♫♬]+$");
-    private static final Pattern TRAILING_LYRIC_NOTE = Pattern.compile("[【\\[(]\\s*"
-            + "(?:(?:动态|動態)?歌[词詞]|lyrics?(?:\\s+video)?)\\s*[】\\])]$");
-    private static final Pattern TRAILING_LYRIC_QUOTE = Pattern.compile("「[^「」]{1,120}」$");
+    private static final Pattern TRAILING_LYRIC_QUOTE = Pattern.compile(
+            "\\s*(?:「[^「」]{1,120}」|『[^『』]{1,120}』|“[^“”]{1,120}”|\"[^\"]{1,120}\"|«[^«»]{1,120}»)$");
     private static final Pattern HAN = Pattern.compile("\\p{sc=Han}");
     private static final Pattern LATIN = Pattern.compile("\\p{sc=Latin}");
     private static final Pattern DIACRITICS = Pattern.compile("\\p{M}+");
@@ -184,7 +190,7 @@ final class AudioVideoSearch {
     }
 
     AudioVideoSearch(Catalog catalog, EnableAudioVideoSwitchPatch.Condition current, long operation) {
-        this(catalog, current, operation, CharactersConverter::toSimplified, TitleReading::read);
+        this(catalog, current, operation, CharactersConverter::toSimplified, AudioVideoSearch::readTitle);
     }
 
     AudioVideoSearch(Catalog catalog, EnableAudioVideoSwitchPatch.Condition current, long operation,
@@ -387,7 +393,7 @@ final class AudioVideoSearch {
         // A decorated PLAYER title needs both a complete title/artist pair and independent credits
         // from PLAYER itself. Search credits and transliteration alone cannot confirm it.
         boolean verifiedPair = hinted && artistEvidence(source, actual) == ArtistEvidence.LINKED
-                && containsNamedTitlePair(baseTitle(source, actual), primaryArtist(source), cleanDisplayTitle(actual.title()));
+                && displayHasNamedPair(baseTitle(source, actual), primaryArtist(source), cleanDisplayTitle(actual.title()));
         if (hinted && (!(titlesAgree(source, actual) || verifiedPair) || !versionsAgree(source, actual))) {
             return reject(actual, "player did not confirm the original title and version");
         }
@@ -707,10 +713,15 @@ final class AudioVideoSearch {
         if (reference.length() > 160 || raw.length() > 240 || key(reference).isEmpty()) return false;
 
         String cleaned = cleanDisplayTitle(raw);
-        if (containsNamedTitlePair(reference, primaryArtist(source), cleaned)) return true;
+        if (displayHasNamedPair(reference, primaryArtist(source), cleanDisplayTitle(candidate.title()))) return true;
 
         List<String> variants = new ArrayList<>();
         variants.add(cleaned);
+        String withoutQuote = TRAILING_LYRIC_QUOTE.matcher(cleaned).replaceFirst("").trim();
+        if (!withoutQuote.equals(cleaned)) {
+            // An isolated lyric quote is a discovery hint only when the catalog already links the artist.
+            if (artistEvidence(source, candidate) == ArtistEvidence.LINKED) variants.add(withoutQuote);
+        }
         String[] bilingual = BILINGUAL_SEPARATOR.split(cleaned, 3);
         if (bilingual.length == 2 && differentScripts(bilingual[0], bilingual[1])) {
             variants.add(bilingual[0]);
@@ -753,11 +764,16 @@ final class AudioVideoSearch {
 
     private static String cleanDisplayTitle(String title) {
         String display = TRAILING_MUSIC_MARKS.matcher(fold(title).trim()).replaceFirst("").trim();
-        boolean lyricNote = TRAILING_LYRIC_NOTE.matcher(display).find();
         display = TITLE_GENRE.matcher(display).replaceFirst("").trim();
+        display = LEADING_NOTE.matcher(display).replaceFirst("").trim();
         display = TITLE_NOTE.matcher(display).replaceAll(" ").trim();
-        display = TITLE_NOTE_EDGE.matcher(display).replaceAll("").trim();
-        return lyricNote ? TRAILING_LYRIC_QUOTE.matcher(display).replaceFirst("").trim() : display;
+        return TITLE_NOTE_EDGE.matcher(display).replaceAll("").trim();
+    }
+
+    private boolean displayHasNamedPair(String reference, String artist, String display) {
+        if (containsNamedTitlePair(reference, artist, display)) return true;
+        String withoutQuote = TRAILING_LYRIC_QUOTE.matcher(display).replaceFirst("").trim();
+        return !withoutQuote.equals(display) && containsNamedTitlePair(reference, artist, withoutQuote);
     }
 
     private boolean containsNamedTitlePair(String reference, String artist, String display) {
@@ -776,7 +792,20 @@ final class AudioVideoSearch {
         String title = compactKey(simplifyTitle.apply(reference));
         if (name.isEmpty() || title.isEmpty()) return false;
         String[] parts = ARTIST_BOUNDARY.split(display, 3);
-        if (parts.length != 2) return false;
+        if (parts.length != 2) {
+            Matcher book = BOOK_TITLE_PAIR.matcher(display);
+            if (book.matches()) {
+                parts = book.group(1) == null ? new String[] {book.group(3), book.group(4)}
+                        : new String[] {book.group(1), book.group(2)};
+            } else {
+                Matcher bracketed = BILINGUAL_BRACKETS.matcher(display);
+                if (!bracketed.matches()) {
+                    bracketed = LEADING_ARTIST.matcher(display);
+                    if (!bracketed.matches()) return false;
+                }
+                parts = new String[] {bracketed.group(1), bracketed.group(2)};
+            }
+        }
         String first = compactKey(simplifyTitle.apply(parts[0]));
         String second = compactKey(simplifyTitle.apply(parts[1]));
         return name.equals(first) && title.equals(second) || title.equals(first) && name.equals(second);
@@ -807,13 +836,19 @@ final class AudioVideoSearch {
         return compactKey(DIACRITICS.matcher(Normalizer.normalize(text, Normalizer.Form.NFD)).replaceAll(""));
     }
 
+    @Nullable
+    private static String readTitle(String text) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? TitleReading.read(text) : null;
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
     private static final class TitleReading {
         @Nullable private static final Transliterator READER = create();
 
         @Nullable
         private static Transliterator create() {
             try {
-                return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? Transliterator.getInstance("Any-Latin") : null;
+                return Transliterator.getInstance("Any-Latin");
             } catch (RuntimeException ex) {
                 return null;
             }
@@ -833,12 +868,15 @@ final class AudioVideoSearch {
         Set<String> versions = new HashSet<>();
         Matcher matches = VERSION.matcher(fold(baseTitle(item)));
         while (matches.find()) versions.add(switch (key(matches.group())) {
-            case "重混", "混音", "リミックス", "리믹스", "ريمكس", "ريميكس", "รีมิกซ์", "ремикс", "remistura" -> "remix";
+            case "remixes", "重混", "混音", "リミックス", "리믹스", "ريمكس", "ريميكس", "รีมิกซ์", "ремикс", "remistura" -> "remix";
             case "翻唱", "カバー", "커버", "คัฟเวอร์", "кавер", "cóver", "نسخة غنائية" -> "cover";
             case "现场", "現場", "演唱会", "演唱會", "ライブ", "라이브", "สด", "حفلة مباشرة",
                     "مباشر", "trình diễn trực tiếp", "прямой эфир" -> "live";
             case "アコースティック", "어쿠스틱", "akustik", "акустика", "أكوستيك", "อะคูสติก", "আনপ্লাগড" -> "acoustic";
             case "伴奏", "纯音乐", "純音樂", "インスト", "nhạc không lời", "инструментал", "بدون غناء", "บรรเลง" -> "instrumental";
+            case "氛圍版" -> "氛围版";
+            case "戲腔版" -> "戏腔版";
+            case "电音版", "電音版", "夜店版", "ディージェイ版" -> "dj";
             case "カラオケ", "가라오케" -> "karaoke";
             case "remastered", "リマスター", "리마스터", "ремастер", "إعادة الماستر", "มาสเตอร์ใหม่" -> "remaster";
             default -> key(matches.group());

@@ -22,6 +22,8 @@ import app.morphe.patches.music.video.information.musicVideoInformationPatch
 import app.morphe.patches.music.video.playerresponse.Hook
 import app.morphe.patches.music.video.playerresponse.addPlayerResponseMethodHook
 import app.morphe.patches.music.video.playerresponse.musicPlayerResponseMethodHookPatch
+import app.morphe.patches.shared.misc.request.buildRequestPatch
+import app.morphe.patches.shared.misc.request.hookBuildRequest
 import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
@@ -42,6 +44,7 @@ val enableAudioVideoSwitchPatch = patch(
         settingsPatch,
         musicVideoInformationPatch,
         mediaSessionHookPatch,
+        buildRequestPatch,
         musicPlayerResponseMethodHookPatch,
     )
 
@@ -81,6 +84,11 @@ val enableAudioVideoSwitchPatch = patch(
                 command.getMutableMethod().addInstruction(0, "invoke-static {}, $playback->transportChanged()V")
             }
         }
+
+        hookBuildRequest(
+            "$EXTENSION_CLASS->capturePlayerSession",
+            first = true,
+        )
 
         installAudioVideoPillHook(EXTENSION_CLASS)
 

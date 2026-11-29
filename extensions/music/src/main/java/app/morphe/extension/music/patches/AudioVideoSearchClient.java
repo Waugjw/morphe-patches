@@ -5,6 +5,9 @@
 
 package app.morphe.extension.music.patches;
 
+import android.os.Build;
+import android.os.SystemClock;
+
 import androidx.annotation.Nullable;
 
 import com.google.gson.Strictness;
@@ -20,13 +23,14 @@ import org.json.JSONTokener;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.FilterInputStream;
-import java.io.FilterReader;
+import java.io.Reader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.CharacterCodingException;
 import java.text.SimpleDateFormat;
@@ -35,6 +39,7 @@ import java.util.Date;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
@@ -42,6 +47,8 @@ import java.util.concurrent.TimeUnit;
 import app.morphe.extension.music.patches.album.PlayAlbumSongsPatch;
 import app.morphe.extension.music.shared.VideoInformation;
 import app.morphe.extension.shared.requests.Requester;
+import app.morphe.extension.shared.Utils;
+import app.morphe.extension.music.settings.Settings;
 
 import static app.morphe.extension.music.patches.AudioVideoSearch.*;
 import static app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.AUDIO_TYPE;
@@ -57,10 +64,12 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
     private static final String APP_AGENT = "com.google.android.apps.youtube.music/" + APP_VERSION
             + " (Linux; U; Android 14)";
     private static final int MAX_MUSIC_RESULTS = 12;
+    private static final String MUSIC_LIST_MODEL = "musicListItemWrapperModel";
     private static final int MAX_BODY_BYTES = 1_048_576;
     // Limit bytes processed, independently of the small projection retained in memory.
     static final int MAX_MORPHE_SCAN_BYTES = 8 * MAX_BODY_BYTES;
     private static final int MAX_MORPHE_DEPTH = 32;
+    private static final int MAX_MORPHE_JSON_DEPTH = 96;
     private static final int MAX_PROJECTED_NODES = 2_000;
     private static final int MAX_TOKEN_CHARS = 2_048;
     private static final int MAX_RETAINED_CHARS = 48 * 1_024;
@@ -71,7 +80,7 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
             "content", "musicPlayButtonRenderer", "playNavigationEndpoint", "title", "subtitle", "onTap",
             "thumbnailOverlay", "browseEndpoint", "browseId", "browseEndpointContextSupportedConfigs",
             "browseEndpointContextMusicConfig", "pageType", "watchEndpointMusicSupportedConfigs",
-            "watchEndpointMusicConfig", "musicVideoType");
+            "watchEndpointMusicConfig", "musicVideoType", "musicListItemData", "innertubeCommand");
     private static final int MAX_REQUESTS = 8;
     private static final int MAX_DEPTH = 22;
     private static final int CONNECT_TIMEOUT_MS = 1_500;
@@ -186,6 +195,12 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
             collect(contents, "musicResponsiveListItemRenderer", rows, MAX_MUSIC_RESULTS, 0);
             for (JSONObject row : rows) results.add(musicSearchRow(row));
             rows.clear();
+            collect(contents, MUSIC_LIST_MODEL, rows, MAX_MUSIC_RESULTS - results.size(), 0);
+            for (JSONObject row : rows) {
+                Recording decoded = musicModelRow(row);
+                if (decoded != null) results.add(decoded);
+            }
+            rows.clear();
             collect(contents, "musicCardShelfRenderer", rows, 2, 0);
             for (JSONObject card : rows) {
                 JSONObject endpoint = child(child(card, "onTap"), "watchEndpoint");
@@ -209,9 +224,77 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         return requestPlayback(videoId, "CACHE_PLAYER");
     }
 
+    // A nearby unmodified request from the native Music client supplies the same-origin session.
+    // A newer signed-out request clears it. Nothing is persisted or forwarded to discovery.
+    private static final long SESSION_MAX_AGE_MS = 120_000;
+    @Nullable private static volatile PlayerSession nativeSession;
+
+    record PlayerSession(String endpoint, String authorization, String visitor, String page, long capturedAt) {
+        boolean fresh(long now) {
+            return now >= capturedAt && now - capturedAt < SESSION_MAX_AGE_MS;
+        }
+
+        @Override public String toString() {
+            return "Native Music player session";
+        }
+    }
+
+    static void capturePlayerSession(String url, Map<String, String> headers) {
+        if (!Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()) {
+            nativeSession = null;
+            return;
+        }
+        String endpoint = playerEndpoint(url);
+        if (endpoint == null) return;
+        nativeSession = sessionFor(endpoint, headers, SystemClock.elapsedRealtime());
+    }
+
+    @Nullable
+    static String playerEndpoint(String url) {
+        if (url == null || url.length() > 4096 || !url.contains("/youtubei/v1/player")) return null;
+        try {
+            URI uri = URI.create(url);
+            String host = uri.getHost();
+            if (!"https".equals(uri.getScheme()) || uri.getUserInfo() != null || uri.getPort() != -1 || uri.getRawFragment() != null
+                    || !"/youtubei/v1/player".equals(uri.getRawPath())) return null;
+            if ("music.youtube.com".equals(host)) return INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY;
+            if ("youtubei.googleapis.com".equals(host)) return "https://youtubei.googleapis.com/youtubei/v1/player";
+        } catch (IllegalArgumentException ignored) {
+            // Other native request URLs aren't relevant to playback verification.
+        }
+        return null;
+    }
+
+    @Nullable
+    static PlayerSession sessionFor(String endpoint, @Nullable Map<String, String> headers, long now) {
+        if (headers == null) return null;
+        String auth = header(headers, "Authorization");
+        String clientName = header(headers, "X-YouTube-Client-Name");
+        if (!auth.startsWith("Bearer ") || auth.length() <= 7
+                || !clientName.isEmpty() && !"21".equals(clientName)) return null;
+        return new PlayerSession(endpoint, auth, header(headers, "X-Goog-Visitor-Id"),
+                header(headers, "X-Goog-PageId"), now);
+    }
+
+    private static String header(Map<String, String> headers, String name) {
+        String value = headers.get(name);
+        if (value == null) {
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                if (name.equalsIgnoreCase(entry.getKey())) {
+                    value = entry.getValue();
+                    break;
+                }
+            }
+        }
+        return value == null || value.length() > 4096 || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0
+                ? "" : value;
+    }
+
     private Playback requestPlayback(String videoId, String stage) throws IOException, JSONException {
-        JSONObject response = request(INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY, Client.ANDROID_MUSIC,
-                new JSONObject().put("videoId", videoId), stage, "SOURCE_PLAYER".equals(stage));
+        PlayerSession session = nativeSession;
+        if (session != null && !session.fresh(SystemClock.elapsedRealtime())) session = null;
+        JSONObject response = request(session == null ? INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY : session.endpoint(),
+                Client.ANDROID_MUSIC, new JSONObject().put("videoId", videoId), stage, "SOURCE_PLAYER".equals(stage), session);
         return parsePlayback(response, videoId, operation);
     }
 
@@ -228,7 +311,8 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
                 + " playabilityStatus=" + code + " reason=" + reason);
         switch (code) {
             case "OK" -> { }
-            case "LOGIN_REQUIRED", "AGE_CHECK_REQUIRED", "CONTENT_CHECK_REQUIRED", "LIVE_STREAM_OFFLINE", "UNPLAYABLE" -> {
+            case "LOGIN_REQUIRED" -> { return new Playback(false, null); }
+            case "AGE_CHECK_REQUIRED", "CONTENT_CHECK_REQUIRED", "LIVE_STREAM_OFFLINE", "UNPLAYABLE" -> {
                 if ("client_unsupported".equals(reason) || "embedding_denied".equals(reason)) {
                     throw new RequestFailure(Status.CLIENT_ERROR);
                 }
@@ -271,11 +355,16 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         if (reason.contains("age-restricted") || reason.contains("confirm your age")) return "age_restricted";
         if (reason.contains("video unavailable") || reason.contains("video is unavailable")
                 || reason.contains("removed")) return "unavailable";
-        return reason.isBlank() ? "missing" : "other";
+        return reason.trim().isEmpty() ? "missing" : "other";
     }
 
     private JSONObject request(String url, Client client, JSONObject payload, String stage, boolean discovery)
             throws IOException, JSONException {
+        return request(url, client, payload, stage, discovery, null);
+    }
+
+    private JSONObject request(String url, Client client, JSONObject payload, String stage, boolean discovery,
+                               @Nullable PlayerSession session) throws IOException, JSONException {
         if (requests >= MAX_REQUESTS || Thread.currentThread().isInterrupted()) {
             throw new RequestFailure(Status.BUDGET_EXHAUSTED);
         }
@@ -292,8 +381,10 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         int timeout = remainingMillis(requestDeadline, phaseDeadline);
         requests++;
         if (!discovery) verificationRequests++;
+        boolean player = stage.endsWith("PLAYER");
+        String appVersion = player ? Utils.getAppVersionName() : APP_VERSION;
         String version = switch (client) {
-            case ANDROID_MUSIC -> APP_VERSION;
+            case ANDROID_MUSIC -> appVersion != null && appVersion.matches("[0-9]+(?:\\.[0-9]+){1,3}") ? appVersion : APP_VERSION;
             case WEB_REMIX -> webVersion("1");
             case WEB -> webVersion("2");
         };
@@ -302,7 +393,12 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
                 .put("clientVersion", version)
                 .put("hl", locale.getLanguage().isEmpty() ? "en" : locale.getLanguage())
                 .put("gl", locale.getCountry().isEmpty() ? "US" : locale.getCountry());
-        if (client == Client.ANDROID_MUSIC) context.put("androidSdkVersion", 34);
+        if (client == Client.ANDROID_MUSIC) context.put("androidSdkVersion", player ? Build.VERSION.SDK_INT : 34);
+        if (player) {
+            context.put("osName", "Android").put("osVersion", Build.VERSION.RELEASE)
+                    .put("deviceMake", Build.MANUFACTURER).put("deviceModel", Build.MODEL);
+        }
+        if (session != null && !session.visitor().isEmpty()) context.put("visitorData", session.visitor());
         byte[] body = payload.put("context", new JSONObject().put("client", context))
                 .toString().getBytes(StandardCharsets.UTF_8);
         HttpURLConnection connection = null;
@@ -310,6 +406,7 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         String error = "";
         String contentType = "unknown";
         int[] bytesRead = {0};
+        ProjectionStats projection = new ProjectionStats();
         try {
             connection = Requester.openConnection(url);
             connection.setConnectTimeout(Math.min(CONNECT_TIMEOUT_MS, timeout));
@@ -318,8 +415,23 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
             connection.setRequestMethod("POST");
             connection.setDoOutput(true);
             connection.setFixedLengthStreamingMode(body.length);
-            connection.setRequestProperty("User-Agent", client == Client.ANDROID_MUSIC ? APP_AGENT : "Mozilla/5.0");
+            String agent = player ? "com.google.android.apps.youtube.music/" + version
+                    + " (Linux; U; Android " + Build.VERSION.RELEASE + ")" : APP_AGENT;
+            connection.setRequestProperty("User-Agent", client == Client.ANDROID_MUSIC ? agent : "Mozilla/5.0");
+            if (session != null) {
+                if (session != nativeSession || !session.fresh(SystemClock.elapsedRealtime())) {
+                    throw new RequestFailure(Status.CANCELLED);
+                }
+                connection.setRequestProperty("Authorization", session.authorization());
+                if (!session.visitor().isEmpty()) connection.setRequestProperty("X-Goog-Visitor-Id", session.visitor());
+                if (!session.page().isEmpty()) connection.setRequestProperty("X-Goog-PageId", session.page());
+            }
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            if (player) {
+                connection.setUseCaches(false);
+                connection.setRequestProperty("X-YouTube-Client-Name", "21");
+                connection.setRequestProperty("X-YouTube-Client-Version", version);
+            }
             try (OutputStream output = connection.getOutputStream()) {
                 output.write(body);
             }
@@ -330,7 +442,7 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
             HttpURLConnection activeConnection = connection;
             try (InputStream input = connection.getInputStream()) {
                 return readResponse(input, stage, bytesRead,
-                        () -> connectionReadDeadline(activeConnection, requestDeadline, phaseDeadline));
+                        () -> connectionReadDeadline(activeConnection, requestDeadline, phaseDeadline), projection);
             }
         } catch (IOException ex) {
             error = ex instanceof RequestFailure failure ? failure.status.name() : ex.getClass().getSimpleName();
@@ -343,6 +455,7 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
             EnableAudioVideoSwitchPatch.debug(operation, () -> stage + " client=" + client + " version=" + version
                     + " http=" + status + " contentType=" + mime + " bytesRead=" + bytesRead[0]
                     + " error=" + (failure.isEmpty() ? "none" : failure)
+                    + (player ? " nativeSession=" + (session != null) : projection.description())
                     + " elapsedMs=" + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
                     + " requestsRemaining=" + (MAX_REQUESTS - requests)
                     + " timeRemainingMs=" + Math.max(0, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())));
@@ -361,7 +474,12 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
 
     static JSONObject readResponse(InputStream input, String stage, int[] bytesRead, ReadDeadline deadline)
             throws IOException {
-        if (Source.MORPHE.name().equals(stage)) return new MorpheProjection(input, bytesRead, deadline).read();
+        return readResponse(input, stage, bytesRead, deadline, new ProjectionStats());
+    }
+
+    static JSONObject readResponse(InputStream input, String stage, int[] bytesRead, ReadDeadline deadline,
+                                   ProjectionStats stats) throws IOException {
+        if (Source.MORPHE.name().equals(stage)) return new MorpheProjection(input, bytesRead, deadline, stats).read();
         boolean player = stage.endsWith("PLAYER");
         int limit = MAX_BODY_BYTES;
         ByteArrayOutputStream buffer = new ByteArrayOutputStream(8192);
@@ -405,33 +523,49 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         return response;
     }
 
+    static final class ProjectionStats {
+        int oversizedTokens;
+        int skippedDepth;
+        int skippedNodes;
+        int skippedCharacters;
+        boolean wireLimit;
+
+        String description() {
+            return " limits={wire:" + wireLimit + ",token:" + oversizedTokens + ",depth:" + skippedDepth
+                    + ",nodes:" + skippedNodes + ",retainedChars:" + skippedCharacters + "}";
+        }
+    }
+
     /** Project only music rows and the fields consumed by the existing search decoder. */
     private static final class MorpheProjection {
         private final JsonReader json;
-        private final ProjectionReader characters;
         private final ReadDeadline deadline;
+        private final ProjectionStats stats;
         private final JSONArray rows = new JSONArray();
         private int listCount;
         private int cardCount;
         private int retainedNodes;
         private int retainedChars;
 
-        MorpheProjection(InputStream input, int[] bytesRead, ReadDeadline deadline) {
+        MorpheProjection(InputStream input, int[] bytesRead, ReadDeadline deadline, ProjectionStats stats) {
             InputStream bounded = new FilterInputStream(input) {
                 @Override
                 public int read(byte[] buffer, int offset, int length) throws IOException {
                     deadline.check();
                     int count = in.read(buffer, offset, Math.min(length, MAX_MORPHE_SCAN_BYTES + 1 - bytesRead[0]));
                     if (count > 0 && (bytesRead[0] += count) > MAX_MORPHE_SCAN_BYTES) {
+                        stats.wireLimit = true;
                         throw new RequestFailure(Status.RESPONSE_TOO_LARGE);
                     }
                     return count;
                 }
             };
-            this.characters = new ProjectionReader(new InputStreamReader(bounded, StandardCharsets.UTF_8.newDecoder()));
+            Reader characters = new ProjectionReader(new InputStreamReader(bounded, StandardCharsets.UTF_8.newDecoder()), stats);
             this.json = new JsonReader(characters);
             this.json.setStrictness(Strictness.STRICT);
+            this.json.setNestingLimit(MAX_MORPHE_JSON_DEPTH);
             this.deadline = deadline;
+            this.stats = stats;
         }
 
         JSONObject read() throws IOException {
@@ -440,13 +574,13 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
                 json.beginObject();
                 boolean contents = false;
                 while (json.hasNext()) {
-                    String name = name();
+                    String name = json.nextName();
                     if ("contents".equals(name) && (json.peek() == JsonToken.BEGIN_OBJECT
                             || json.peek() == JsonToken.BEGIN_ARRAY)) {
                         contents = true;
-                        scan(1, true);
+                        scan(1);
                     } else {
-                        scan(1, false);
+                        json.skipValue();
                     }
                 }
                 json.endObject();
@@ -454,69 +588,94 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
                 if (!contents) throw new RequestFailure(Status.SCHEMA_ERROR);
                 deadline.check();
                 return new JSONObject().put("contents", rows);
-            } catch (MalformedJsonException | EOFException | CharacterCodingException | JSONException ex) {
+            } catch (MalformedJsonException ex) {
+                if (ex.getMessage() != null && ex.getMessage().startsWith("Nesting limit")) {
+                    stats.skippedDepth++;
+                    throw new RequestFailure(Status.RESPONSE_TOO_LARGE);
+                }
+                throw new RequestFailure(Status.INVALID_JSON);
+            } catch (EOFException | CharacterCodingException | JSONException ex) {
                 throw new RequestFailure(Status.INVALID_JSON);
             }
         }
 
-        private String name() throws IOException {
-            characters.limitToken();
-            try {
-                return json.nextName();
-            } finally {
-                characters.releaseToken();
+        private void scan(int depth) throws IOException, JSONException {
+            if (depth > MAX_MORPHE_DEPTH) {
+                stats.skippedDepth++;
+                json.skipValue();
+                return;
             }
-        }
-
-        private void checkDepth(int depth) throws IOException {
-            if (depth > MAX_MORPHE_DEPTH) throw new RequestFailure(Status.RESPONSE_TOO_LARGE);
-        }
-
-        private void scan(int depth, boolean discover) throws IOException, JSONException {
-            checkDepth(depth);
+            if (listCount >= MAX_MUSIC_RESULTS && cardCount >= 2) {
+                json.skipValue();
+                return;
+            }
             switch (json.peek()) {
                 case BEGIN_OBJECT -> {
                     json.beginObject();
                     while (json.hasNext()) {
-                        if (!discover) {
-                            json.skipValue(); // Skip NAME, then check the depth of its value.
-                            scan(depth + 1, false);
-                            continue;
-                        }
-                        String field = name();
-                        boolean list = "musicResponsiveListItemRenderer".equals(field);
-                        boolean card = "musicCardShelfRenderer".equals(field);
-                        if ((list && listCount < MAX_MUSIC_RESULTS || card && cardCount < 2)
-                                && json.peek() == JsonToken.BEGIN_OBJECT) {
-                            rows.put(new JSONObject().put(field, project(depth + 1)));
-                            if (list) listCount++;
-                            else cardCount++;
+                        String field = json.nextName();
+                        boolean list = ("musicResponsiveListItemRenderer".equals(field) || MUSIC_LIST_MODEL.equals(field))
+                                && listCount < MAX_MUSIC_RESULTS;
+                        boolean card = "musicCardShelfRenderer".equals(field) && cardCount < 2;
+                        if ((list || card) && json.peek() == JsonToken.BEGIN_OBJECT) {
+                            int nodes = retainedNodes;
+                            int characters = retainedChars;
+                            JSONObject row = (JSONObject) project(depth + 1,
+                                    Math.min(MAX_PROJECTED_NODES, nodes + MAX_PROJECTED_NODES / 4),
+                                    Math.min(MAX_RETAINED_CHARS, characters + MAX_RETAINED_CHARS / 4));
+                            if (row != null && hasCandidateId(row, field, card)) {
+                                rows.put(new JSONObject().put(field, row));
+                                if (list) listCount++;
+                                else cardCount++;
+                            } else {
+                                retainedNodes = nodes;
+                                retainedChars = characters;
+                            }
+                        } else if (field.isEmpty()) {
+                            // Overlong field names cannot be known result containers.
+                            json.skipValue();
                         } else {
-                            scan(depth + 1, listCount < MAX_MUSIC_RESULTS || cardCount < 2);
+                            scan(depth + 1);
                         }
                     }
                     json.endObject();
                 }
                 case BEGIN_ARRAY -> {
                     json.beginArray();
-                    while (json.hasNext()) scan(depth + 1, discover);
+                    while (json.hasNext()) scan(depth + 1);
                     json.endArray();
                 }
                 default -> json.skipValue();
             }
         }
 
-        private Object project(int depth) throws IOException, JSONException {
-            checkDepth(depth);
-            if (++retainedNodes > MAX_PROJECTED_NODES) throw new RequestFailure(Status.RESPONSE_TOO_LARGE);
+        private static boolean hasCandidateId(JSONObject row, String renderer, boolean card) {
+            if (MUSIC_LIST_MODEL.equals(renderer)) return musicModelRow(row) != null;
+            if (!card) return VideoInformation.isVideoId(musicSearchRow(row).id());
+            JSONObject endpoint = child(child(row, "onTap"), "watchEndpoint");
+            if (endpoint == null) endpoint = overlayEndpoint(row.optJSONObject("thumbnailOverlay"));
+            return endpoint != null && VideoInformation.isVideoId(endpoint.optString("videoId"));
+        }
+
+        @Nullable
+        private Object project(int depth, int nodeLimit, int charLimit) throws IOException, JSONException {
+            if (depth > MAX_MORPHE_DEPTH || retainedNodes >= nodeLimit) {
+                if (depth > MAX_MORPHE_DEPTH) stats.skippedDepth++;
+                else stats.skippedNodes++;
+                json.skipValue();
+                return null;
+            }
+            retainedNodes++;
             return switch (json.peek()) {
                 case BEGIN_OBJECT -> {
                     JSONObject object = new JSONObject();
                     json.beginObject();
                     while (json.hasNext()) {
-                        String field = name();
-                        if (MORPHE_FIELDS.contains(field)) object.put(field, project(depth + 1));
-                        else scan(depth + 1, false);
+                        String field = json.nextName();
+                        if (MORPHE_FIELDS.contains(field)) {
+                            Object value = project(depth + 1, nodeLimit, charLimit);
+                            if (value != null) object.put(field, value);
+                        } else json.skipValue();
                     }
                     json.endObject();
                     yield object;
@@ -525,54 +684,110 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
                     JSONArray array = new JSONArray();
                     json.beginArray();
                     while (json.hasNext()) {
-                        if (array.length() < 25) array.put(project(depth + 1));
-                        else scan(depth + 1, false);
+                        if (array.length() < 25 && retainedNodes < nodeLimit) {
+                            Object value = project(depth + 1, nodeLimit, charLimit);
+                            array.put(value == null ? JSONObject.NULL : value);
+                        } else {
+                            if (retainedNodes >= nodeLimit) stats.skippedNodes++;
+                            json.skipValue();
+                        }
                     }
                     json.endArray();
                     yield array;
                 }
                 case STRING -> {
-                    characters.limitToken();
-                    try {
-                        String value = json.nextString();
-                        if (value.length() > MAX_TOKEN_CHARS || (retainedChars += value.length()) > MAX_RETAINED_CHARS) {
-                            throw new RequestFailure(Status.RESPONSE_TOO_LARGE);
-                        }
-                        yield value;
-                    } finally {
-                        characters.releaseToken();
+                    String value = json.nextString();
+                    if (value.length() > charLimit - retainedChars) {
+                        stats.skippedCharacters++;
+                        yield null;
                     }
+                    retainedChars += value.length();
+                    yield value.isEmpty() ? null : value;
                 }
                 default -> {
                     json.skipValue();
-                    yield JSONObject.NULL;
+                    yield null;
                 }
             };
         }
     }
 
-    /** Bound allocations in JsonReader.nextName/nextString even for hostile tokens. */
-    private static final class ProjectionReader extends FilterReader {
-        private int remaining = -1;
+    /**
+     * Bounds every quoted token before Gson can allocate it. An oversized token is consumed once
+     * and replaced with an empty JSON string, including when it is an object key. The discarded
+     * text still has its quotes, escapes and control characters validated.
+     */
+    private static final class ProjectionReader extends Reader {
+        private final Reader input;
+        private final ProjectionStats stats;
+        private final char[] source = new char[4096];
+        private final char[] token = new char[MAX_TOKEN_CHARS * 6 + 2];
+        private int sourceIndex, sourceLength, tokenIndex, tokenLength;
 
-        ProjectionReader(InputStreamReader input) {
-            super(input);
+        ProjectionReader(Reader input, ProjectionStats stats) {
+            this.input = input;
+            this.stats = stats;
         }
 
-        void limitToken() {
-            remaining = MAX_TOKEN_CHARS * 6; // Allow JSON escapes in the wire representation.
-        }
-
-        void releaseToken() {
-            remaining = -1;
+        private int next() throws IOException {
+            if (sourceIndex == sourceLength) {
+                sourceLength = input.read(source);
+                sourceIndex = 0;
+            }
+            return sourceLength < 0 ? -1 : source[sourceIndex++];
         }
 
         @Override
         public int read(char[] buffer, int offset, int length) throws IOException {
-            if (remaining == 0) throw new RequestFailure(Status.RESPONSE_TOO_LARGE);
-            int count = super.read(buffer, offset, remaining < 0 ? length : Math.min(length, remaining));
-            if (remaining >= 0 && count > 0) remaining -= count;
-            return count;
+            int written = 0;
+            while (written < length) {
+                if (tokenIndex < tokenLength) {
+                    int copy = Math.min(tokenLength - tokenIndex, length - written);
+                    System.arraycopy(token, tokenIndex, buffer, offset + written, copy);
+                    tokenIndex += copy;
+                    written += copy;
+                    continue;
+                }
+                int ch = next();
+                if (ch < 0) break;
+                if (ch == '"') readToken();
+                else buffer[offset + written++] = (char) ch;
+            }
+            return written == 0 && length != 0 ? -1 : written;
+        }
+
+        private void readToken() throws IOException {
+            tokenIndex = 0;
+            tokenLength = 1;
+            token[0] = '"';
+            int characters = 0;
+            for (int ch; (ch = next()) != '"';) {
+                if (ch < 0x20) throw new MalformedJsonException("Malformed string");
+                boolean keep = ++characters <= MAX_TOKEN_CHARS;
+                if (keep) token[tokenLength++] = (char) ch;
+                if (ch != '\\') continue;
+                int escape = next();
+                if (escape < 0 || "\"\\/bfnrtu".indexOf(escape) < 0) throw new MalformedJsonException("Malformed escape");
+                if (keep) token[tokenLength++] = (char) escape;
+                if (escape != 'u') continue;
+                for (int i = 0; i < 4; i++) {
+                    int digit = next();
+                    if (digit < 0 || "0123456789abcdefABCDEF".indexOf(digit) < 0) {
+                        throw new MalformedJsonException("Malformed Unicode escape");
+                    }
+                    if (keep) token[tokenLength++] = (char) digit;
+                }
+            }
+            if (characters > MAX_TOKEN_CHARS) {
+                stats.oversizedTokens++;
+                tokenLength = 1;
+            }
+            token[tokenLength++] = '"';
+        }
+
+        @Override
+        public void close() throws IOException {
+            input.close();
         }
     }
 
@@ -600,6 +815,23 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         JSONObject endpoint = child(child(row, "navigationEndpoint"), "watchEndpoint");
         return withByline(row.optString("videoId"), text(row.optJSONObject("title")),
                 row.optJSONObject("longBylineText"), text(row.optJSONObject("lengthText")), endpoint);
+    }
+
+    /** The current Android Music search may return a list item model instead of the legacy renderer. */
+    @Nullable
+    private static Recording musicModelRow(JSONObject wrapper) {
+        JSONObject data = wrapper.optJSONObject("musicListItemData");
+        JSONObject endpoint = child(child(child(data, "onTap"), "innertubeCommand"), "watchEndpoint");
+        if (data == null || endpoint == null) return null;
+        String id = endpoint.optString("videoId");
+        if (!VideoInformation.isVideoId(id)) return null;
+        String subtitle = data.optString("subtitle");
+        String[] segments = subtitle.split("\\s*•\\s*", 4);
+        long duration = segments.length > 2 ? parseDuration(segments[segments.length - 1]) : 0;
+        String publisher = segments.length > 1 ? segments[1] : "";
+        // This subtitle supplies only a display name. PLAYER still has to establish the artist link.
+        return new Recording(id, data.optString("title"), List.of(), "", "", publisher, "", false,
+                knownType(EnableAudioVideoSwitchPatch.musicVideoType(endpoint)), duration, false);
     }
 
     private static Recording musicSearchRow(JSONObject row) {

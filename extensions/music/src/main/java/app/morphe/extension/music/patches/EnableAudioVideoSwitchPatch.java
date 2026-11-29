@@ -367,7 +367,7 @@ public final class EnableAudioVideoSwitchPatch {
                 String artist = item.patch_atvArtist();
                 if (current.ok() && itemAt(access, access.patch_atvCurrentIndex()) == sourceItem
                         && id.equals(access.patch_atvVideoId(sourceItem))) {
-                    List<AudioVideoSearch.Artist> credits = artist == null || artist.isBlank()
+                    List<AudioVideoSearch.Artist> credits = artist == null || artist.trim().isEmpty()
                             ? List.of() : List.of(new AudioVideoSearch.Artist(artist, ""));
                     result[0] = new AudioVideoSearch.Recording(id, title == null ? "" : title, credits,
                             "", "", "", "", false, request.source().type(),
@@ -380,6 +380,11 @@ public final class EnableAudioVideoSwitchPatch {
             debug(request.operation(), () -> "native queue metadata exception=" + ex.getClass().getSimpleName());
         }
         return result[0];
+    }
+
+    /** Receives original native player request headers before other request hooks mutate them. */
+    public static void capturePlayerSession(String url, Map<String, String> headers) {
+        AudioVideoSearchClient.capturePlayerSession(url, headers);
     }
 
     static void debug(long operation, Logger.LogMessage message) {
