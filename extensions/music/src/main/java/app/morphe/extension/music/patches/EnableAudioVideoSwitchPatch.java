@@ -94,7 +94,7 @@ public final class EnableAudioVideoSwitchPatch {
     private record Track(String id, String type) {
     }
 
-    private record SwitchRequest(long operation, long cacheTicket, Track source, long durationMs, boolean toVideo, WeakReference<Object> dispatcher) {
+    private record SwitchRequest(long operation, long cacheTicket, Track source, long durationMs, boolean toVideo, WeakReference<Object> dispatcher, boolean offerPicture) {
     }
 
     @Nullable private static volatile Track currentTrack;
@@ -124,6 +124,7 @@ public final class EnableAudioVideoSwitchPatch {
     static {
         VideoInformation.addVideoIdListener(id -> {
             if (!id.equals(confirmedFallbackId)) confirmedFallbackId = null;
+            AudioVideoChoiceDialog.scheduleRecheck();
             NativeChoice choice = nativeChoice;
             if (choice != null && choice.expires() == Long.MAX_VALUE && !choice.source().equals(id)) nativeChoice = null;
             Track track = currentTrack;
@@ -217,7 +218,9 @@ public final class EnableAudioVideoSwitchPatch {
         if (pendingSwitch.get() != null) return true;
         boolean stalePill = track.id().equals(confirmedFallbackId)
                 && AUDIO_TYPE.equals(track.type()) != audioSelected;
-        if (nativeAccess && nativeAvailable && !stalePill) {
+        boolean offerPicture = nativeAccess && !AUDIO_TYPE.equals(track.type()) && audioSelected
+                && !stalePill && dispatcher instanceof NativeModeAccess;
+        if (nativeAccess && nativeAvailable && !stalePill && !offerPicture) {
             long now = SystemClock.uptimeMillis();
             if (lastNativeClickTrack == track && now - lastNativeClickTime < NATIVE_CLICK_INTERVAL_MS) {
                 return true;
@@ -240,13 +243,13 @@ public final class EnableAudioVideoSwitchPatch {
         boolean toVideo = AUDIO_TYPE.equals(track.type());
         // An OMV can already be the current recording with its picture hidden. Switching
         // to Video in that mode requires the stock mode transition, not an ATV lookup.
-        if (toVideo != audioSelected && !stalePill) {
+        if (toVideo != audioSelected && !stalePill && !offerPicture) {
             Utils.showToastShort(StringRef.str("morphe_music_audio_video_switch_unavailable"));
             return true;
         }
 
         SwitchRequest request = new SwitchRequest(operationIds.incrementAndGet(), SmartVideoCache.ticket(),
-                track, VideoInformation.getVideoLength(), toVideo, new WeakReference<>(dispatcher));
+                track, VideoInformation.getVideoLength(), toVideo, new WeakReference<>(dispatcher), offerPicture);
         if (!pendingSwitch.compareAndSet(null, request)) return true;
         try {
             Utils.runOnBackgroundThread(() -> performSwitch(request));
@@ -281,7 +284,12 @@ public final class EnableAudioVideoSwitchPatch {
     }
 
     private static void performSwitch(SwitchRequest request) {
+        performSwitch(request, null, null);
+    }
+
+    private static void performSwitch(SwitchRequest request, @Nullable String query, @Nullable Object expectedItem) {
         Track source = request.source();
+        boolean handedToPicker = false;
         try {
             QueueAccess access = capturedQueue();
             Condition current = () -> pendingSwitch.get() == request && isCurrentTrack(source)
@@ -292,12 +300,13 @@ public final class EnableAudioVideoSwitchPatch {
                 return;
             }
             Object sourceItem = itemAt(access, access.patch_atvCurrentIndex());
-            if (sourceItem == null || !source.id().equals(access.patch_atvVideoId(sourceItem))
+            if (sourceItem == null || expectedItem != null && sourceItem != expectedItem || !source.id().equals(access.patch_atvVideoId(sourceItem))
                     || OfflineVideoExporter.isExportable(source.id())) {
                 showSwitchMessage(source, "morphe_music_audio_video_switch_unavailable");
                 return;
             }
 
+            Condition sameItem = () -> current.ok() && itemAt(access, access.patch_atvCurrentIndex()) == sourceItem;
             long operation = request.operation();
             long cacheTicket = request.cacheTicket();
             Context context = Utils.getContext();
@@ -305,8 +314,9 @@ public final class EnableAudioVideoSwitchPatch {
                     ? AudioVideoSearch.Direction.VIDEO : AudioVideoSearch.Direction.AUDIO;
             List<SmartVideoCache.Mapping> cached = SmartVideoCache.lookup(context, cacheTicket, source.id(),
                     direction, operation);
-            AudioVideoSearch search = new AudioVideoSearch(new AudioVideoSearchClient(current, operation), current, operation);
-            SmartVideoCache.Mapping validatedCache = search.revalidateCache(direction, cached,
+            AudioVideoSearch search = new AudioVideoSearch(new AudioVideoSearchClient(sameItem, operation), sameItem, operation);
+            SmartVideoCache.Mapping validatedCache = query != null || request.offerPicture() ? null
+                    : search.revalidateCache(direction, cached,
                     pair -> SmartVideoCache.invalidate(context, cacheTicket, pair, operation));
             boolean cacheHit = validatedCache != null && SmartVideoCache.current(cacheTicket);
             AudioVideoSearch.Result result;
@@ -316,56 +326,113 @@ public final class EnableAudioVideoSwitchPatch {
             } else {
                 AudioVideoSearch.Recording local = readSourceMetadata(access, sourceItem, request, current);
                 String known = SmartVideoCache.current(cacheTicket) ? switchedVersions.get(source.id()) : null;
-                result = search.find(source.id(), source.type(), request.durationMs(), direction, known, local);
+                result = search.discover(source.id(), source.type(), request.durationMs(), direction, known, local,
+                        request.offerPicture() && query == null ? "" : query);
             }
             debug(operation, () -> "search result=" + result.status() + " target=" + result.videoId());
             if (!current.ok()) {
                 debug(operation, () -> "queue skipped: operation changed");
                 return;
             }
-            String target = result.videoId();
-            if (target == null) {
-                String message = switch (result.status()) {
-                    case NETWORK_ERROR -> "morphe_music_audio_video_switch_network_error";
-                    case HTTP_ERROR, CLIENT_ERROR, RESPONSE_TOO_LARGE, INVALID_JSON, SCHEMA_ERROR -> "morphe_music_audio_video_switch_api_error";
-                    case PARTIAL_NO_MATCH -> "morphe_music_audio_video_switch_partial_no_match";
-                    case TIMEOUT, BUDGET_EXHAUSTED -> "morphe_music_audio_video_switch_timeout";
-                    case METADATA_MISSING -> "morphe_music_audio_video_switch_metadata_missing";
-                    case AUTH_REQUIRED -> "morphe_music_audio_video_switch_verification_sign_in";
-                    case UNPLAYABLE -> "morphe_music_audio_video_switch_unavailable";
-                    case CANCELLED -> null;
-                    default -> request.toVideo() ? "morphe_music_audio_video_switch_no_video"
-                            : "morphe_music_audio_video_switch_no_audio";
-                };
-                if (message != null) showSwitchMessage(source, message);
+            if (!cacheHit && (request.offerPicture() || !search.choices().isEmpty() || query != null
+                    || result.status() == AudioVideoSearch.Status.NO_MATCH)) {
+                Utils.runOnMainThread(() -> AudioVideoChoiceDialog.show(search.choices(), query,
+                        request.offerPicture(), sameItem,
+                        candidate -> Utils.runOnBackgroundThread(() -> {
+                            try {
+                                AudioVideoSearch.Result selected = search.confirmChoice(candidate, direction,
+                                        new AudioVideoSearchClient(sameItem, request.operation()));
+                                completeSwitch(request, access, sourceItem, sameItem, context, selected, false);
+                            } catch (Exception ex) {
+                                Logger.printException(() -> "Manual audio/video selection failed", ex);
+                            } finally {
+                                pendingSwitch.compareAndSet(request, null);
+                            }
+                        }),
+                        keywords -> Utils.runOnBackgroundThread(() -> performSwitch(request, keywords, sourceItem)),
+                        () -> {
+                            pendingSwitch.compareAndSet(request, null);
+                            if (samePlaybackItem(request, access, sourceItem)) {
+                                Object dispatcher = request.dispatcher().get();
+                                if (dispatcher instanceof CrossfadePatch.VideoToggleAccess toggle) {
+                                    if (!CrossfadePatch.canStartSmartSwitch()) return;
+                                    CrossfadePatch.observeNativeSmartSwitch(toggle, source.id(), true);
+                                }
+                                nativeChoice = new NativeChoice(source.id(), Long.MAX_VALUE);
+                                publishNativeMode(dispatcher, true);
+                            }
+                        },
+                        () -> pendingSwitch.compareAndSet(request, null)));
+                handedToPicker = true;
                 return;
             }
-            if (context == null || !current.ok()) return;
-            Long offset = result.evidence() == null ? null : result.evidence().offsetMs();
-            if (offset != null && !request.toVideo()) offset = offset == Long.MIN_VALUE ? null : -offset;
-            boolean switched = AutoSongVersionPatch.switchManually(context, access, source.id(), target, sourceItem,
-                    current, new ManualPlayback(request.toVideo(), offset, operation));
-            debug(operation, () -> "queue " + source.id() + " -> " + target + " confirmed=" + switched);
-            if (!switched) {
-                showSwitchMessage(source, "morphe_music_audio_video_switch_unavailable");
-                return;
-            }
-            confirmedFallbackId = target;
-            Utils.runOnMainThread(() -> {
-                if (operationIds.get() != operation || !Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
-                        || capturedQueue() != access || !target.equals(VideoInformation.getVideoId())) return;
-                publishNativeMode(request.dispatcher().get(), request.toVideo());
-            });
-            rememberSwitch(cacheTicket, source.id(), target);
-            if (result.evidence() != null) {
-                if (cacheHit) SmartVideoCache.touch(context, cacheTicket, result.evidence(), operation);
-                else SmartVideoCache.saveConfirmed(context, cacheTicket, result.evidence(), switched, operation);
-            }
+            completeSwitch(request, access, sourceItem, sameItem, context, result, cacheHit);
         } catch (Exception ex) {
             debug(request.operation(), () -> "switch failed exception=" + ex.getClass().getSimpleName());
             showSwitchMessage(source, "morphe_music_audio_video_switch_unavailable");
         } finally {
-            pendingSwitch.compareAndSet(request, null);
+            if (!handedToPicker) pendingSwitch.compareAndSet(request, null);
+        }
+    }
+
+    private static boolean samePlaybackItem(SwitchRequest request, QueueAccess access, Object sourceItem) {
+        return isCurrentTrack(request.source()) && capturedQueue() == access && !JamMirror.active()
+                && itemAt(access, access.patch_atvCurrentIndex()) == sourceItem;
+    }
+
+    private static void completeSwitch(SwitchRequest request, QueueAccess access, Object sourceItem,
+                                       Condition current, Context context, AudioVideoSearch.Result result,
+                                       boolean cacheHit) throws Exception {
+        Track source = request.source();
+        long cacheTicket = request.cacheTicket();
+        long operation = request.operation();
+        String target = result.videoId();
+        if (target == null) {
+            String message = switch (result.status()) {
+                case NETWORK_ERROR -> "morphe_music_audio_video_switch_network_error";
+                case HTTP_ERROR, CLIENT_ERROR, RESPONSE_TOO_LARGE, INVALID_JSON, SCHEMA_ERROR -> "morphe_music_audio_video_switch_api_error";
+                case PARTIAL_NO_MATCH -> "morphe_music_audio_video_switch_partial_no_match";
+                case TIMEOUT, BUDGET_EXHAUSTED -> "morphe_music_audio_video_switch_timeout";
+                case METADATA_MISSING -> "morphe_music_audio_video_switch_metadata_missing";
+                case AUTH_REQUIRED -> "morphe_music_audio_video_switch_verification_sign_in";
+                case UNPLAYABLE -> "morphe_music_audio_video_switch_unavailable";
+                case CANCELLED -> null;
+                default -> request.toVideo() ? "morphe_music_audio_video_switch_no_video"
+                        : "morphe_music_audio_video_switch_no_audio";
+            };
+            if (message != null) showSwitchMessage(source, message);
+            return;
+        }
+        if (context == null || !current.ok()) return;
+        Long offset = result.evidence() == null ? null : result.evidence().offsetMs();
+        if (offset != null && !request.toVideo()) offset = offset == Long.MIN_VALUE ? null : -offset;
+        AtomicBoolean preparedVideo = new AtomicBoolean();
+        boolean switched = AutoSongVersionPatch.switchManually(context, access, source.id(), target, sourceItem,
+                current, new ManualPlayback(request.toVideo(), offset, operation, request.dispatcher(), preparedVideo));
+        debug(operation, () -> "queue " + source.id() + " -> " + target + " confirmed=" + switched);
+        if (!switched) {
+            showSwitchMessage(source, "morphe_music_audio_video_switch_unavailable");
+            return;
+        }
+        confirmedFallbackId = target;
+        Utils.runOnMainThread(() -> {
+            if (operationIds.get() != operation || !Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
+                    || capturedQueue() != access || !target.equals(VideoInformation.getVideoId())) return;
+            Object dispatcher = request.dispatcher().get();
+            if (preparedVideo.get() && dispatcher instanceof CrossfadePatch.VideoToggleAccess toggle) {
+                try {
+                    toggle.patch_restoreVideoMode();
+                } catch (RuntimeException ex) {
+                    debug(operation, () -> "Failed to publish prepared video mode: " + ex.getClass().getSimpleName());
+                }
+            } else {
+                publishNativeMode(dispatcher, request.toVideo());
+            }
+        });
+        rememberSwitch(cacheTicket, source.id(), target);
+        if (result.evidence() != null) {
+            if (cacheHit) SmartVideoCache.touch(context, cacheTicket, result.evidence(), operation);
+            else SmartVideoCache.saveConfirmed(context, cacheTicket, result.evidence(), switched, operation);
         }
     }
 
@@ -432,6 +499,7 @@ public final class EnableAudioVideoSwitchPatch {
         synchronized (queueChanged) {
             queueChanged.notifyAll();
         }
+        AudioVideoChoiceDialog.scheduleRecheck();
     }
 
     static void rememberSwitch(long cacheTicket, String firstId, String secondId) {
@@ -445,7 +513,8 @@ public final class EnableAudioVideoSwitchPatch {
         switchedVersions.clear();
     }
 
-    record ManualPlayback(boolean toVideo, @Nullable Long offset, long operation) {}
+    record ManualPlayback(boolean toVideo, @Nullable Long offset, long operation,
+                          WeakReference<Object> dispatcher, AtomicBoolean preparedVideo) {}
 
     static boolean switchInQueue(
             Context context,
@@ -461,6 +530,7 @@ public final class EnableAudioVideoSwitchPatch {
         boolean videoConfirmed = false;
         Executor executor = access.patch_atvExecutor();
         Object[] inserted = new Object[1];
+        int[] insertionSlot = {-1};
         boolean[] dispatched = {false};
         try {
             if (!access.patch_atvLocal() || !stillCurrent.ok()) {
@@ -468,7 +538,8 @@ public final class EnableAudioVideoSwitchPatch {
                 return false;
             }
             if (executor == null) return false;
-            if (manual != null && Settings.CROSSFADE_ENABLED.isAvailable()) {
+            boolean coordinateCrossfade = manual != null && Settings.CROSSFADE_ENABLED.isAvailable();
+            if (coordinateCrossfade) {
                 if (!await(() -> !stillCurrent.ok() || CrossfadePatch.canStartSmartSwitch(), 1_500)
                         || !stillCurrent.ok() || !CrossfadePatch.canStartSmartSwitch()) return false;
                 CrossfadePatch.startSmartSwitch(currentId, targetId);
@@ -478,6 +549,7 @@ public final class EnableAudioVideoSwitchPatch {
             byte[] command = QueueCommand.encode(targetId, true);
             int[] queuedIndex = {-1};
             Object[] sourceItem = new Object[1];
+            Object[][] original = new Object[1][];
             runOnQueueExecutor(executor, () -> {
                 if (!stillCurrent.ok()) return;
                 Object[] items = access.patch_atvItems();
@@ -494,6 +566,16 @@ public final class EnableAudioVideoSwitchPatch {
                     // The target was already present. Advancing and removing the source would
                     // change the queue with no newly inserted item to replace it.
                     return;
+                }
+                if (manual != null) {
+                    for (Object item : items) {
+                        if (item != null && targetId.equals(access.patch_atvVideoId(item))) return;
+                    }
+                    original[0] = items.clone();
+                }
+                if (coordinateCrossfade && manual.toVideo() && Settings.CROSSFADE_ENABLED.get()
+                        && manual.dispatcher().get() instanceof CrossfadePatch.VideoToggleAccess toggle) {
+                    manual.preparedVideo().set(CrossfadePatch.prepareSmartVideoLoad(toggle));
                 }
                 access.patch_atvEnqueue(command);
                 sourceItem[0] = items[index];
@@ -513,11 +595,15 @@ public final class EnableAudioVideoSwitchPatch {
             runOnQueueExecutor(executor, () -> {
                 Object next = itemAt(access, index + 1);
                 if (next == null || !targetId.equals(access.patch_atvVideoId(next))) return;
-                // Enqueue was accepted against this source and the previous next item had a different ID.
-                if ((manual != null && capturedQueue() != access) || access.patch_atvCurrentIndex() != index
-                        || itemAt(access, index) != sourceItem[0]) return;
+                // Establish ownership before checking selection, so a cancelled operation can undo its insertion.
+                if (manual != null) {
+                    if (capturedQueue() != access || !onlyInserted(original[0], access.patch_atvItems(), index + 1, next)) return;
+                    inserted[0] = next;
+                    insertionSlot[0] = index + 1;
+                }
+                if (access.patch_atvCurrentIndex() != index || itemAt(access, index) != sourceItem[0]
+                        || !stillCurrent.ok()) return;
                 inserted[0] = next;
-                if (!stillCurrent.ok()) return;
                 if (manual != null) {
                     transition[0] = AudioVideoSwitchPlayback.capture(currentId, targetId, manual.offset(), manual.operation());
                     if (transition[0] == null || !stillCurrent.ok()) return;
@@ -556,19 +642,41 @@ public final class EnableAudioVideoSwitchPatch {
             Logger.printException(() -> "switchInQueue failure", ex);
             return false;
         } finally {
+            if (manual != null && !dispatched[0] && manual.preparedVideo().get() && executor != null) {
+                try {
+                    runOnQueueExecutor(executor, 500, () -> {
+                        if (capturedQueue() == access && stillCurrent.ok()
+                                && manual.dispatcher().get() instanceof CrossfadePatch.VideoToggleAccess toggle) {
+                            toggle.patch_forceAudioModeSilent();
+                        }
+                    });
+                } catch (Exception ex) {
+                    debug(manual.operation(), () -> "Could not restore the original load mode");
+                }
+            }
             if (crossfadeHeld) CrossfadePatch.finishSmartSwitch(currentId, targetId, videoConfirmed);
             if (manual != null && !dispatched[0] && executor != null && inserted[0] != null) {
                 try {
                     runOnQueueExecutor(executor, 500, () -> {
                         if (capturedQueue() != access || !access.patch_atvLocal() || JamMirror.active()) return;
-                        int next = access.patch_atvCurrentIndex() + 1;
-                        if (itemAt(access, next) == inserted[0]) access.patch_atvRemove(inserted[0]);
+                        int selected = access.patch_atvCurrentIndex();
+                        if (selected >= 0 && itemAt(access, selected) != inserted[0]
+                                && itemAt(access, insertionSlot[0]) == inserted[0]) access.patch_atvRemove(inserted[0]);
                     });
                 } catch (Exception ex) {
                     debug(manual.operation(), () -> "queue pre-dispatch cleanup deferred: " + ex.getClass().getSimpleName());
                 }
             }
         }
+    }
+
+    static boolean onlyInserted(Object[] before, Object[] after, int position, Object inserted) {
+        if (before == null || after == null || position < 0 || position > before.length
+                || after.length != before.length + 1 || after[position] != inserted) return false;
+        for (int i = 0; i < before.length; i++) {
+            if (before[i] != after[i < position ? i : i + 1]) return false;
+        }
+        return true;
     }
 
     static boolean finishSwitch(QueueAccess access, Executor executor, int index, Object source,

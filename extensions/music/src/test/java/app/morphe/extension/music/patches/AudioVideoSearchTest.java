@@ -889,6 +889,37 @@ public class AudioVideoSearchTest {
         assertEquals(FIRST, search(catalog, Direction.VIDEO).videoId());
     }
 
+    @Test
+    public void shortenedTitleAndMissingCreditsReachPlayerAndCanBeConfirmedManually() {
+        Recording source = row(AUDIO, "Moon Above The Harbor", "Artist", AUDIO_TYPE, 180_000);
+        Recording item = row(FIRST, "Moon Above [Vietsub]", "", "", 201_000);
+        TestCatalog catalog = new TestCatalog(source);
+        catalog.add(Source.YOUTUBE, item);
+        catalog.playback.put(FIRST, new Playback(true, row(FIRST, "Moon Above", "", USER_MUSIC_TYPE, 201_000)));
+        AudioVideoSearch search = new AudioVideoSearch(catalog, () -> true);
+        assertNull(search.discover(AUDIO, AUDIO_TYPE, 180_000, Direction.VIDEO, null, null, null).videoId());
+        assertEquals(List.of(FIRST), catalog.checked);
+        assertEquals(1, search.choices().size());
+        Result confirmed = search.confirmChoice(search.choices().get(0), Direction.VIDEO, catalog);
+        assertEquals(FIRST, confirmed.videoId());
+        assertNotNull(confirmed.evidence());
+        assertTrue(confirmed.evidence().manual());
+        assertEquals(confirmed.evidence(), new AudioVideoSearch(catalog, () -> true)
+                .revalidateCache(Direction.VIDEO, List.of(confirmed.evidence()), ignored -> fail()));
+    }
+
+    @Test
+    public void editedSearchNeverSelectsAutomaticallyAndDeniedPlayerRemovesCandidate() {
+        Recording source = row(AUDIO, "Moon", "Artist", AUDIO_TYPE, 180_000);
+        TestCatalog catalog = new TestCatalog(source);
+        catalog.add(Source.MUSIC, row(FIRST, "Moon", "Artist", VIDEO_TYPE, 180_000),
+                row(SECOND, "Moon", "", USER_MUSIC_TYPE, 184_000));
+        catalog.playback.put(SECOND, new Playback(false, null));
+        AudioVideoSearch search = new AudioVideoSearch(catalog, () -> true);
+        assertNull(search.discover(AUDIO, AUDIO_TYPE, 180_000, Direction.VIDEO, null, null, "Moon Artist").videoId());
+        assertEquals(List.of(FIRST), search.choices().stream().map(Recording::id).toList());
+    }
+
     private static Recording withAlbum(Recording item) {
         return new Recording(item.id(), item.title(), item.artists(), "Album", "album",
                 item.channel(), item.channelId(), item.verifiedChannel(), item.type(), item.durationMs(), item.musicCategory());

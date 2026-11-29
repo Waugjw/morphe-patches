@@ -41,7 +41,8 @@ public final class SmartVideoCache {
             return VideoInformation.isVideoId(audioId) && VideoInformation.isVideoId(videoId)
                     && !audioId.equals(videoId) && !EnableAudioVideoSwitchPatch.AUDIO_TYPE.equals(videoType)
                     && AudioVideoSearch.isMusicType(videoType)
-                    && findable(title, 512) && findable(artist, 256) && findable(artistId, 128)
+                    && findable(title, 512) && (manual ? artist.length() <= 256 && artistId.length() <= 128
+                            : findable(artist, 256) && findable(artistId, 128))
                     && findable(source, 64) && findable(evidence, 64)
                     && audioMs > 0 && videoMs > 0;
         }
@@ -136,7 +137,7 @@ public final class SmartVideoCache {
                         values.remove("saved_at");
                         // Existing manual metadata, offsets and selections survive automated writes.
                         String selection = "audio_id = ? AND video_id = ?" + (pair.manual ? "" : " AND manual = 0");
-                        if (!pair.manual) values.remove("offset_ms");
+                        if (!pair.manual || pair.offsetMs() == null) values.remove("offset_ms");
                         db.update(TABLE, values, selection, key(pair));
                     }
                     db.setTransactionSuccessful();

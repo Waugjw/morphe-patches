@@ -245,6 +245,37 @@ public class EnableAudioVideoSwitchPatchTest {
     }
 
     @Test
+    public void onlyOneInsertionMayChangeTheQueueBeforeDispatch() {
+        Object before = new Object();
+        Object source = new Object();
+        Object after = new Object();
+        Object target = new Object();
+        Object[] original = {before, source, after};
+        assertTrue(EnableAudioVideoSwitchPatch.onlyInserted(original,
+                new Object[]{before, source, target, after}, 2, target));
+        assertFalse(EnableAudioVideoSwitchPatch.onlyInserted(original,
+                new Object[]{after, source, target, before}, 2, target));
+        assertFalse(EnableAudioVideoSwitchPatch.onlyInserted(original,
+                new Object[]{before, source, target, after, target}, 2, target));
+    }
+
+    @Test
+    public void crossfadePreparesVideoLoadSilentlyWhileTheSourceIsPlaying() {
+        AtomicBoolean audioMode = new AtomicBoolean(true);
+        AtomicInteger broadcasts = new AtomicInteger();
+        CrossfadePatch.VideoToggleAccess toggle = new CrossfadePatch.VideoToggleAccess() {
+            @Override public boolean patch_isAudioMode() { return audioMode.get(); }
+            @Override public void patch_forceAudioModeSilent() { audioMode.set(true); }
+            @Override public void patch_restoreVideoModeSilent() { audioMode.set(false); }
+            @Override public void patch_restoreVideoMode() { broadcasts.incrementAndGet(); }
+        };
+        assertTrue(CrossfadePatch.prepareSmartVideoLoad(toggle));
+        assertFalse(audioMode.get());
+        assertFalse(CrossfadePatch.prepareSmartVideoLoad(toggle));
+        assertEquals(0, broadcasts.get());
+    }
+
+    @Test
     public void queueMutationRechecksRequestOnExecutor() {
         AtomicBoolean current = new AtomicBoolean(true);
         TestQueue queue = new TestQueue(task -> {

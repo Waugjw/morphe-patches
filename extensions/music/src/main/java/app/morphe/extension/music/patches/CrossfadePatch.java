@@ -2121,6 +2121,14 @@ public class CrossfadePatch {
                 && !isAudioRoutedToCast();
     }
 
+    // Set the load mode without broadcasting a mode change to the still-playing source.
+    static boolean prepareSmartVideoLoad(VideoToggleAccess toggle) {
+        if (!toggle.patch_isAudioMode()) return false;
+        toggle.patch_restoreVideoModeSilent();
+        audioModeWasForced = false;
+        return true;
+    }
+
     static void observeNativeSmartSwitch(VideoToggleAccess toggle, String source, boolean toVideo) {
         if (toVideo) startSmartSwitch(source, null);
         WeakReference<VideoToggleAccess> observer = new WeakReference<>(toggle);

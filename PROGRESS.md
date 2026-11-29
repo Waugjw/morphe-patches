@@ -493,3 +493,26 @@ Base `b92dd6d123edd1feebf09714c25666e7343fb621`. Hotfix giới hạn ở mode na
 
 **Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-P5-UI-Matching.mpp` (19.946.768 byte).
 **SHA-256** `1f476fcd25b261f1ed15358cacb9cc1265e55f3fb9c9d80d1c2c5bd053b5ba44`.
+
+# Phase 6 — Flexible Matching, Manual Selection & Queue Stability
+
+Base `91ff5d2a56f97816d4823555d0812e99f28fb206` trên nhánh phát triển hiện tại. Đường PLAYER, Spoof và xác thực dùng nguyên cơ chế P5.
+
+- Discovery chấm metadata theo nhóm bằng chứng: tiêu đề chuẩn hóa, tên rút gọn, dạng trang trí, tên nghệ sĩ/ID, thời lượng, MV, kênh và album. Thiếu trường hoặc tên/kênh xuất bản khác có thể giữ ứng viên. Khi các nguồn bất đồng cho cùng video ID, ưu tiên hàng phù hợp hơn cho xác minh và đánh dấu cần xác nhận. Kiểm tra tự động vẫn cần bằng chứng mạnh từ PLAYER và giữ biên 5 giây cho video thường. Hai kết quả tự động đồng hạng đi tới bảng chọn.
+- Bảng chọn giữ tối đa tám ứng viên, kể cả chỉ có một. Hiển thị thumbnail, tên bài, nghệ sĩ, kênh và thời lượng nếu có. Cho phép nhập lại từ khóa hoặc hủy. Lựa chọn chủ động gọi một PLAYER mới ngay trước khi chuyển. Item nguồn và lane phải còn đúng trong suốt thao tác. Nếu video hiện tại đang ở chế độ tai nghe và công tắc native có quyền, có thêm lựa chọn hiện hình ảnh hiện tại.
+- Mapping thủ công chỉ được ghi sau xác nhận PLAYER và queue commit. Ưu tiên mapping manual trong truy vấn SQLite. Đối chiếu lại ID, loại media và thời lượng bản đích đã lưu thay vì so chênh lệch với bài nguồn. Giữ offset đã xác minh khi cập nhật cặp hiện có.
+- Trước lệnh Next cho thao tác thủ công, kiểm tra queue chỉ thay đổi bởi đúng một item mới đã chèn, còn các item cũ giữ danh tính và thứ tự. Nếu target đã hiện trong queue, hủy thay vì nhân đôi hay đổi chỗ. Trước khi đã gửi Next, chỉ gỡ chính item mới được xác định là thuộc thao tác và chưa được chọn. Sau khi đã gửi Next mà kết quả không rõ, bảo toàn item nguồn; item mới có thể còn lại để tránh gỡ nhầm bài hoặc tiến bài lần hai. Luồng seek/pause, AutoSongVersion và cập nhật mode dùng cơ chế P5. Không ghi Shuffle, Repeat hoặc Autoplay.
+- **Crossfade và màn hình đen**. P5 mở mode Video sau khi queue đã xác nhận target, nên media có thể được tạo dưới mode Audio. P6 giữ lease tạm ngưng Crossfade và chuẩn bị mode Video im lặng trước bước enqueue có thể kích hoạt preload. Sau khi target được xác nhận, phát thông báo mode native để đồng bộ các subscriber. Khi hủy trước Next và vẫn ở đúng nguồn, trả load mode Audio. Khi bắt đầu Audio, lease theo track cho Crossfade hoạt động lại. Không ghi thiết lập người dùng.
+
+## Bằng chứng và giới hạn
+
+Replay hai phản hồi Search thật được lưu ở P5 cho truy vấn *八千里路明月照 — 泽国同学*. Mỗi bộ có 8 hàng sau parser. Với cùng mô phỏng lỗi đường truyền PLAYER, P5 gọi một ứng viên và trả danh sách trống. P6 gọi ba ứng viên và giữ ba hàng để người dùng xem. Đây là replay metadata thật với lỗi PLAYER mô phỏng, chưa xác nhận quyền phát các hàng đó. Phản hồi PLAYER P5 đã có ca `LOGIN_REQUIRED` thật; P6 giữ loại từ chối này.
+
+Chưa có điện thoại/emulator để xác nhận khung hình đầu tiên, độ ổn định khi chuyển hai chiều với Crossfade, màn hình chọn thực tế, hay cách các biến thể Shuffle/Repeat/Autoplay phản ứng với việc chèn item. Ca Crossfade mới kiểm tra chuẩn bị mode trước tải mà không phát thông báo tới nguồn; ART chỉ xác minh DEX.
+
+## Kiểm thử và bàn giao
+
+75/75 ca JVM và patcher, 2/2 SQLite host, 241.789 chuỗi tài nguyên qua. Dùng đúng bundle bàn giao, YouTube Music 9.15.51, 9.30.53, 9.47.51 và 9.47.52 đều qua ART Android 13 trên host. 9.30.53 với cấu hình đủ 63 patch qua dexdump/D8 và thêm ART Android 14–15.
+
+**Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-6.mpp` (19.956.289 byte).
+**SHA-256** `bfacc7415ab6cb99a5337f697eb18b118fb2be4437358fc5af4644c74c38fc72`.

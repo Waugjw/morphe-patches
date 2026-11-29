@@ -70,3 +70,11 @@ Dùng môi trường và lệnh kiểm thử ở trên. Bundle cuối dùng tham
 ```
 
 Đối chiếu kết quả cụ thể và hạn chế runtime trong [PROGRESS.md](../PROGRESS.md).
+
+## Phase 6 — Discovery và lựa chọn người dùng
+
+`AudioVideoSearch.discover` xếp hạng ứng viên riêng với ngưỡng tự động của PLAYER. Bằng chứng mạnh gồm liên kết native, title/artist độc lập từ PLAYER và loại media đúng. Title rút gọn, dạng song ngữ, tên phiên âm, kênh, album và biên thời lượng đóng góp vào thứ hạng. Ứng viên tiềm năng chưa đạt ngưỡng tự động đi tới `AudioVideoChoiceDialog`. Bất đồng metadata trên cùng ID không xóa hàng ngay, nhưng chặn tự động khi còn mâu thuẫn. Lựa chọn gọi một PLAYER riêng, được ràng buộc với operation, lane và đối tượng nguồn. Tìm lại là một thao tác rõ ràng, dùng deadline và ngân sách tìm kiếm hiện có. Thumbnail từ CDN chính thức chạy ngoài UI thread với giới hạn byte, kích thước và thời gian.
+
+`SmartVideoCache.Mapping` dùng cờ manual và schema hiện có. Chỉ lưu khi PLAYER đã xác minh ID/loại và queue đã xác nhận commit. Tra cứu ưu tiên manual và kiểm lại thời lượng bản đích đã lưu. Các ghi tự động và các cập nhật thiếu offset giữ dữ liệu được người dùng xác nhận.
+
+`switchInQueue` so snapshot danh tính hàng trước và sau enqueue, cấm chèn ID đích trùng và chỉ gỡ item do thao tác sở hữu khi chưa gửi Next. Khi Next đã gửi mà kết quả không rõ, để nguyên nguồn và không gửi lệnh Previous tự động. Với Crossfade, lease tạm ngưng được lấy trước enqueue, mode Video được đặt im lặng trước preload và mode native được thông báo khi queue xác nhận chuyển. Thử trên thiết bị vẫn cần xác nhận khung hình đầu tiên và vị trí sau chuyển. [Kết quả và giới hạn](../PROGRESS.md)
