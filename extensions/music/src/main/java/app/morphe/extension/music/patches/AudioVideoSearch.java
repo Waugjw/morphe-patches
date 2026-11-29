@@ -392,8 +392,12 @@ final class AudioVideoSearch {
         boolean hinted = !nativeLink && !titlesAgree(source, advertised) && titleHint(source, advertised);
         // A decorated PLAYER title needs both a complete title/artist pair and independent credits
         // from PLAYER itself. Search credits and transliteration alone cannot confirm it.
-        boolean verifiedPair = hinted && artistEvidence(source, actual) == ArtistEvidence.LINKED
-                && displayHasNamedPair(baseTitle(source, actual), primaryArtist(source), cleanDisplayTitle(actual.title()));
+        boolean playerNamedPair = displayHasNamedPair(baseTitle(source, actual), primaryArtist(source),
+                cleanDisplayTitle(actual.title()));
+        boolean corroboratedArtist = playerNamedPair && actual.artists().isEmpty()
+                && samePerformerName(source, advertised) && !advertised.artists().isEmpty();
+        boolean verifiedPair = playerNamedPair && (corroboratedArtist
+                || artistEvidence(source, actual) == ArtistEvidence.LINKED);
         if (hinted && (!(titlesAgree(source, actual) || verifiedPair) || !versionsAgree(source, actual))) {
             return reject(actual, "player did not confirm the original title and version");
         }
@@ -414,7 +418,7 @@ final class AudioVideoSearch {
         Recording finalRecording = new Recording(confirmed.id(), title, confirmed.artists(),
                 confirmed.album(), confirmed.albumId(), confirmed.channel(), confirmed.channelId(),
                 confirmed.verifiedChannel(), confirmed.type(), actual.durationMs(), confirmed.musicCategory());
-        Assessment result = classify(source, finalRecording, direction, nativeLink, true, verifiedPair);
+        Assessment result = classify(source, finalRecording, direction, nativeLink, true, verifiedPair, corroboratedArtist);
         logCandidate(finalRecording, "player", result);
         Match matchResult = result.match();
         return matchResult == null ? null : new Match(matchResult.recording(), matchResult.tier(), matchResult.evidence(),
@@ -534,7 +538,7 @@ final class AudioVideoSearch {
                              Set<String> nativeIds) {
         List<Match> matches = new ArrayList<>();
         for (Recording candidate : candidates.values()) {
-            Assessment result = classify(source, candidate, direction, nativeIds.contains(candidate.id()), false, false);
+            Assessment result = classify(source, candidate, direction, nativeIds.contains(candidate.id()), false, false, false);
             logCandidate(candidate, "search", result);
             if (result.match() != null) matches.add(result.match());
         }
@@ -561,7 +565,7 @@ final class AudioVideoSearch {
     }
 
     private Assessment classify(Recording source, Recording candidate, Direction direction,
-                                       boolean nativeLink, boolean confirmed, boolean verifiedPair) {
+                                       boolean nativeLink, boolean confirmed, boolean verifiedPair, boolean corroboratedArtist) {
         String type = candidate.type();
         ArtistEvidence artist = artistEvidence(source, candidate);
         if (!type.isEmpty() && !isMusicType(type)
@@ -578,6 +582,10 @@ final class AudioVideoSearch {
         boolean hinted = bothTitles && !title && !confirmed && !nativeLink && titleHint(source, candidate);
         if (bothTitles && !title && !hinted) {
             return new Assessment(null, "title differs", artist);
+        }
+        if (corroboratedArtist) artist = ArtistEvidence.LINKED;
+        if (!confirmed && artist == ArtistEvidence.CONFLICT && samePerformerName(source, candidate)) {
+            artist = ArtistEvidence.UNCERTAIN;
         }
         if (artist == ArtistEvidence.CONFLICT) {
             return new Assessment(null, "structured artist credits differ", artist);
@@ -635,6 +643,18 @@ final class AudioVideoSearch {
         if (!left.title().isEmpty() && !right.title().isEmpty()
                 && (!titlesAgree(left, right) || !versionsAgree(left, right))) return true;
         return artistEvidence(left, right) == ArtistEvidence.CONFLICT;
+    }
+
+    private boolean samePerformerName(Recording source, Recording candidate) {
+        if (source.artists().size() != 1 || candidate.artists().size() != 1) return false;
+        String name = artistKey(simplifyTitle.apply(source.artists().get(0).name()));
+        String other = artistKey(simplifyTitle.apply(candidate.artists().get(0).name()));
+        if (name.isEmpty() || other.isEmpty()) return false;
+        if (name.equals(other)) return true;
+        String reading = romanizeTitle.apply(name);
+        String otherReading = romanizeTitle.apply(other);
+        return reading != null && otherReading != null && !compactLatin(reading).isEmpty()
+                && compactLatin(reading).equals(compactLatin(otherReading));
     }
 
     private static boolean sameOwner(Recording left, Recording right) {

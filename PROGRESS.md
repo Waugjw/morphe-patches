@@ -480,3 +480,16 @@ Các ca hồi quy bổ sung gồm xác thực origin của `get_watch`, tách ri
 **Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-P5-PLAYER-Hotfix.mpp` (19.942.674 byte).
 
 **SHA-256** `c1100af49e8f70275d683657065b1b348f2813c35d7e0fa77ab39430404eb737`.
+
+# P5 Hotfix — UI & Smart Matching
+
+Base `b92dd6d123edd1feebf09714c25666e7343fb621`. Hotfix giới hạn ở mode native và đối chiếu ứng viên. PLAYER, xác thực, Spoof, timeout và số request dùng đường P5 hiện có.
+
+- **UI**. Trong mô phỏng host, với video đang phát và nút Audio báo chọn, bản cũ chặn thao tác đảo chiều trước khi gọi worker, bản mới cho phép tìm Audio nếu ID hiện tại là đích của một lần chuyển fallback đã xác nhận. Sau khi hàng chờ xác nhận chuyển, Hotfix phát ATV/OMV qua bộ điều phối trạng thái native trên main thread. Bridge dùng setter phát thông báo như Crossfade, với kiểm tra operation, queue và ID đích. Không đổi icon thủ công; tham chiếu dispatcher là weak. Khi app đã đúng mode và có getter Crossfade, bỏ qua phát trùng. Nếu phiên bản tương lai không tìm thấy provider duy nhất, bridge không được chèn và đường đảo chiều fallback vẫn được bảo vệ bằng ID.
+- **Matching**. Fixture ca hai catalog có cùng tên nghệ sĩ và ID khác nhau trả `null` trên source base. Hotfix đưa các ứng viên này vào danh sách xác minh, với thứ hạng thấp hơn ứng viên có liên kết ID. Một tên kênh khác được chấp nhận khi credits có cấu trúc ở Search xác nhận tên nghệ sĩ và title PLAYER độc lập chứa đủ cặp tên bài/nghệ sĩ, kể cả tiêu đề có nhãn hiển thị. Tên được chuẩn hóa và có thể so sánh qua giản thể/phồn thể hoặc phiên âm. Credits có cấu trúc mâu thuẫn từ PLAYER vẫn bị chặn. Tiêu đề, loại media, version, quyền phát và ngưỡng 5.000 ms cho video thường tiếp tục được xác minh. Bằng chứng mới này không hạ điều kiện ghi SQLite.
+- **Giới hạn kiểm thử**. Ca UI trên host xác nhận lựa chọn được gửi theo cả hai chiều và đường xử lý thao tác ngược không còn bị chặn bởi trạng thái nút cũ. Chưa quan sát Android phát thông báo mode, thay đổi biểu tượng, tua hoặc phát lại sau thông báo trên thiết bị thật. Ca matching là fixture và hồi quy, chưa kiểm tra tỷ lệ tìm được video trên mạng thực.
+
+71/71 ca JVM và patcher, 2/2 SQLite host và 241.777 chuỗi qua. Bridge gọi setter native trong DEX của cả 9.15.51, 9.30.53, 9.47.51 và 9.47.52. Bốn APK qua ART Android 13 trên host. 9.30.53 với 63 patch qua thêm SDK dexdump/D8 và ART Android 14–15.
+
+**Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-P5-UI-Matching.mpp` (19.946.768 byte).
+**SHA-256** `1f476fcd25b261f1ed15358cacb9cc1265e55f3fb9c9d80d1c2c5bd053b5ba44`.

@@ -156,6 +156,15 @@ public class EnableAudioVideoSwitchPatchTest {
     }
 
     @Test
+    public void publishesBothDirectionsThroughTheNativeModeProvider() {
+        java.util.List<Boolean> modes = new java.util.ArrayList<>();
+        EnableAudioVideoSwitchPatch.NativeModeAccess provider = modes::add;
+        EnableAudioVideoSwitchPatch.publishNativeMode(provider, true);
+        EnableAudioVideoSwitchPatch.publishNativeMode(provider, false);
+        assertEquals(java.util.List.of(true, false), modes);
+    }
+
+    @Test
     public void playbackSyncHandlesBothOffsetsAndNeverSeeksPastTheEnd() {
         assertEquals(42_000, AudioVideoSwitchPlayback.targetPosition(30_000, 12_000L, 80_000));
         assertEquals(30_000, AudioVideoSwitchPlayback.targetPosition(42_000, -12_000L, 60_000));

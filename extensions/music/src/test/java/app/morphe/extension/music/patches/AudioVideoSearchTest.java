@@ -339,7 +339,7 @@ public class AudioVideoSearchTest {
                 List.of(new Artist(name, "different-artist")), "", "", "Example Records",
                 "same-label", true, VIDEO_TYPE, 188_000, true));
         assertEquals(Status.NO_MATCH, search(catalog, Direction.VIDEO).status());
-        assertTrue(catalog.checked.isEmpty());
+        assertEquals(List.of(FIRST), catalog.checked);
     }
 
     @Test
@@ -875,6 +875,18 @@ public class AudioVideoSearchTest {
     private static Recording row(String id, String title, String artist, String type, long durationMs) {
         List<Artist> artists = artist.isEmpty() ? List.of() : List.of(new Artist(artist, "artist-" + artist));
         return new Recording(id, title, artists, "", "", "", "", false, type, durationMs, true);
+    }
+
+    @Test
+    public void publisherChannelCanDifferWithCorroboratedPlayerTitle() {
+        Recording source = row(AUDIO, "Moon", "Nghệ sĩ", AUDIO_TYPE, 190_000);
+        TestCatalog catalog = new TestCatalog(source);
+        catalog.add(Source.MUSIC, new Recording(FIRST, "Moon [Vietsub]", List.of(new Artist("Nghệ sĩ", "alternate")),
+                "", "", "Publisher", "publisher-id", false, OFFICIAL_MUSIC_TYPE, 194_000, true));
+        catalog.playback.put(FIRST, new Playback(true, new Recording(FIRST,
+                "Nghệ sĩ — Moon [Lyrics]", List.of(), "", "", "Publisher", "publisher-id", false,
+                OFFICIAL_MUSIC_TYPE, 195_000, true)));
+        assertEquals(FIRST, search(catalog, Direction.VIDEO).videoId());
     }
 
     private static Recording withAlbum(Recording item) {

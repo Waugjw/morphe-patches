@@ -197,6 +197,39 @@ internal fun installAudioVideoPillHook(extension: String) {
             return v0
         """,
     )
+    // Use the same broadcasting mode provider as Crossfade, independently of patch selection.
+    val provider = dispatcher.fields.mapNotNull { field ->
+        val owner = runCatching { classDefBy(field.type) }.getOrNull() ?: return@mapNotNull null
+        if (owner.methods.none { it.parameterTypes.isEmpty() && it.returnType == modeType }) return@mapNotNull null
+        val setter = owner.methods.singleOrNull {
+            it.parameterTypes == listOf(modeType) && it.returnType == "V" &&
+                AccessFlags.PUBLIC.isSet(it.accessFlags) && !AccessFlags.STATIC.isSet(it.accessFlags)
+        } ?: return@mapNotNull null
+        field to setter
+    }.singleOrNull()
+    val modes = classDefBy(modeType).fields.filter {
+        it.type == modeType && AccessFlags.ENUM.isSet(it.accessFlags)
+    }.toList()
+    if (provider != null && modes.size >= 2) {
+        val (field, setter) = provider
+        mutableClassDefBy(dispatcher.type).apply {
+            interfaces.add("${extension.removeSuffix(";")}\$NativeModeAccess;")
+            addBridge(
+                "patch_atvPublishMode", listOf("Z"), "V", 4,
+                body = """
+                    iget-object v0, p0, $field
+                    if-eqz p1, :audio
+                    sget-object v1, ${modes[1]}
+                    goto :publish
+                    :audio
+                    sget-object v1, ${modes[0]}
+                    :publish
+                    invoke-virtual {v0, v1}, $setter
+                    return-void
+                """,
+            )
+        }
+    }
     mutableClassDefBy(controller.type).addBridge(
         HANDLE_CLICK, emptyList(), "Z", 5,
         body = """

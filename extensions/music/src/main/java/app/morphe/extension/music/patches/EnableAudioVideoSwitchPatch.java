@@ -43,6 +43,12 @@ import app.morphe.extension.shared.patches.OfflineVideoExporter;
 @SuppressWarnings("unused")
 public final class EnableAudioVideoSwitchPatch {
 
+    public interface NativeModeAccess {
+        void patch_atvPublishMode(boolean video);
+    }
+
+    @Nullable private static volatile String confirmedFallbackId;
+
     public interface QueueAccess {
         void patch_atvEnqueue(byte[] command);
         Executor patch_atvExecutor();
@@ -88,7 +94,7 @@ public final class EnableAudioVideoSwitchPatch {
     private record Track(String id, String type) {
     }
 
-    private record SwitchRequest(long operation, long cacheTicket, Track source, long durationMs, boolean toVideo) {
+    private record SwitchRequest(long operation, long cacheTicket, Track source, long durationMs, boolean toVideo, WeakReference<Object> dispatcher) {
     }
 
     @Nullable private static volatile Track currentTrack;
@@ -117,6 +123,7 @@ public final class EnableAudioVideoSwitchPatch {
 
     static {
         VideoInformation.addVideoIdListener(id -> {
+            if (!id.equals(confirmedFallbackId)) confirmedFallbackId = null;
             NativeChoice choice = nativeChoice;
             if (choice != null && choice.expires() == Long.MAX_VALUE && !choice.source().equals(id)) nativeChoice = null;
             Track track = currentTrack;
@@ -208,7 +215,9 @@ public final class EnableAudioVideoSwitchPatch {
         Track track = currentTrack;
         if (track == null || !isCurrentTrack(track)) return false;
         if (pendingSwitch.get() != null) return true;
-        if (nativeAccess && nativeAvailable) {
+        boolean stalePill = track.id().equals(confirmedFallbackId)
+                && AUDIO_TYPE.equals(track.type()) != audioSelected;
+        if (nativeAccess && nativeAvailable && !stalePill) {
             long now = SystemClock.uptimeMillis();
             if (lastNativeClickTrack == track && now - lastNativeClickTime < NATIVE_CLICK_INTERVAL_MS) {
                 return true;
@@ -231,13 +240,13 @@ public final class EnableAudioVideoSwitchPatch {
         boolean toVideo = AUDIO_TYPE.equals(track.type());
         // An OMV can already be the current recording with its picture hidden. Switching
         // to Video in that mode requires the stock mode transition, not an ATV lookup.
-        if (toVideo != audioSelected) {
+        if (toVideo != audioSelected && !stalePill) {
             Utils.showToastShort(StringRef.str("morphe_music_audio_video_switch_unavailable"));
             return true;
         }
 
         SwitchRequest request = new SwitchRequest(operationIds.incrementAndGet(), SmartVideoCache.ticket(),
-                track, VideoInformation.getVideoLength(), toVideo);
+                track, VideoInformation.getVideoLength(), toVideo, new WeakReference<>(dispatcher));
         if (!pendingSwitch.compareAndSet(null, request)) return true;
         try {
             Utils.runOnBackgroundThread(() -> performSwitch(request));
@@ -341,6 +350,12 @@ public final class EnableAudioVideoSwitchPatch {
                 showSwitchMessage(source, "morphe_music_audio_video_switch_unavailable");
                 return;
             }
+            confirmedFallbackId = target;
+            Utils.runOnMainThread(() -> {
+                if (operationIds.get() != operation || !Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
+                        || capturedQueue() != access || !target.equals(VideoInformation.getVideoId())) return;
+                publishNativeMode(request.dispatcher().get(), request.toVideo());
+            });
             rememberSwitch(cacheTicket, source.id(), target);
             if (result.evidence() != null) {
                 if (cacheHit) SmartVideoCache.touch(context, cacheTicket, result.evidence(), operation);
@@ -351,6 +366,16 @@ public final class EnableAudioVideoSwitchPatch {
             showSwitchMessage(source, "morphe_music_audio_video_switch_unavailable");
         } finally {
             pendingSwitch.compareAndSet(request, null);
+        }
+    }
+
+    static void publishNativeMode(@Nullable Object dispatcher, boolean video) {
+        if (!(dispatcher instanceof NativeModeAccess mode)) return;
+        try {
+            if (!(dispatcher instanceof CrossfadePatch.VideoToggleAccess current)
+                    || current.patch_isAudioMode() == video) mode.patch_atvPublishMode(video);
+        } catch (RuntimeException ex) {
+            Logger.printDebug(() -> "SmartAVSwitch native mode publication failed: " + ex.getClass().getSimpleName());
         }
     }
 
