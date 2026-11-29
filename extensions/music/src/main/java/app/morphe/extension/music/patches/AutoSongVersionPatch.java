@@ -192,7 +192,9 @@ public final class AutoSongVersionPatch {
             manualTarget = target;
             try {
                 boolean switched = switchInQueue(context, access, source, target, sourceItem, stillCurrent, playback);
-                if (playback.toVideo() && target.equals(VideoInformation.getVideoId())) chosenVideo = target;
+                if ((playback.toVideo() || playback.version()) && target.equals(VideoInformation.getVideoId())) {
+                    chosenVideo = target;
+                }
                 if (switched) songVersions.remove(source);
                 return switched;
             } finally {

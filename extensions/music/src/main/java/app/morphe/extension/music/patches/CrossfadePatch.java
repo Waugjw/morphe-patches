@@ -2179,6 +2179,13 @@ public class CrossfadePatch {
         if (!smartSwitchSuspended()) mainHandler.post(CrossfadePatch::resumeSmartSwitchMonitor);
     }
 
+    static void onSmartHeadphones(String id) {
+        if (!id.equals(VideoInformation.getVideoId())) return;
+        smartVideo = null;
+        inVideoMode = false;
+        resumeSmartSwitchMonitor();
+    }
+
     static void onSmartTrack(String id, boolean audio) {
         String previous = smartVideo;
         if (previous != null) {

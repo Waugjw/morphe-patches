@@ -937,6 +937,10 @@ Lời bài hát đến từ các dịch vụ bên thứ ba không liên quan, t�
   <string name="morphe_music_rim_brightness_title">Độ sáng viền</string>
   <!-- Title of the row added to playlist menus, the filter button, and the Tags header. -->
   <string name="morphe_music_tags">Thẻ</string>
+    <string name="morphe_music_audio_video_choice_versions">Phiên bản video</string>
+    <string name="morphe_music_audio_video_choice_current_picture">Phát video hiện tại</string>
+    <string name="morphe_music_audio_video_choice_find_mv">Tìm MV gốc</string>
+    <string name="morphe_music_audio_video_choice_find_official">Tìm bản chính thức</string>
     <string name="morphe_music_audio_video_choice_title">Chọn phiên bản Audio/Video</string>
     <string name="morphe_music_audio_video_choice_query">Từ khóa tìm kiếm</string>
     <string name="morphe_music_audio_video_choice_retry">Tìm lại</string>

@@ -24,7 +24,10 @@ public final class BackgroundAudioVideoSearch {
     private static boolean listening;
     private static final SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
         if (Settings.BACKGROUND_AUDIO_VIDEO_SEARCH.key.equals(key)
-                || Settings.ENABLE_AUDIO_VIDEO_SWITCH.key.equals(key)) refresh();
+                || Settings.ENABLE_AUDIO_VIDEO_SWITCH.key.equals(key)) {
+            refresh();
+            AudioVideoChoiceDialog.scheduleRecheck();
+        }
     };
 
     private BackgroundAudioVideoSearch() {}
@@ -34,7 +37,7 @@ public final class BackgroundAudioVideoSearch {
         return false;
     }
 
-    private static boolean enabled() {
+    static boolean enabled() {
         return isPatchIncluded() && Settings.BACKGROUND_AUDIO_VIDEO_SEARCH.get()
                 && Settings.ENABLE_AUDIO_VIDEO_SWITCH.get();
     }
@@ -65,7 +68,8 @@ public final class BackgroundAudioVideoSearch {
         }
     }
 
-    private record Warm(Source source, SmartVideoCache.Mapping mapping) {}
+    record Warm(Source source, @Nullable SmartVideoCache.Mapping mapping,
+                @Nullable AudioVideoSearch.Recording version) {}
 
     static void refresh() {
         if (!isPatchIncluded()) return;
@@ -116,13 +120,13 @@ public final class BackgroundAudioVideoSearch {
     }
 
     @Nullable
-    static SmartVideoCache.Mapping warmedMapping(String id, long ticket, Object queue, Object item) {
+    static Warm warmed(String id, long ticket, Object queue, Object item) {
         if (!enabled()) return null;
         synchronized (lock) {
             if (warm == null) return null;
             Source source = warm.source();
             return source.id().equals(id) && source.ticket() == ticket && source.queue() == queue
-                    && source.item() == item ? warm.mapping() : null;
+                    && source.item() == item ? warm : null;
         }
     }
 
@@ -132,17 +136,25 @@ public final class BackgroundAudioVideoSearch {
             if (!work.current() || EnableAudioVideoSwitchPatch.hasRememberedPair(source.id())) return;
             Context context = Utils.getContext();
             if (context == null) return;
-            var direction = EnableAudioVideoSwitchPatch.AUDIO_TYPE.equals(source.type())
-                    ? AudioVideoSearch.Direction.VIDEO : AudioVideoSearch.Direction.AUDIO;
-            if (!SmartVideoCache.lookup(context, source.ticket(), source.id(), direction, 0).isEmpty()
-                    || !work.current()) return;
+            boolean audioSource = EnableAudioVideoSwitchPatch.AUDIO_TYPE.equals(source.type());
+            var direction = AudioVideoSearch.Direction.VIDEO;
+            if (!work.current()) return;
+            if (audioSource && !SmartVideoCache.lookup(context, source.ticket(), source.id(), direction, 0).isEmpty()) {
+                return;
+            }
             var client = new AudioVideoSearchClient(work::current, 0);
             var search = new AudioVideoSearch(client, work::current, 0);
             var local = EnableAudioVideoSwitchPatch.backgroundMetadata(source, work::current);
-            var result = search.discover(source.id(), source.type(), source.duration(), direction, null, local, null);
-            if (result.videoId() != null && result.evidence() != null && work.current()) {
+            var result = audioSource
+                    ? search.discover(source.id(), source.type(), source.duration(), direction, null, local, null)
+                    : search.discoverVersion(source.id(), source.type(), source.duration(),
+                            AudioVideoSearch.VersionGoal.MUSIC_VIDEO, local, null, null);
+            var version = search.verifiedVersion();
+            if ((result.evidence() != null || version != null) && work.current()) {
                 synchronized (lock) {
-                    if (active == work && !work.cancelled && enabled()) warm = new Warm(source, result.evidence());
+                    if (active == work && !work.cancelled && enabled()) {
+                        warm = new Warm(source, result.evidence(), version);
+                    }
                 }
             }
         } catch (RuntimeException ex) {

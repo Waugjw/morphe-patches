@@ -59,7 +59,14 @@ class AudioVideoPillApkTest {
         val dexFiles = result.dexFiles.map { dex ->
             dex.stream.buffered().use { DexBackedDexFile.fromInputStream(null, it) }
         }
-        val toggle = dexFiles.asSequence().flatMap { it.classes.asSequence() }.single {
+        val classes = dexFiles.flatMap { it.classes }
+        val silentMode = classes.single {
+            it.interfaces.any { type -> type.endsWith("EnableAudioVideoSwitchPatch\$NativeSilentModeAccess;") }
+        }
+        val silentBridge = silentMode.methods.single { it.name == "patch_atvSetModeSilently" }
+        assertEquals(listOf("Z"), silentBridge.parameterTypes)
+        assertEquals("V", silentBridge.returnType)
+        val toggle = classes.single {
             it.type.endsWith("/AudioVideoSwitcherToggleView;")
         }
         assertTrue("Lapp/morphe/extension/music/patches/EnableAudioVideoSwitchPatch\$PillAppearance;" in toggle.interfaces)

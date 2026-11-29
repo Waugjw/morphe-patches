@@ -53,6 +53,50 @@ final class AudioVideoChoiceDialog {
         if (active != null && stillCurrent != null && !stillCurrent.ok()) active.dismiss();
     }
 
+    static void showVersions(EnableAudioVideoSwitchPatch.Condition current, Runnable picture,
+                             Consumer<AudioVideoSearch.VersionGoal> search, Runnable cancel) {
+        Activity activity = Utils.getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || !current.ok()) {
+            cancel.run();
+            return;
+        }
+        if (active != null) active.dismiss();
+        CharSequence[] actions = {str(PREFIX + "current_picture"), str(PREFIX + "find_mv"),
+                str(PREFIX + "find_official")};
+        boolean[] submitted = {false};
+        AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle(str(PREFIX + "versions"))
+                .setItems(actions, (ignored, which) -> {
+                    if (!current.ok()) return;
+                    submitted[0] = true;
+                    try {
+                        if (which == 0) picture.run();
+                        else search.accept(which == 1 ? AudioVideoSearch.VersionGoal.MUSIC_VIDEO
+                                : AudioVideoSearch.VersionGoal.OFFICIAL);
+                    } catch (RuntimeException ex) {
+                        cancel.run();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        dialog.setOnDismissListener(ignored -> {
+            if (active == dialog) {
+                active = null;
+                stillCurrent = null;
+            }
+            if (!submitted[0]) cancel.run();
+        });
+        active = dialog;
+        stillCurrent = current;
+        try {
+            dialog.show();
+        } catch (RuntimeException ex) {
+            active = null;
+            stillCurrent = null;
+            cancel.run();
+        }
+    }
+
     static void show(List<AudioVideoSearch.Recording> options, @Nullable String query,
                      EnableAudioVideoSwitchPatch.Condition current, Consumer<AudioVideoSearch.Recording> choose,
                      Consumer<String> retry, Runnable cancel) {

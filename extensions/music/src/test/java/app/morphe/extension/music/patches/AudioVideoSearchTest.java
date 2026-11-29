@@ -920,6 +920,69 @@ public class AudioVideoSearchTest {
         assertEquals(List.of(FIRST), search.choices().stream().map(Recording::id).toList());
     }
 
+    @Test
+    public void videoVersionGoalsSeparateAnOfficialReleaseFromAnMv() {
+        Recording original = row(AUDIO, "Moon", "Artist", USER_MUSIC_TYPE, 180_000);
+        Recording release = row(FIRST, "Moon", "Artist", OFFICIAL_MUSIC_TYPE, 180_000);
+        Recording mv = row(SECOND, "Moon", "Artist", VIDEO_TYPE, 192_000);
+        TestCatalog catalog = new TestCatalog(original);
+        catalog.add(Source.MUSIC, release);
+        AudioVideoSearch search = new AudioVideoSearch(catalog, () -> true);
+        assertNull(search.discoverVersion(AUDIO, original.type(), original.durationMs(),
+                VersionGoal.MUSIC_VIDEO, null, null, null).videoId());
+        assertEquals(List.of(FIRST), catalog.checked);
+        assertTrue(search.choices().isEmpty());
+
+        Result official = new AudioVideoSearch(catalog, () -> true).discoverVersion(
+                AUDIO, original.type(), original.durationMs(), VersionGoal.OFFICIAL, null, null, null);
+        assertEquals(FIRST, official.videoId());
+        assertNull(official.evidence());
+
+        catalog.add(Source.YOUTUBE, mv, original);
+        AudioVideoSearch mvSearch = new AudioVideoSearch(catalog, () -> true);
+        Result result = mvSearch.discoverVersion(AUDIO, original.type(), original.durationMs(),
+                VersionGoal.MUSIC_VIDEO, null, null, null);
+        assertEquals(SECOND, result.videoId());
+        assertNull(result.evidence());
+        assertEquals(SECOND, mvSearch.verifiedVersion().id());
+    }
+
+    @Test
+    public void warmedMvUsesOneFreshPlayerAndFallsBackIfDenied() {
+        Recording original = row(AUDIO, "Moon", "Artist", USER_MUSIC_TYPE, 180_000);
+        Recording warm = row(FIRST, "Moon", "Artist", VIDEO_TYPE, 191_000);
+        Recording fallback = row(SECOND, "Moon", "Artist", VIDEO_TYPE, 191_000);
+        TestCatalog catalog = new TestCatalog(original);
+        catalog.add(Source.MUSIC, warm, fallback);
+        var result = new AudioVideoSearch(catalog, () -> true).discoverVersion(AUDIO, original.type(),
+                original.durationMs(), VersionGoal.MUSIC_VIDEO, null, null, warm);
+        assertEquals(FIRST, result.videoId());
+        assertEquals(List.of(FIRST), catalog.checked);
+        assertTrue(catalog.sources.isEmpty());
+
+        catalog.playback.put(FIRST, new Playback(false, null));
+        catalog.checked.clear();
+        result = new AudioVideoSearch(catalog, () -> true).discoverVersion(AUDIO, original.type(),
+                original.durationMs(), VersionGoal.MUSIC_VIDEO, null, null, warm);
+        assertEquals(SECOND, result.videoId());
+        assertEquals(List.of(FIRST, SECOND), catalog.checked);
+    }
+
+    @Test
+    public void manuallyConfirmedVideoVersionProducesNoAudioVideoMapping() {
+        Recording original = row(AUDIO, "Moon", "Artist", USER_MUSIC_TYPE, 180_000);
+        Recording mv = row(FIRST, "Moon", "Artist", VIDEO_TYPE, 192_000);
+        TestCatalog catalog = new TestCatalog(original);
+        catalog.add(Source.MUSIC, mv);
+        AudioVideoSearch search = new AudioVideoSearch(catalog, () -> true);
+        assertNull(search.discoverVersion(AUDIO, original.type(), original.durationMs(),
+                VersionGoal.MUSIC_VIDEO, null, "Moon Artist", null).videoId());
+        assertEquals(1, search.choices().size());
+        Result confirmed = search.confirmChoice(search.choices().get(0), Direction.VIDEO, catalog);
+        assertEquals(FIRST, confirmed.videoId());
+        assertNull(confirmed.evidence());
+    }
+
     private static Recording withAlbum(Recording item) {
         return new Recording(item.id(), item.title(), item.artists(), "Album", "album",
                 item.channel(), item.channelId(), item.verifiedChannel(), item.type(), item.durationMs(), item.musicCategory());

@@ -535,3 +535,20 @@ Base `294d9bbfb59216b59136e81052b1738bb3478800` trên `smart-av-switch/phase-4-s
 
 **Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-7.mpp` (19.961.239 byte).
 **SHA-256** `74ab9d518e8d89b3d4e5e04b95fea1fe819ba25ff84ebe00e6883194c35b1aa3`.
+
+# Phase 8 — Advanced Version Selection & Reversible Switching
+
+Base `fd70bb9bce9670050b08f152c53a97b753ff8fda` trên `smart-av-switch/phase-4-sqlite`.
+
+- **Điều kiện hiển thị**. Từ video đang ở chế độ tai nghe, khi patch nền thiếu hoặc công tắc tắt thì yêu cầu native hiện hình của chính ID đang phát. Khi có patch nền và đã bật, mở ngay menu Phát video hiện tại, Tìm MV gốc, Tìm bản chính thức và Hủy. Tìm kiếm chỉ bắt đầu theo lựa chọn, giữ bảng ứng viên P6 cho trường hợp chưa chắc chắn. Dùng lại đề xuất nền nếu PLAYER xác minh lại đúng mục tiêu. Nguồn video dành lượt nền duy nhất cho MV khác cùng bài.
+- **Quay về video gốc**. Cặp giữ hai ID và khóa phiên theo queue, lane, slot và danh tính item. Khi queue xác nhận đã thay đúng slot và các item khác giữ thứ tự, có thể chuyển qua lại giữa hai ID mà không tìm Audio hoặc mở lại menu. Lựa chọn cũ bị hủy khi thao tác đổi, hoặc nguồn hay thứ tự queue đã thay đổi trước enqueue. Quan hệ Video–Video không đi qua RAM mapping Audio–Video hay SQLite. Guard AutoSongVersion bảo vệ cả ID video gốc khi nó trở lại chế độ tai nghe.
+- **Mode và đồng bộ**. Nhận diện cùng setter native mà Crossfade sử dụng để đặt mode trước tải đích. Chờ Crossfade bằng tín hiệu P7, rồi cập nhật mode theo item đã xác nhận và dùng lại MediaSession P5. Offset chỉ dùng khi có nguồn xác minh. Ca host kiểm tra cộng/trừ 10 giây hai chiều và trường hợp chưa biết offset. P8 chưa tự đo offset từ nội dung hoặc độ dài.
+
+## Kiểm thử và bàn giao
+
+- 84/84 ca JVM và patcher, 2/2 ca SQLite host bổ sung và 241.799 chuỗi tài nguyên đã qua. Ca hồi quy P7 và P8 bao gồm gate tuỳ chọn, hiện hình với cùng ID, chờ Crossfade và hủy khi nguồn thay đổi, chọn MV hoặc bản chính thức, dùng lại đề xuất nền và fallback khi PLAYER từ chối, bảo toàn cùng slot và offset hai chiều. Các ca chuyển hai chiều trên host dùng đối tượng hàng chờ mô phỏng.
+- Áp đúng bundle bàn giao vào YouTube Music 9.15.51, 9.30.53, 9.47.51 và 9.47.52. ART Android 13 trên host qua cả bốn, gồm cấu hình 63 patch và 64 patch có tìm kiếm nền trên 9.30.53. Cấu hình 63 patch qua thêm dexdump/D8 và ART Android 14–15. Kiểm tra DEX xác nhận marker nền ở hai cấu hình và cầu nối đặt mode native trước tải ở tất cả APK đã áp.
+- Chưa có kết quả trên điện thoại thật cho menu, phát khung hình đầu tiên, tua/phát/tạm dừng khi chuyển qua lại, mạng PLAYER hoặc hành vi Crossfade giữa hiệu ứng. Android 8–12 và 16 trở lên chưa chạy ART ở P8.
+
+**Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-8.mpp` (19.971.873 byte).
+**SHA-256** `ec2b12d2a91300dee9f006659e8a37bbb47ae20f091cbf5910796374a5e21cdc`.

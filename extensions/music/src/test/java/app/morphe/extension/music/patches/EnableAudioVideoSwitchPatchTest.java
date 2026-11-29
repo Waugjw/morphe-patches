@@ -347,6 +347,34 @@ public class EnableAudioVideoSwitchPatchTest {
         EnableAudioVideoSwitchPatch.NativeModeAccess nativeMode = videoMode::set;
         assertTrue(EnableAudioVideoSwitchPatch.handlePillClick(nativeMode, true, true, true));
         assertTrue(videoMode.get());
+        assertEquals(VIDEO_ID, VideoInformation.getVideoId());
+    }
+
+    @Test
+    public void reversibleVideoPairKeepsOriginalIdAndOppositeOffsetsAcrossHandoffs() {
+        TestQueue first = new TestQueue(Runnable::run);
+        var occurrence = EnableAudioVideoSwitchPatch.QueueOccurrence.capture(first);
+        var pair = new EnableAudioVideoSwitchPatch.VersionPair(AUDIO_ID, VIDEO_ID, 10_000L, occurrence);
+        for (int i = 0; i < 3; i++) {
+            assertEquals(VIDEO_ID, pair.target(true));
+            assertEquals(AUDIO_ID, pair.target(false));
+            assertEquals(95_000, 85_000 + pair.offset(true));
+            assertEquals(120_000, 130_000 + pair.offset(false));
+        }
+        assertTrue(pair.at().matches(first));
+        assertFalse(pair.at().matches(new TestQueue(Runnable::run)));
+        assertFalse(pair.has("unrelated01"));
+        var unknown = new EnableAudioVideoSwitchPatch.VersionPair(AUDIO_ID, VIDEO_ID, null, occurrence);
+        org.junit.Assert.assertNull(unknown.offset(false));
+    }
+
+    @Test
+    public void versionCommitRequiresTheSameSlotAndUnchangedNeighbours() {
+        Object previous = new Object(), original = new Object(), target = new Object(), next = new Object();
+        Object[] before = {previous, original, next};
+        assertTrue(EnableAudioVideoSwitchPatch.sameWithReplacement(before, new Object[]{previous, target, next}, 1, target));
+        assertFalse(EnableAudioVideoSwitchPatch.sameWithReplacement(before, new Object[]{next, target, previous}, 1, target));
+        assertFalse(EnableAudioVideoSwitchPatch.sameWithReplacement(before, new Object[]{previous, original, next}, 1, target));
     }
 
     @Test

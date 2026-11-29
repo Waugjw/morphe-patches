@@ -50,6 +50,65 @@ private const val CROSSFADE_GUARD =
 private inline fun <reified T> Instruction.reference(): T? =
     (this as? ReferenceInstruction)?.reference as? T
 
+// Same setter path as Crossfade. The underlying store is updated before creating the target
+// player, and the existing native broadcast is issued once the queue confirms the target.
+private fun installSilentModeBridge(
+    dispatcher: String,
+    extension: String,
+    provider: FieldReference,
+    setter: Method,
+    audio: FieldReference,
+    video: FieldReference,
+) {
+    val broadcast = setter.code().mapNotNull { it.reference<MethodReference>() }
+        .singleOrNull { it.parameterTypes == listOf("Ljava/lang/Object;") && it.returnType == "V" }
+        ?: return
+    val holder = setter.code().firstOrNull { it.opcode == Opcode.IGET_OBJECT }
+        ?.reference<FieldReference>() ?: return
+    val owner = classDefBy(broadcast.definingClass)
+    val broadcaster = owner.methods.singleOrNull {
+        it.name == broadcast.name && it.parameterTypes == broadcast.parameterTypes && it.returnType == "V"
+    } ?: return
+    val store = broadcaster.code().filter { it.opcode == Opcode.INVOKE_VIRTUAL }
+        .mapNotNull { it.reference<MethodReference>() }
+        .singleOrNull {
+            it.definingClass == owner.type && it.parameterTypes == broadcast.parameterTypes && it.returnType == "V"
+        } ?: return
+    mutableClassDefBy(owner.type).addBridge(
+        "patch_atvSilentStore", listOf("Ljava/lang/Object;"), "V", 2,
+        body = """
+            invoke-virtual {p0, p1}, $store
+            return-void
+        """,
+    )
+    mutableClassDefBy(provider.type).addBridge(
+        "patch_atvSilentProvider", listOf("Ljava/lang/Object;"), "V", 3,
+        body = """
+            iget-object v0, p0, $holder
+            check-cast v0, ${owner.type}
+            invoke-virtual {v0, p1}, ${owner.type}->patch_atvSilentStore(Ljava/lang/Object;)V
+            return-void
+        """,
+    )
+    mutableClassDefBy(dispatcher).apply {
+        interfaces.add("${extension.removeSuffix(";")}\$NativeSilentModeAccess;")
+        addBridge(
+            "patch_atvSetModeSilently", listOf("Z"), "V", 4,
+            body = """
+                iget-object v0, p0, $provider
+                if-eqz p1, :audio
+                sget-object v1, $video
+                goto :store
+                :audio
+                sget-object v1, $audio
+                :store
+                invoke-virtual {v0, v1}, ${provider.type}->patch_atvSilentProvider(Ljava/lang/Object;)V
+                return-void
+            """,
+        )
+    }
+}
+
 private fun Method.code() = implementation!!.instructions.toList()
 
 internal fun installAudioVideoPillHook(extension: String) {
@@ -244,6 +303,7 @@ internal fun installAudioVideoPillHook(extension: String) {
                 """,
             )
         }
+        installSilentModeBridge(dispatcher.type, extension, field, setter, modes[0], modes[1])
     }
     mutableClassDefBy(controller.type).addBridge(
         HANDLE_CLICK, emptyList(), "Z", 5,
