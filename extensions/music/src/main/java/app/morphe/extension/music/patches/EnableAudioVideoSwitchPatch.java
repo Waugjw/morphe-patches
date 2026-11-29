@@ -322,6 +322,7 @@ public final class EnableAudioVideoSwitchPatch {
                     case PARTIAL_NO_MATCH -> "morphe_music_audio_video_switch_partial_no_match";
                     case TIMEOUT, BUDGET_EXHAUSTED -> "morphe_music_audio_video_switch_timeout";
                     case METADATA_MISSING -> "morphe_music_audio_video_switch_metadata_missing";
+                    case AUTH_REQUIRED -> "morphe_music_audio_video_switch_verification_sign_in";
                     case UNPLAYABLE -> "morphe_music_audio_video_switch_unavailable";
                     case CANCELLED -> null;
                     default -> request.toVideo() ? "morphe_music_audio_video_switch_no_video"

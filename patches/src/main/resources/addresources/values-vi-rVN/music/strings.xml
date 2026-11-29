@@ -122,6 +122,7 @@ Second \"item\" text"</string>
   <string name="morphe_music_audio_video_switch_no_audio">Không tìm thấy bản âm thanh tương ứng.</string>
   <string name="morphe_music_audio_video_switch_unavailable">Không thể chuyển chế độ của bài đang phát.</string>
   <string name="morphe_music_audio_video_switch_network_error">Hãy kiểm tra kết nối mạng rồi thử lại.</string>
+  <string name="morphe_music_audio_video_switch_verification_sign_in">YouTube yêu cầu đăng nhập để xác minh khả năng phát.</string>
   <string name="morphe_music_audio_video_switch_api_error">Dịch vụ tìm kiếm nhạc gặp lỗi. Hãy thử lại sau.</string>
   <string name="morphe_music_audio_video_switch_partial_no_match">Một số nguồn tìm kiếm gặp lỗi. Chưa xác minh được bản phù hợp.</string>
   <string name="morphe_music_smart_video_cache_title">Bộ nhớ đệm Âm thanh/Video</string>

@@ -454,3 +454,29 @@ Base `bafc77672b7d1899fa8e1c44b4966512ee67e745`. Phạm vi sửa gồm đường
 
 **Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-5-Fix.mpp` (19.939.692 byte).
 **SHA-256** `5c7d90ea47b7fdadb99636c92d22f18296ba86c595c1cbe31515a952bf2fb4c4`.
+
+# P5 Hotfix — PLAYER Verification
+
+Base `f1571a3781e9e929eb8e312208c42b3fcfeb2503`. Phạm vi sửa là định tuyến PLAYER và phân loại xác minh. Các ngưỡng title/artist/version/duration, parser MORPHE, SQLite, Crossfade và đồng bộ phát dùng logic P5.
+
+| Quan sát | Bằng chứng trước và sau |
+| --- | --- |
+| Ứng viên `t-bTnf90IJw` trả HTTP 200 nhưng `LOGIN_REQUIRED` | Tái hiện trước khi sửa bằng Android Music 9.30.53 trên endpoint YouTubei công khai, cùng trạng thái cho bài nguồn `HtsXPgf830k` và video công khai đối chứng. Phản hồi nêu yêu cầu đăng nhập. Parser mới trả `AUTH_REQUIRED`, giữ kết quả trống. |
+| Đường native có thể không tạo phiên cho P5 cũ | Bytecode APK 9.30.53 và hook Spoof đều có đường `get_watch`. P5 cũ chỉ quan sát `/youtubei/v1/player`, nên request `get_watch` chắc chắn không tạo được snapshot P5. Với đường `/player`, P5 còn yêu cầu Bearer, đúng họ client và tuổi dưới hai phút. Log `nativeSession=false` cũ không ghi đủ dữ kiện để xác định nhánh nào đã xảy ra trên thiết bị báo lỗi. |
+| Các client khác không giải quyết được ca thử ẩn danh | WEB_REMIX, WEB và MWEB đều trả HTTP 200 với thông báo tải lại trang trên ứng viên và video đối chứng. Android Music `reel_item_watch` cũng đòi đăng nhập. Không tự động chuyển sang các client này sau khi server từ chối. Parser mới phân loại yêu cầu tải lại hoặc chống bot là `CLIENT_ERROR`. |
+| Đọc đúng trả lời PLAYER dạng `get_watch` | Gửi `get_watch` tối giản chỉ với `playerRequest` cho ứng viên, HTTP 200, 5.993 byte, đúng một segment `playerResponse`. Đưa dữ liệu API thật qua parser production và nhận `AUTH_REQUIRED`. Các mẫu WEB, MWEB, WEB_REMIX thật qua parser trả `CLIENT_ERROR`. |
+| Phiên đăng nhập | Khi quan sát được `get_watch` gần đây, patch chọn endpoint tương ứng và mượn snapshot đã có của Spoof nếu cùng origin HTTPS, còn hạn và đúng loại client. Hook `get_watch` chỉ quan sát tuyến và thời điểm. Giữ đường `/player` có phiên native P5. Tắt redirect, dùng request ẩn danh chuẩn nếu thiếu phiên hợp lệ và giữ quyết định của server. Đường này chỉ dùng response ứng viên của chính request xác minh. |
+
+Log mới có loại tuyến quan sát, nguồn phiên và lý do snapshot Spoof không dùng được. Dữ liệu xác thực vẫn đi từ bộ nhớ sẵn có tới request xác minh cùng origin, ngoài Logcat, Search và SQLite. Chưa quan sát được header runtime, đăng nhập, hay PLAYER `OK` đối với ứng viên trên điện thoại. Cloud chỉ xác minh được luồng ẩn danh và cách phân loại từ chối thực tế.
+
+Các ca hồi quy bổ sung gồm xác thực origin của `get_watch`, tách riêng segment PLAYER, từ chối envelope trùng/thiếu PLAYER, phân loại đăng nhập và lỗi client, giữ quyết định về quyền truy cập và không chọn ứng viên chưa xác minh.
+
+## Kiểm thử và bàn giao
+
+- 69/69 ca JVM và patcher, 2/2 SQLite host, 241.777 chuỗi tài nguyên qua kiểm tra. Đọc lại response thật bằng production parser cho `/player`, `get_watch`, WEB_REMIX, WEB và MWEB.
+- Bundle áp vào YouTube Music 9.15.51, 9.30.53, 9.47.51 và 9.47.52 đều qua ART 33.10 trên host. Cấu hình 63 patch của 9.30.53 qua SDK dexdump/D8 và ART 33.10, 34.18 và 35.14 với đủ 11 DEX.
+- Mức API tối thiểu của extension là 26. Android 8–12 và từ 16 trở lên chưa chạy ART thực tế. Chưa thử phát nhạc, chuyển hàng chờ hoặc xác minh phiên đăng nhập trên điện thoại.
+
+**Bundle chưa ký** `/workspace/shared/downloads/Smart-Audio-Video-Switch-P5-PLAYER-Hotfix.mpp` (19.942.674 byte).
+
+**SHA-256** `c1100af49e8f70275d683657065b1b348f2813c35d7e0fa77ab39430404eb737`.

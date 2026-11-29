@@ -47,6 +47,8 @@ import java.util.concurrent.TimeUnit;
 import app.morphe.extension.music.patches.album.PlayAlbumSongsPatch;
 import app.morphe.extension.music.shared.VideoInformation;
 import app.morphe.extension.shared.requests.Requester;
+import app.morphe.extension.shared.spoof.requests.StreamingDataRequest;
+import app.morphe.extension.shared.spoof.requests.StreamingDataRequest.MusicPlayerHeaders;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.music.settings.Settings;
 
@@ -227,11 +229,13 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
     // A nearby unmodified request from the native Music client supplies the same-origin session.
     // A newer signed-out request clears it. Nothing is persisted or forwarded to discovery.
     private static final long SESSION_MAX_AGE_MS = 120_000;
-    @Nullable private static volatile PlayerSession nativeSession;
+    private static final String GOOGLE_PLAYER = "https://youtubei.googleapis.com/youtubei/v1/player";
+    private static final String WATCH_PATH = "/youtubei/v1/get_watch";
+    @Nullable private static volatile NativeRoute nativeRoute;
 
     record PlayerSession(String endpoint, String authorization, String visitor, String page, long capturedAt) {
         boolean fresh(long now) {
-            return now >= capturedAt && now - capturedAt < SESSION_MAX_AGE_MS;
+            return isRecent(capturedAt, now);
         }
 
         @Override public String toString() {
@@ -239,30 +243,53 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         }
     }
 
+    private record NativeRoute(String endpoint, long observedAt, @Nullable PlayerSession session, String observation) {}
+
+    private static boolean isRecent(long from, long now) {
+        return now >= from && now - from < SESSION_MAX_AGE_MS;
+    }
+
     static void capturePlayerSession(String url, Map<String, String> headers) {
         if (!Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()) {
-            nativeSession = null;
+            nativeRoute = null;
             return;
         }
-        String endpoint = playerEndpoint(url);
+        String endpoint = verificationEndpoint(url);
         if (endpoint == null) return;
-        nativeSession = sessionFor(endpoint, headers, SystemClock.elapsedRealtime());
+        long now = SystemClock.elapsedRealtime();
+        if (isWatchEndpoint(endpoint)) {
+            // Observe routing only. get_watch credentials are already owned by Spoof video streams.
+            nativeRoute = new NativeRoute(endpoint, now, null, "get_watch");
+            return;
+        }
+        PlayerSession session = sessionFor(endpoint, headers, now);
+        String observation = session != null ? "player_session"
+                : headers == null || header(headers, "Authorization").isEmpty() ? "player_no_bearer"
+                : "player_credentials_not_accepted";
+        nativeRoute = new NativeRoute(endpoint, now, session, observation);
     }
 
     @Nullable
-    static String playerEndpoint(String url) {
-        if (url == null || url.length() > 4096 || !url.contains("/youtubei/v1/player")) return null;
+    static String verificationEndpoint(String url) {
+        if (url == null || url.length() > 4096
+                || !url.contains("/youtubei/v1/player") && !url.contains(WATCH_PATH)) return null;
         try {
             URI uri = URI.create(url);
             String host = uri.getHost();
-            if (!"https".equals(uri.getScheme()) || uri.getUserInfo() != null || uri.getPort() != -1 || uri.getRawFragment() != null
-                    || !"/youtubei/v1/player".equals(uri.getRawPath())) return null;
-            if ("music.youtube.com".equals(host)) return INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY;
-            if ("youtubei.googleapis.com".equals(host)) return "https://youtubei.googleapis.com/youtubei/v1/player";
+            String path = uri.getRawPath();
+            if (!"https".equals(uri.getScheme()) || uri.getUserInfo() != null || uri.getPort() != -1
+                    || uri.getRawFragment() != null) return null;
+            if (!"/youtubei/v1/player".equals(path) && !WATCH_PATH.equals(path)) return null;
+            if ("music.youtube.com".equals(host)) return "https://music.youtube.com" + path + INNERTUBE_KEY_QUERY;
+            if ("youtubei.googleapis.com".equals(host)) return "https://youtubei.googleapis.com" + path;
         } catch (IllegalArgumentException ignored) {
-            // Other native request URLs aren't relevant to playback verification.
+            // Ignore unrecognized native request URLs.
         }
         return null;
+    }
+
+    private static boolean isWatchEndpoint(String url) {
+        return url.endsWith(WATCH_PATH) || url.contains(WATCH_PATH + "?");
     }
 
     @Nullable
@@ -291,10 +318,14 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
     }
 
     private Playback requestPlayback(String videoId, String stage) throws IOException, JSONException {
-        PlayerSession session = nativeSession;
-        if (session != null && !session.fresh(SystemClock.elapsedRealtime())) session = null;
-        JSONObject response = request(session == null ? INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY : session.endpoint(),
-                Client.ANDROID_MUSIC, new JSONObject().put("videoId", videoId), stage, "SOURCE_PLAYER".equals(stage), session);
+        NativeRoute observed = nativeRoute;
+        boolean fresh = observed != null && isRecent(observed.observedAt(), SystemClock.elapsedRealtime());
+        String endpoint = fresh ? observed.endpoint() : GOOGLE_PLAYER;
+        JSONObject player = new JSONObject().put("videoId", videoId);
+        JSONObject payload = isWatchEndpoint(endpoint) ? new JSONObject().put("playerRequest", player) : player;
+        JSONObject response = request(endpoint, Client.ANDROID_MUSIC, payload, stage,
+                "SOURCE_PLAYER".equals(stage), fresh ? observed : null,
+                fresh ? observed.observation() : observed == null ? "not_observed" : "expired");
         return parsePlayback(response, videoId, operation);
     }
 
@@ -311,9 +342,11 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
                 + " playabilityStatus=" + code + " reason=" + reason);
         switch (code) {
             case "OK" -> { }
-            case "LOGIN_REQUIRED" -> { return new Playback(false, null); }
+            case "LOGIN_REQUIRED" -> throw new RequestFailure("client_challenge".equals(reason)
+                    ? Status.CLIENT_ERROR : Status.AUTH_REQUIRED);
             case "AGE_CHECK_REQUIRED", "CONTENT_CHECK_REQUIRED", "LIVE_STREAM_OFFLINE", "UNPLAYABLE" -> {
-                if ("client_unsupported".equals(reason) || "embedding_denied".equals(reason)) {
+                if ("client_unsupported".equals(reason) || "embedding_denied".equals(reason)
+                        || "client_challenge".equals(reason)) {
                     throw new RequestFailure(Status.CLIENT_ERROR);
                 }
                 return new Playback(false, null);
@@ -344,6 +377,9 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         JSONObject screen = child(child(status, "errorScreen"), "playerErrorMessageRenderer");
         String reason = (status.optString("reason") + " " + text(child(screen, "reason"))
                 + " " + text(child(screen, "subreason"))).toLowerCase(Locale.ROOT);
+        if (reason.contains("not a bot") || reason.contains("page needs to be reloaded")
+                || reason.contains("reload the page") || reason.contains("cần tải lại trang")
+                || reason.contains("trang cần được tải lại")) return "client_challenge";
         if (reason.contains("latest version") || reason.contains("not available on this app")
                 || reason.contains("not supported on this app") || reason.contains("watch on youtube")) {
             return "client_unsupported";
@@ -360,11 +396,12 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
 
     private JSONObject request(String url, Client client, JSONObject payload, String stage, boolean discovery)
             throws IOException, JSONException {
-        return request(url, client, payload, stage, discovery, null);
+        return request(url, client, payload, stage, discovery, null, "not_applicable");
     }
 
     private JSONObject request(String url, Client client, JSONObject payload, String stage, boolean discovery,
-                               @Nullable PlayerSession session) throws IOException, JSONException {
+                               @Nullable NativeRoute route, String observation) throws IOException, JSONException {
+        PlayerSession session = route == null ? null : route.session();
         if (requests >= MAX_REQUESTS || Thread.currentThread().isInterrupted()) {
             throw new RequestFailure(Status.BUDGET_EXHAUSTED);
         }
@@ -407,6 +444,9 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         String contentType = "unknown";
         int[] bytesRead = {0};
         ProjectionStats projection = new ProjectionStats();
+        boolean watch = player && isWatchEndpoint(url);
+        String sessionSource = "none";
+        String sharedSession = "not_used";
         try {
             connection = Requester.openConnection(url);
             connection.setConnectTimeout(Math.min(CONNECT_TIMEOUT_MS, timeout));
@@ -419,12 +459,17 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
                     + " (Linux; U; Android " + Build.VERSION.RELEASE + ")" : APP_AGENT;
             connection.setRequestProperty("User-Agent", client == Client.ANDROID_MUSIC ? agent : "Mozilla/5.0");
             if (session != null) {
-                if (session != nativeSession || !session.fresh(SystemClock.elapsedRealtime())) {
+                if (route != nativeRoute || !session.fresh(SystemClock.elapsedRealtime())) {
                     throw new RequestFailure(Status.CANCELLED);
                 }
                 connection.setRequestProperty("Authorization", session.authorization());
                 if (!session.visitor().isEmpty()) connection.setRequestProperty("X-Goog-Visitor-Id", session.visitor());
                 if (!session.page().isEmpty()) connection.setRequestProperty("X-Goog-PageId", session.page());
+                sessionSource = "player_hook";
+            } else if (player) {
+                MusicPlayerHeaders applied = StreamingDataRequest.applyNativeMusicPlayerHeaders(connection);
+                sharedSession = applied.name().toLowerCase(Locale.ROOT);
+                if (applied == MusicPlayerHeaders.APPLIED) sessionSource = "spoof_snapshot";
             }
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             if (player) {
@@ -442,7 +487,7 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
             HttpURLConnection activeConnection = connection;
             try (InputStream input = connection.getInputStream()) {
                 return readResponse(input, stage, bytesRead,
-                        () -> connectionReadDeadline(activeConnection, requestDeadline, phaseDeadline), projection);
+                        () -> connectionReadDeadline(activeConnection, requestDeadline, phaseDeadline), projection, watch);
             }
         } catch (IOException ex) {
             error = ex instanceof RequestFailure failure ? failure.status.name() : ex.getClass().getSimpleName();
@@ -452,10 +497,15 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
             int status = http;
             String failure = error;
             String mime = contentType;
+            String authSource = sessionSource;
+            String spoofSnapshotStatus = sharedSession;
             EnableAudioVideoSwitchPatch.debug(operation, () -> stage + " client=" + client + " version=" + version
                     + " http=" + status + " contentType=" + mime + " bytesRead=" + bytesRead[0]
                     + " error=" + (failure.isEmpty() ? "none" : failure)
-                    + (player ? " nativeSession=" + (session != null) : projection.description())
+                    + (player ? " endpoint=" + (watch ? "get_watch" : "player") + " nativeRoute=" + observation
+                            + " nativeSession=" + !"none".equals(authSource) + " sessionSource=" + authSource
+                            + " spoofSnapshot=" + spoofSnapshotStatus
+                            : projection.description())
                     + " elapsedMs=" + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
                     + " requestsRemaining=" + (MAX_REQUESTS - requests)
                     + " timeRemainingMs=" + Math.max(0, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())));
@@ -474,11 +524,20 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
 
     static JSONObject readResponse(InputStream input, String stage, int[] bytesRead, ReadDeadline deadline)
             throws IOException {
-        return readResponse(input, stage, bytesRead, deadline, new ProjectionStats());
+        return readResponse(input, stage, bytesRead, deadline, new ProjectionStats(), false);
     }
 
     static JSONObject readResponse(InputStream input, String stage, int[] bytesRead, ReadDeadline deadline,
                                    ProjectionStats stats) throws IOException {
+        return readResponse(input, stage, bytesRead, deadline, stats, false);
+    }
+
+    static JSONObject readWatchResponse(InputStream input, int[] bytesRead, ReadDeadline deadline) throws IOException {
+        return readResponse(input, "PLAYER", bytesRead, deadline, new ProjectionStats(), true);
+    }
+
+    private static JSONObject readResponse(InputStream input, String stage, int[] bytesRead, ReadDeadline deadline,
+                                           ProjectionStats stats, boolean watch) throws IOException {
         if (Source.MORPHE.name().equals(stage)) return new MorpheProjection(input, bytesRead, deadline, stats).read();
         boolean player = stage.endsWith("PLAYER");
         int limit = MAX_BODY_BYTES;
@@ -509,6 +568,7 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
         } catch (JSONException ex) {
             throw new RequestFailure(Status.INVALID_JSON);
         }
+        if (watch) parsed = watchPlayerResponse(parsed);
         if (!(parsed instanceof JSONObject response)) throw new RequestFailure(Status.SCHEMA_ERROR);
         if (player) {
             JSONObject playability = response.optJSONObject("playabilityStatus");
@@ -520,6 +580,22 @@ final class AudioVideoSearchClient implements AudioVideoSearch.Catalog {
             throw new RequestFailure(Status.SCHEMA_ERROR);
         }
         deadline.check();
+        return response;
+    }
+
+    @Nullable
+    private static JSONObject watchPlayerResponse(Object parsed) throws RequestFailure {
+        if (!(parsed instanceof JSONArray segments) || segments.length() > 8) {
+            throw new RequestFailure(Status.SCHEMA_ERROR);
+        }
+        JSONObject response = null;
+        for (int i = 0; i < segments.length(); i++) {
+            JSONObject segment = segments.optJSONObject(i);
+            JSONObject player = child(segment, "playerResponse");
+            if (player == null) continue;
+            if (response != null) throw new RequestFailure(Status.SCHEMA_ERROR);
+            response = player;
+        }
         return response;
     }
 

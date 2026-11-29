@@ -600,11 +600,15 @@ public class AudioVideoSearchTest {
 
     @Test
     public void sessionUsesOnlyFreshNativeMusicPlayerHeadersOnItsOrigin() {
-        String endpoint = AudioVideoSearchClient.playerEndpoint("https://youtubei.googleapis.com/youtubei/v1/player?alt=proto");
+        String endpoint = AudioVideoSearchClient.verificationEndpoint("https://youtubei.googleapis.com/youtubei/v1/player?alt=proto");
         assertEquals("https://youtubei.googleapis.com/youtubei/v1/player", endpoint);
-        assertNull(AudioVideoSearchClient.playerEndpoint("https://music.youtube.com.example/youtubei/v1/player"));
-        assertNull(AudioVideoSearchClient.playerEndpoint("https://music.youtube.com/youtubei/v1/search"));
-        assertNull(AudioVideoSearchClient.playerEndpoint("https://youtubei.googleapis.com:8443/youtubei/v1/player"));
+        assertEquals("https://youtubei.googleapis.com/youtubei/v1/get_watch",
+                AudioVideoSearchClient.verificationEndpoint("https://youtubei.googleapis.com/youtubei/v1/get_watch?alt=proto"));
+        assertNull(AudioVideoSearchClient.verificationEndpoint("https://youtubei.googleapis.com/youtubei/v1/get_watch_extra"));
+        assertNull(AudioVideoSearchClient.verificationEndpoint("https://example.com/youtubei/v1/get_watch"));
+        assertNull(AudioVideoSearchClient.verificationEndpoint("https://music.youtube.com.example/youtubei/v1/player"));
+        assertNull(AudioVideoSearchClient.verificationEndpoint("https://music.youtube.com/youtubei/v1/search"));
+        assertNull(AudioVideoSearchClient.verificationEndpoint("https://youtubei.googleapis.com:8443/youtubei/v1/player"));
         assertNull(AudioVideoSearchClient.sessionFor(endpoint, Map.of("cookie", "test-session"), 100));
         assertNull(AudioVideoSearchClient.sessionFor(endpoint,
                 Map.of("Authorization", "Bearer test-session", "X-YouTube-Client-Name", "1"), 100));
@@ -656,11 +660,50 @@ public class AudioVideoSearchTest {
         assertEquals(Status.SCHEMA_ERROR, assertThrows(RequestFailure.class, () -> playerFixture(ok, SECOND)).status);
         assertEquals(Status.METADATA_MISSING, assertThrows(RequestFailure.class,
                 () -> playerFixture("{\"playabilityStatus\":{\"status\":\"OK\"}}", FIRST)).status);
-        assertFalse(playerFixture("{\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\","
-                + "\"reason\":\"Watch on YouTube\"}}", FIRST).playable());
+        assertEquals(Status.AUTH_REQUIRED, assertThrows(RequestFailure.class,
+                () -> playerFixture("{\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\","
+                        + "\"reason\":\"Please sign in\"}}", FIRST)).status);
         assertEquals(Status.CLIENT_ERROR, assertThrows(RequestFailure.class,
                 () -> playerFixture("{\"playabilityStatus\":{\"status\":\"UNPLAYABLE\","
                         + "\"reason\":\"Watch on YouTube\",\"secret\":\"ignored\"}}", FIRST)).status);
+    }
+
+    @Test
+    public void nativeWatchExtractsOnlyPlayerSegmentAndKeepsAccessDenials() throws IOException {
+        String ok = "{\"playerResponse\":{\"playabilityStatus\":{\"status\":\"OK\"},"
+                + "\"videoDetails\":{\"videoId\":\"" + FIRST + "\"}}}";
+        String next = "{\"watchNextResponse\":{\"playabilityStatus\":{\"status\":\"OK\"}}}";
+        assertTrue(watchFixture("[" + next + "," + ok + "]").playable());
+        assertEquals(Status.SCHEMA_ERROR, assertThrows(RequestFailure.class,
+                () -> watchFixture("[" + next + "]")).status);
+        assertEquals(Status.SCHEMA_ERROR, assertThrows(RequestFailure.class,
+                () -> watchFixture("[" + ok + "," + ok + "]")).status);
+        assertEquals(Status.AUTH_REQUIRED, assertThrows(RequestFailure.class,
+                () -> watchFixture("[{\"playerResponse\":{\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\","
+                        + "\"reason\":\"Please sign in\"}}}]")).status);
+        assertFalse(watchFixture("[{\"playerResponse\":{\"playabilityStatus\":{\"status\":\"AGE_CHECK_REQUIRED\"}}}]")
+                .playable());
+        assertEquals(Status.CLIENT_ERROR, assertThrows(RequestFailure.class,
+                () -> watchFixture("[{\"playerResponse\":{\"playabilityStatus\":{\"status\":\"UNPLAYABLE\","
+                        + "\"reason\":\"The page needs to be reloaded.\"}}}]")).status);
+    }
+
+    @Test
+    public void authenticationFailureIsReportedWithoutSelectingTheCandidate() {
+        Recording source = row(AUDIO, "Music", "Artist", AUDIO_TYPE, 190_000);
+        TestCatalog catalog = new TestCatalog(source);
+        catalog.add(Source.MUSIC, row(FIRST, "Music", "Artist", VIDEO_TYPE, 190_000));
+        catalog.playbackFailure = new RequestFailure(Status.AUTH_REQUIRED);
+        Result result = search(catalog, Direction.VIDEO);
+        assertEquals(Status.AUTH_REQUIRED, result.status());
+        assertNull(result.videoId());
+        assertNull(result.evidence());
+    }
+
+    private static Playback watchFixture(String json) throws IOException {
+        JSONObject response = AudioVideoSearchClient.readWatchResponse(
+                new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)), new int[1], () -> {});
+        return AudioVideoSearchClient.parsePlayback(response, FIRST, 0);
     }
 
     private static Playback playerFixture(String json, String id) throws IOException {

@@ -133,6 +133,7 @@ Second \"item\" text"</string>
     <string name="morphe_music_audio_video_switch_no_audio">No corresponding audio track found.</string>
     <string name="morphe_music_audio_video_switch_unavailable">Can’t switch the current track.</string>
     <string name="morphe_music_audio_video_switch_network_error">Check your connection and try again.</string>
+    <string name="morphe_music_audio_video_switch_verification_sign_in">YouTube asked you to sign in to verify playback.</string>
     <string name="morphe_music_audio_video_switch_api_error">The music search service returned an error. Try again later.</string>
     <string name="morphe_music_audio_video_switch_partial_no_match">Some search sources failed. No matching version was verified.</string>
     <string name="morphe_music_smart_video_cache_title">Audio/Video cache</string>

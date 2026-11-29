@@ -43,7 +43,7 @@ final class AudioVideoSearch {
     enum Direction { VIDEO, AUDIO }
 
     enum Status {
-        FOUND, NO_MATCH, PARTIAL_NO_MATCH, UNPLAYABLE, NETWORK_ERROR, HTTP_ERROR, CLIENT_ERROR,
+        FOUND, NO_MATCH, PARTIAL_NO_MATCH, UNPLAYABLE, AUTH_REQUIRED, NETWORK_ERROR, HTTP_ERROR, CLIENT_ERROR,
         RESPONSE_TOO_LARGE, INVALID_JSON, SCHEMA_ERROR, TIMEOUT,
         METADATA_MISSING, BUDGET_EXHAUSTED, CANCELLED
     }
@@ -513,14 +513,14 @@ final class AudioVideoSearch {
 
     private Result failure() {
         if (!current.ok()) return new Result(Status.CANCELLED, null);
-        for (Status status : List.of(Status.UNPLAYABLE, Status.BUDGET_EXHAUSTED)) {
+        for (Status status : List.of(Status.AUTH_REQUIRED, Status.CLIENT_ERROR, Status.UNPLAYABLE, Status.BUDGET_EXHAUSTED)) {
             if (failures.contains(status)) return new Result(status, null);
         }
         if (successfulSearches > 0) {
             return new Result(!failures.isEmpty() ? Status.PARTIAL_NO_MATCH : Status.NO_MATCH, null);
         }
         for (Status status : List.of(Status.METADATA_MISSING, Status.TIMEOUT, Status.HTTP_ERROR, Status.RESPONSE_TOO_LARGE,
-                Status.INVALID_JSON, Status.SCHEMA_ERROR, Status.CLIENT_ERROR, Status.NETWORK_ERROR)) {
+                Status.INVALID_JSON, Status.SCHEMA_ERROR, Status.NETWORK_ERROR)) {
             if (failures.contains(status)) return new Result(status, null);
         }
         return new Result(Status.NO_MATCH, null);
