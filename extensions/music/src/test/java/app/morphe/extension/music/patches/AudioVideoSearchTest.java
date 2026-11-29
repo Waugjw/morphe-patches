@@ -530,6 +530,91 @@ public class AudioVideoSearchTest {
         assertEquals(2_097_153, over[0]);
     }
 
+    @Test
+    public void durableEvidenceRequiresTrustedNextAndIndependentPlayerCredits() {
+        Recording source = row(AUDIO, "Song", "Artist", AUDIO_TYPE, 190_000);
+        Recording clip = row(FIRST, "Song", "Artist", OFFICIAL_MUSIC_TYPE, 195_000);
+        TestCatalog catalog = new TestCatalog(source);
+        catalog.add(Source.MUSIC, clip);
+        SmartVideoCache.Mapping mapping = search(catalog, Direction.VIDEO).evidence();
+        assertNotNull(mapping);
+        assertEquals(AUDIO, mapping.audioId());
+        assertEquals(FIRST, mapping.videoId());
+        assertEquals("MUSIC", mapping.source());
+        assertEquals(195_000, mapping.videoMs());
+        assertFalse(mapping.manual());
+        assertNull(mapping.offsetMs());
+
+        // A playable response may still lack independent performer evidence.
+        catalog.playback.put(FIRST, new Playback(true, actual(clip, 195_000, OFFICIAL_MUSIC_TYPE)));
+        Result weaker = search(catalog, Direction.VIDEO);
+        assertEquals(FIRST, weaker.videoId());
+        assertNull(weaker.evidence());
+
+        // A result reconstructed from RAM or from discovery also needs trusted source credits.
+        catalog.playback.put(FIRST, new Playback(true, clip));
+        catalog.nativeFailure = new RequestFailure(Status.HTTP_ERROR);
+        Result withoutNext = new AudioVideoSearch(catalog, () -> true)
+                .find(AUDIO, AUDIO_TYPE, 190_000, Direction.VIDEO, FIRST, source);
+        assertEquals(FIRST, withoutNext.videoId());
+        assertNull(withoutNext.evidence());
+    }
+
+    @Test
+    public void nativeCounterpartWithConflictingTitleIsNeverPersisted() {
+        Recording source = row(AUDIO, "Song", "Artist", AUDIO_TYPE, 190_000);
+        Recording unrelated = row(FIRST, "Different title", "Artist", VIDEO_TYPE, 190_000);
+        TestCatalog catalog = new TestCatalog(source);
+        catalog.counterparts = List.of(unrelated);
+        catalog.playback.put(FIRST, new Playback(true, unrelated));
+        Result result = search(catalog, Direction.VIDEO);
+        assertNull(result.evidence());
+    }
+
+    @Test
+    public void cachedLinksRevalidateInBothDirectionsWithoutDiscoveryCalls() {
+        Recording audio = row(AUDIO, "Song", "Artist", AUDIO_TYPE, 190_000);
+        Recording video = row(FIRST, "Song", "Artist", OFFICIAL_MUSIC_TYPE, 195_000);
+        TestCatalog catalog = new TestCatalog(audio);
+        catalog.playback.put(AUDIO, new Playback(true, audio));
+        catalog.playback.put(FIRST, new Playback(true, video));
+        SmartVideoCache.Mapping pair = cachePair();
+        List<SmartVideoCache.Mapping> invalidated = new ArrayList<>();
+        assertEquals(pair, new AudioVideoSearch(catalog, () -> true)
+                .revalidateCache(Direction.VIDEO, List.of(pair), invalidated::add));
+        assertEquals(pair, new AudioVideoSearch(catalog, () -> true)
+                .revalidateCache(Direction.AUDIO, List.of(pair), invalidated::add));
+        assertEquals(List.of(FIRST, AUDIO), catalog.checked);
+        assertTrue(catalog.sources.isEmpty());
+        assertTrue(invalidated.isEmpty());
+    }
+
+    @Test
+    public void temporaryFailuresPreserveCacheAndOnlyConfirmedConflictsInvalidate() {
+        Recording audio = row(AUDIO, "Song", "Artist", AUDIO_TYPE, 190_000);
+        TestCatalog catalog = new TestCatalog(audio);
+        SmartVideoCache.Mapping pair = cachePair();
+        List<SmartVideoCache.Mapping> invalidated = new ArrayList<>();
+        catalog.playbackFailure = new SocketTimeoutException();
+        assertNull(new AudioVideoSearch(catalog, () -> true)
+                .revalidateCache(Direction.VIDEO, List.of(pair), invalidated::add));
+        catalog.playbackFailure = null;
+        assertNull(new AudioVideoSearch(catalog, () -> true)
+                .revalidateCache(Direction.VIDEO, List.of(pair), invalidated::add));
+        assertTrue(invalidated.isEmpty());
+
+        catalog.playback.put(FIRST, new Playback(true,
+                row(FIRST, "Song", "Different artist", OFFICIAL_MUSIC_TYPE, 195_000)));
+        assertNull(new AudioVideoSearch(catalog, () -> true)
+                .revalidateCache(Direction.VIDEO, List.of(pair), invalidated::add));
+        assertEquals(List.of(pair), invalidated);
+    }
+
+    private static SmartVideoCache.Mapping cachePair() {
+        return new SmartVideoCache.Mapping(AUDIO, FIRST, OFFICIAL_MUSIC_TYPE, "Song", "Artist", "artist-Artist",
+                190_000, 195_000, "MUSIC", "verified_player_ordinary", false, null);
+    }
+
     private static Result guiXunSearch(TestCatalog catalog) {
         // Android's ICU is mocked in JVM tests. Supply only the transforms used by this fixture.
         return new AudioVideoSearch(catalog, () -> true, 0,
@@ -588,6 +673,7 @@ public class AudioVideoSearchTest {
         IOException failure;
         IOException nativeFailure;
         IOException sourceFailure;
+        IOException playbackFailure;
         final Map<Source, IOException> providerFailures = new EnumMap<>(Source.class);
         int sourceChecks;
         boolean badResponse;
@@ -627,6 +713,7 @@ public class AudioVideoSearchTest {
                 if (sourceFailure != null) throw sourceFailure;
             } else {
                 checked.add(videoId);
+                if (playbackFailure != null) throw playbackFailure;
             }
             return playback.getOrDefault(videoId, new Playback(false, null));
         }

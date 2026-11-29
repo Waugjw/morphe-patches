@@ -124,6 +124,12 @@ Second \"item\" text"</string>
   <string name="morphe_music_audio_video_switch_network_error">Hãy kiểm tra kết nối mạng rồi thử lại.</string>
   <string name="morphe_music_audio_video_switch_api_error">Dịch vụ tìm kiếm nhạc gặp lỗi. Hãy thử lại sau.</string>
   <string name="morphe_music_audio_video_switch_partial_no_match">Một số nguồn tìm kiếm gặp lỗi. Chưa xác minh được bản phù hợp.</string>
+  <string name="morphe_music_smart_video_cache_title">Bộ nhớ đệm Âm thanh/Video</string>
+  <string name="morphe_music_smart_video_cache_stats">%1$d liên kết đã lưu · %2$s</string>
+  <string name="morphe_music_smart_video_cache_clear_title">Xóa bộ nhớ đệm Âm thanh/Video?</string>
+  <string name="morphe_music_smart_video_cache_clear_message">Xóa các liên kết Âm thanh/Video đã lưu trên thiết bị này?</string>
+  <string name="morphe_music_smart_video_cache_clear_action">Xóa bộ nhớ đệm</string>
+  <string name="morphe_music_smart_video_cache_error">Không truy cập được bộ nhớ đệm Âm thanh/Video.</string>
   <string name="morphe_music_audio_video_switch_timeout">Tìm kiếm quá thời gian. Hãy thử lại.</string>
   <string name="morphe_music_audio_video_switch_metadata_missing">Chưa có đủ thông tin về bài đang phát để tìm kiếm.</string>
   <string name="morphe_music_auto_song_version_title">Luôn phát phiên bản bài hát</string>

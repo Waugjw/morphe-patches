@@ -135,6 +135,12 @@ Second \"item\" text"</string>
     <string name="morphe_music_audio_video_switch_network_error">Check your connection and try again.</string>
     <string name="morphe_music_audio_video_switch_api_error">The music search service returned an error. Try again later.</string>
     <string name="morphe_music_audio_video_switch_partial_no_match">Some search sources failed. No matching version was verified.</string>
+    <string name="morphe_music_smart_video_cache_title">Audio/Video cache</string>
+    <string name="morphe_music_smart_video_cache_stats">%1$d saved links · %2$s</string>
+    <string name="morphe_music_smart_video_cache_clear_title">Clear Audio/Video cache?</string>
+    <string name="morphe_music_smart_video_cache_clear_message">Delete the saved Audio/Video links on this device?</string>
+    <string name="morphe_music_smart_video_cache_clear_action">Clear cache</string>
+    <string name="morphe_music_smart_video_cache_error">Could not access the Audio/Video cache.</string>
     <string name="morphe_music_audio_video_switch_timeout">The search took too long. Try again.</string>
     <string name="morphe_music_audio_video_switch_metadata_missing">Not enough information about this track to search.</string>
     <string name="morphe_music_auto_song_version_title">Always play the song version</string>

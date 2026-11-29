@@ -17,6 +17,7 @@ import app.morphe.patches.music.video.information.musicVideoInformationPatch
 import app.morphe.patches.music.video.playerresponse.Hook
 import app.morphe.patches.music.video.playerresponse.addPlayerResponseMethodHook
 import app.morphe.patches.music.video.playerresponse.musicPlayerResponseMethodHookPatch
+import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
 import app.morphe.util.findInstructionIndicesReversedOrThrow
@@ -44,7 +45,13 @@ val enableAudioVideoSwitchPatch = patch(
         PreferenceScreen.PLAYER.addPreferences(
             noTitleUnsortedPreferenceCategory(
                 SwitchPreference("morphe_music_enable_audio_video_switch", summary = true),
-                SwitchPreference("morphe_music_auto_song_version", summary = true)
+                SwitchPreference("morphe_music_auto_song_version", summary = true),
+                NonInteractivePreference(
+                    key = "morphe_music_smart_video_cache",
+                    summaryKey = null,
+                    tag = "app.morphe.extension.music.settings.preference.SmartVideoCachePreference",
+                    selectable = true,
+                )
             )
         )
 

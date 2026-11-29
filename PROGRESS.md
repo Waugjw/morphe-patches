@@ -364,3 +364,32 @@ Fixture dùng nguyên văn cả ba tiêu đề search và ID trong báo cáo. Ph
 **SHA-256** `244f3d97fc69cf47ff40970924a51b2989b51931d4b3c248dc6cffbd91e0def8`.
 
 **Git diff** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-3-Hotfix-05.diff`. Đã qua `git apply --check` trên snapshot Hotfix 04.
+
+# Phase 4 — Persistent SQLite Cache
+
+- `SmartVideoCache` dùng SQLite native trong thư mục database riêng của app. Khóa cặp Audio/Video và index hai chiều hỗ trợ nhiều video cho một bài. Mỗi lookup lấy tối đa hai hàng, ưu tiên lựa chọn thủ công và lần xác minh gần nhất. Bản ghi giữ loại video, tên bài/nghệ sĩ và artist ID, hai thời lượng, nguồn tìm, bằng chứng, mốc lưu/xác minh, nguồn lựa chọn và offset nullable. Giữ DB qua khởi động lại và cập nhật cùng package khi dữ liệu ứng dụng được giữ.
+- Fallback Audio/Video tra SQLite trước search và xác minh lại đích qua PLAYER trong ngân sách đang có. Timeout, mất mạng và UNPLAYABLE chung để nguyên mapping. Chỉ đánh dấu inactive khi PLAYER trả đúng ID và xác nhận mâu thuẫn loại hoặc artist ID có cấu trúc.
+- Chỉ ghi sau khi queue xác nhận chuyển thành công. Để ghi lâu dài, phải có credits nguồn từ NEXT gắn đúng ID và artist ID được đối chiếu trực tiếp bằng PLAYER, cùng kiểm tra tiêu đề, loại và hai thời lượng. Các trường hợp bản biến thể hoặc credits nhiều nghệ sĩ được giữ ngoài đường ghi lâu dài trong khi matching còn hạn chế. Mapping RAM và AutoSongVersion cũ tiếp tục chỉ là đầu mối tìm kiếm. Native counterpart có metadata mâu thuẫn không được lưu.
+- Cài đặt Player hiện số liên kết và dung lượng file DB kèm journal. Xóa cần xác nhận, đồng thời dọn map RAM Audio/Video và nâng generation để công việc cũ không ghi lại. SQLite luôn chạy trên worker, ngoài queue executor. Schema v2 có migration thêm offset nullable. Phiên bản chưa hỗ trợ và lỗi DB đi theo fallback. Hoãn negative cache với TTL dự kiến tối đa 24 giờ. UI nút chuyển, Crossfade và queue giữ nguyên.
+
+## Ghi lại cho Phase 5
+
+1. MORPHE vẫn vượt 2 MiB. Cần đọc phản hồi có chọn lọc trong giới hạn rõ ràng.
+2. PLAYER trả HTTP 200 nhưng bị đánh giá UNPLAYABLE. Cần xác định `playabilityStatus` thực tế trên thiết bị.
+3. Matching Remix và nhãn phiên bản chưa hoàn thiện.
+4. Metadata publisher có thể ảnh hưởng nghệ sĩ nguồn.
+5. Native counterpart cần kiểm tra mâu thuẫn bài hát và nghệ sĩ. Phase 4 chặn ghi lâu dài khi chứng cứ không đủ.
+
+Tài liệu thiết kế, dependency build và lệnh kiểm thử nằm trong [docs/smart-av-switch.md](docs/smart-av-switch.md).
+
+## Bàn giao
+
+Nhánh phát triển `smart-av-switch/phase-4-sqlite` trên fork `Waugjw/morphe-patches`. Bản build chưa ký dùng Morphe `2.5.0-dev.4`. SDK resources kiểm tra 241.775 chuỗi.
+
+- 53/53 ca JVM và áp APK thử qua. Hai ca SQLite trên host qua, gồm mở lại file, nhiều video cho một Audio, tra hai chiều, bảo vệ lựa chọn thủ công, migration và rollback. Ca JVM kiểm tra không lưu khi thiếu bằng chứng hoặc chuyển thất bại, giữ mapping khi mạng lỗi và chặn tác vụ cũ sau xóa.
+- Chính bundle bàn giao qua ART 33.10 Android 13 trên 9.15.51, 9.47.51 và 9.47.52. Bản 9.30.53 với đủ 63 patch qua SDK dexdump/D8, kiểm tra phân cấp lớp và ART trên 11 DEX.
+- Chưa chạy cài đặt và SQLite Android trên Samsung, chưa xác minh mạng YouTube thật. Các kiểm tra cache vật lý thực hiện trên SQLite của máy build.
+
+**Bundle** `/workspace/shared/downloads/Smart-Audio-Video-Switch-Phase-4.mpp` (19.916.117 byte).
+
+**SHA-256** `73f6220122b3762bbd40e29121e6e44bfce940761decaf27026d8b0adbe22668`.

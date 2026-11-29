@@ -88,7 +88,7 @@ public final class EnableAudioVideoSwitchPatch {
     private record Track(String id, String type) {
     }
 
-    private record SwitchRequest(long operation, Track source, long durationMs, boolean toVideo, boolean crossfadeGuarded) {
+    private record SwitchRequest(long operation, long cacheTicket, Track source, long durationMs, boolean toVideo, boolean crossfadeGuarded) {
     }
 
     @Nullable private static volatile Track currentTrack;
@@ -210,7 +210,7 @@ public final class EnableAudioVideoSwitchPatch {
             return true;
         }
 
-        SwitchRequest request = new SwitchRequest(operationIds.incrementAndGet(), track, VideoInformation.getVideoLength(), toVideo, crossfadeGuarded);
+        SwitchRequest request = new SwitchRequest(operationIds.incrementAndGet(), SmartVideoCache.ticket(), track, VideoInformation.getVideoLength(), toVideo, crossfadeGuarded);
         if (!pendingSwitch.compareAndSet(null, request)) return true;
         try {
             Utils.runOnBackgroundThread(() -> performSwitch(request));
@@ -245,13 +245,26 @@ public final class EnableAudioVideoSwitchPatch {
                 return;
             }
 
-            AudioVideoSearch.Recording local = readSourceMetadata(access, sourceItem, request, current);
             long operation = request.operation();
-            AudioVideoSearchClient client = new AudioVideoSearchClient(current, operation);
-            String known = switchedVersions.get(source.id());
-            AudioVideoSearch.Result result = new AudioVideoSearch(client, current, operation).find(
-                    source.id(), source.type(), request.durationMs(),
-                    request.toVideo() ? AudioVideoSearch.Direction.VIDEO : AudioVideoSearch.Direction.AUDIO, known, local);
+            long cacheTicket = request.cacheTicket();
+            Context context = Utils.getContext();
+            AudioVideoSearch.Direction direction = request.toVideo()
+                    ? AudioVideoSearch.Direction.VIDEO : AudioVideoSearch.Direction.AUDIO;
+            List<SmartVideoCache.Mapping> cached = SmartVideoCache.lookup(context, cacheTicket, source.id(),
+                    direction, operation);
+            AudioVideoSearch search = new AudioVideoSearch(new AudioVideoSearchClient(current, operation), current, operation);
+            SmartVideoCache.Mapping validatedCache = search.revalidateCache(direction, cached,
+                    pair -> SmartVideoCache.invalidate(context, cacheTicket, pair, operation));
+            boolean cacheHit = validatedCache != null && SmartVideoCache.current(cacheTicket);
+            AudioVideoSearch.Result result;
+            if (cacheHit) {
+                result = new AudioVideoSearch.Result(AudioVideoSearch.Status.FOUND,
+                        validatedCache.target(direction), validatedCache);
+            } else {
+                AudioVideoSearch.Recording local = readSourceMetadata(access, sourceItem, request, current);
+                String known = SmartVideoCache.current(cacheTicket) ? switchedVersions.get(source.id()) : null;
+                result = search.find(source.id(), source.type(), request.durationMs(), direction, known, local);
+            }
             debug(operation, () -> "search result=" + result.status() + " target=" + result.videoId());
             if (!current.ok()) {
                 debug(operation, () -> "queue skipped: operation changed");
@@ -273,7 +286,6 @@ public final class EnableAudioVideoSwitchPatch {
                 if (message != null) showSwitchMessage(source, message);
                 return;
             }
-            Context context = Utils.getContext();
             boolean switched = context != null && current.ok()
                     && AutoSongVersionPatch.switchManually(context, access, source.id(), target, sourceItem, current);
             debug(operation, () -> "queue " + source.id() + " -> " + target + " confirmed=" + switched);
@@ -281,7 +293,11 @@ public final class EnableAudioVideoSwitchPatch {
                 showSwitchMessage(source, "morphe_music_audio_video_switch_unavailable");
                 return;
             }
-            rememberSwitch(source.id(), target);
+            rememberSwitch(cacheTicket, source.id(), target);
+            if (result.evidence() != null) {
+                if (cacheHit) SmartVideoCache.touch(context, cacheTicket, result.evidence(), operation);
+                else SmartVideoCache.saveConfirmed(context, cacheTicket, result.evidence(), switched, operation);
+            }
         } catch (Exception ex) {
             debug(request.operation(), () -> "switch failed exception=" + ex.getClass().getSimpleName());
             showSwitchMessage(source, "morphe_music_audio_video_switch_unavailable");
@@ -338,9 +354,15 @@ public final class EnableAudioVideoSwitchPatch {
         }
     }
 
-    static void rememberSwitch(String firstId, String secondId) {
-        switchedVersions.put(firstId, secondId);
-        switchedVersions.put(secondId, firstId);
+    static void rememberSwitch(long cacheTicket, String firstId, String secondId) {
+        SmartVideoCache.remember(cacheTicket, () -> {
+            switchedVersions.put(firstId, secondId);
+            switchedVersions.put(secondId, firstId);
+        });
+    }
+
+    static void clearRamMappings() {
+        switchedVersions.clear();
     }
 
     static boolean switchInQueue(

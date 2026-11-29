@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -48,7 +49,10 @@ final class AudioVideoSearch {
 
     enum Source { MORPHE, MUSIC, YOUTUBE }
 
-    record Result(Status status, @Nullable String videoId) {
+    record Result(Status status, @Nullable String videoId, @Nullable SmartVideoCache.Mapping evidence) {
+        Result(Status status, @Nullable String videoId) {
+            this(status, videoId, null);
+        }
     }
 
     record Artist(String name, String channelId) {
@@ -87,7 +91,11 @@ final class AudioVideoSearch {
         }
     }
 
-    private record Match(Recording recording, int tier, int evidence) {
+    private record Match(Recording recording, int tier, int evidence,
+                         @Nullable SmartVideoCache.Mapping mapping) {
+        Match(Recording recording, int tier, int evidence) {
+            this(recording, tier, evidence, null);
+        }
     }
 
     // Only strip recognised presentation labels, never arbitrary parenthetical lyrics or version names.
@@ -159,6 +167,8 @@ final class AudioVideoSearch {
     private final EnumSet<Status> failures = EnumSet.noneOf(Status.class);
     private int candidateChecks;
     private int successfulSearches;
+    @Nullable private Recording nativeSource;
+    private final Map<String, String> discoveredBy = new LinkedHashMap<>();
 
     AudioVideoSearch(Catalog catalog, EnableAudioVideoSwitchPatch.Condition current) {
         this(catalog, current, 0);
@@ -175,6 +185,36 @@ final class AudioVideoSearch {
         this.operation = operation;
         this.simplifyTitle = simplifyTitle;
         this.romanizeTitle = romanizeTitle;
+    }
+
+    @Nullable
+    SmartVideoCache.Mapping revalidateCache(Direction direction, List<SmartVideoCache.Mapping> rows,
+                                            Consumer<SmartVideoCache.Mapping> invalidate) {
+        for (SmartVideoCache.Mapping pair : rows) {
+            String id = pair.target(direction);
+            Playback answer = playback(id, false);
+            // Generic unplayable, transport failures and partial metadata do not invalidate a link.
+            if (answer == null || !answer.playable() || answer.metadata() == null) continue;
+            Recording actual = answer.metadata();
+            if (!id.equals(actual.id()) || !isMusicType(actual.type())) continue;
+            boolean wrongDirection = (direction == Direction.AUDIO) != AUDIO_TYPE.equals(actual.type());
+            if (wrongDirection || hasConflictingArtistId(actual, pair.artistId())) {
+                invalidate.accept(pair);
+                continue;
+            }
+            Recording original = new Recording(id, pair.title(), List.of(new Artist(pair.artist(), pair.artistId())),
+                    "", "", "", "", false, "", pair.audioMs(), true);
+            boolean title = titlesAgree(original, actual)
+                    || containsNamedTitlePair(pair.title(), pair.artist(), cleanDisplayTitle(actual.title()));
+            if (!title || !versionsAgree(original, actual) || identities(actual).size() != 1
+                    || !hasDirectArtist(actual, new Artist(pair.artist(), pair.artistId()))) continue;
+            boolean mv = "verified_player_mv".equals(pair.evidence())
+                    && (direction == Direction.AUDIO || officialMvSource(actual));
+            if (actual.durationMs() <= 0 || !mv && !closeDuration(
+                    direction == Direction.AUDIO ? pair.videoMs() : pair.audioMs(), actual.durationMs(), true)) continue;
+            return current.ok() ? pair : null;
+        }
+        return null;
     }
 
     Result find(String id, String type, long durationMs, Direction direction, @Nullable String cachedId) {
@@ -194,7 +234,8 @@ final class AudioVideoSearch {
             int links = nativeInfo.counterparts().size();
             EnableAudioVideoSwitchPatch.debug(operation, () -> "source NEXT completed counterparts=" + links);
             if (nativeInfo.track() != null && id.equals(nativeInfo.track().id())) {
-                source = enrichSource(source, nativeInfo.track());
+                nativeSource = nativeInfo.track();
+                source = enrichSource(source, nativeSource);
             }
         } catch (IOException | JSONException ex) {
             recordFailure("source NEXT", ex);
@@ -219,6 +260,7 @@ final class AudioVideoSearch {
                 if (!eligibleId(id, counterpart.id()) || nativeIds.size() == 3) continue;
                 candidates.putIfAbsent(counterpart.id(), counterpart);
                 nativeIds.add(counterpart.id());
+                discoveredBy.putIfAbsent(counterpart.id(), "NATIVE_NEXT");
             }
         }
 
@@ -228,7 +270,7 @@ final class AudioVideoSearch {
             if (match.tier() != 3) continue;
             checked.add(match.recording().id());
             best = verify(source, direction, match, true);
-            if (best != null && best.tier() == 3) return found(best.recording().id());
+            if (best != null && best.tier() == 3) return found(best);
             break;
         }
 
@@ -256,13 +298,17 @@ final class AudioVideoSearch {
                                         && (candidateExact && titleHint(source, previous)
                                             || previousExact && titleHint(source, candidate))) {
                                     // Keep the exact row without importing metadata from the alternate display title.
-                                    if (candidateExact) candidates.put(candidate.id(), candidate);
+                                    if (candidateExact) {
+                                        candidates.put(candidate.id(), candidate);
+                                        discoveredBy.put(candidate.id(), provider.name());
+                                    }
                                 } else {
                                     conflicts.add(candidate.id());
                                     reject(candidate, "conflicting search rows");
                                 }
                             } else {
                                 candidates.merge(candidate.id(), candidate, AudioVideoSearch::mergeEvidence);
+                                discoveredBy.putIfAbsent(candidate.id(), provider.name());
                             }
                         }
                     }
@@ -292,7 +338,7 @@ final class AudioVideoSearch {
             best = prefer(best, verify(source, direction, match, nativeIds.contains(match.recording().id())));
             if (best != null && best.tier() == 3) break;
         }
-        return best == null ? failure() : found(best.recording().id());
+        return best == null ? failure() : found(best);
     }
 
     private static boolean hasSearchMetadata(Recording item) {
@@ -346,7 +392,56 @@ final class AudioVideoSearch {
                 confirmed.verifiedChannel(), confirmed.type(), actual.durationMs(), confirmed.musicCategory());
         Assessment result = classify(source, finalRecording, direction, nativeLink, true, verifiedPair);
         logCandidate(finalRecording, "player", result);
-        return result.match();
+        Match matchResult = result.match();
+        return matchResult == null ? null : new Match(matchResult.recording(), matchResult.tier(), matchResult.evidence(),
+                evidenceFor(source, actual, direction));
+    }
+
+    @Nullable
+    private SmartVideoCache.Mapping evidenceFor(Recording source, Recording actual, Direction direction) {
+        Recording authority = nativeSource;
+        if (authority == null || !authority.id().equals(source.id()) || authority.artists().isEmpty()
+                || source.durationMs() <= 0 || actual.durationMs() <= 0 || !isMusicType(actual.type())
+                || !isMusicType(source.type()) || !versionTags(authority).isEmpty() || !versionTags(actual).isEmpty()
+                || !versionTags(source).isEmpty()) return null;
+        if (identities(authority).size() != 1 || identities(actual).size() != 1
+                || artistEvidence(authority, actual) == ArtistEvidence.CONFLICT) return null;
+        if (isMusicType(authority.type()) && AUDIO_TYPE.equals(authority.type()) != AUDIO_TYPE.equals(source.type())) {
+            return null;
+        }
+        Artist artist = authority.artists().get(0);
+        // Only structured NEXT credits for the source and PLAYER for the target create durable evidence.
+        // An exact shared publisher or a search-only artist alias is insufficient.
+        String title = baseTitle(authority, actual);
+        if (!hasDirectArtist(actual, artist) || contradicts(source, authority)
+                || !(titlesAgree(authority, actual)
+                    || containsNamedTitlePair(title, artist.name(), cleanDisplayTitle(actual.title())))) return null;
+
+        boolean toVideo = direction == Direction.VIDEO;
+        Recording video = toVideo ? actual : source;
+        boolean mv = officialMvSource(video);
+        if (!mv && !closeDuration(source.durationMs(), actual.durationMs(), true)) return null;
+        String provider = discoveredBy.get(actual.id());
+        SmartVideoCache.Mapping pair = new SmartVideoCache.Mapping(
+                toVideo ? source.id() : actual.id(), toVideo ? actual.id() : source.id(), video.type(),
+                title, artist.name(), artist.channelId(), toVideo ? source.durationMs() : actual.durationMs(),
+                toVideo ? actual.durationMs() : source.durationMs(),
+                provider == null ? "RAM_PLAYER" : provider,
+                mv ? "verified_player_mv" : "verified_player_ordinary", false, null);
+        return pair.valid() ? pair : null;
+    }
+
+    private static boolean hasConflictingArtistId(Recording actual, String artistId) {
+        return !actual.artists().isEmpty() && !actual.artists().get(0).channelId().isEmpty()
+                && !artistId.equals(actual.artists().get(0).channelId());
+    }
+
+    private static boolean hasDirectArtist(Recording actual, Artist expected) {
+        if (expected.channelId().isEmpty()) return false;
+        if (!actual.artists().isEmpty()) return haveSameId(actual.artists().get(0), expected);
+        return expected.channelId().equals(actual.channelId())
+                && !artistKey(expected.name()).isEmpty()
+                && artistKey(expected.name()).equals(artistKey(actual.channel()));
     }
 
     @Nullable
@@ -398,8 +493,8 @@ final class AudioVideoSearch {
         return new Result(Status.NO_MATCH, null);
     }
 
-    private Result found(String id) {
-        return current.ok() ? new Result(Status.FOUND, id) : failure();
+    private Result found(Match match) {
+        return current.ok() ? new Result(Status.FOUND, match.recording().id(), match.mapping()) : failure();
     }
 
     private List<Match> rank(Recording source, Direction direction, Map<String, Recording> candidates,
