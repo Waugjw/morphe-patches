@@ -8,9 +8,7 @@
 package app.morphe.patches.music.misc.audiovideoswitch
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
-import app.morphe.patches.music.layout.hide.general.AudioVideoSwitchPillContainerFingerprint
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.misc.settings.settingsPatch
@@ -23,7 +21,6 @@ import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
 import app.morphe.util.findInstructionIndicesReversedOrThrow
 import com.android.tools.smali.dexlib2.Opcode
-import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/music/patches/EnableAudioVideoSwitchPatch;"
@@ -51,18 +48,7 @@ val enableAudioVideoSwitchPatch = patch(
             )
         )
 
-        AudioVideoSwitchPillContainerFingerprint.matchAll().forEach { match ->
-            match.method.apply {
-                val moveResultIndex = match.instructionMatches.last().index
-                val viewRegister = getInstruction<OneRegisterInstruction>(moveResultIndex).registerA
-
-                addInstruction(
-                    moveResultIndex + 1,
-                    "invoke-static { v$viewRegister }, $EXTENSION_CLASS->" +
-                            "installAudioVideoSwitchInterceptor(Landroid/view/View;)V"
-                )
-            }
-        }
+        installAudioVideoPillHook(EXTENSION_CLASS)
 
         installAudioVideoSwitchQueue(resolveAudioVideoQueue())
 

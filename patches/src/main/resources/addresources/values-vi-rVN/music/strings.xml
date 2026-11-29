@@ -118,6 +118,14 @@ Second \"item\" text"</string>
   <!-- misc.audiovideoswitch.enableAudioVideoSwitchPatch -->
   <string name="morphe_music_enable_audio_video_switch_title">Bật chuyển đổi âm thanh/video</string>
   <string name="morphe_music_enable_audio_video_switch_summary">Thử chuyển đổi giữa Phiên bản âm thanh và Video âm nhạc chính thức</string>
+  <string name="morphe_music_audio_video_switch_no_video">Không tìm thấy video nhạc tương ứng.</string>
+  <string name="morphe_music_audio_video_switch_no_audio">Không tìm thấy bản âm thanh tương ứng.</string>
+  <string name="morphe_music_audio_video_switch_unavailable">Không thể chuyển chế độ của bài đang phát.</string>
+  <string name="morphe_music_audio_video_switch_network_error">Hãy kiểm tra kết nối mạng rồi thử lại.</string>
+  <string name="morphe_music_audio_video_switch_api_error">Dịch vụ tìm kiếm nhạc gặp lỗi. Hãy thử lại sau.</string>
+  <string name="morphe_music_audio_video_switch_partial_no_match">Một số nguồn tìm kiếm gặp lỗi. Chưa xác minh được bản phù hợp.</string>
+  <string name="morphe_music_audio_video_switch_timeout">Tìm kiếm quá thời gian. Hãy thử lại.</string>
+  <string name="morphe_music_audio_video_switch_metadata_missing">Chưa có đủ thông tin về bài đang phát để tìm kiếm.</string>
   <string name="morphe_music_auto_song_version_title">Luôn phát phiên bản bài hát</string>
   <string name="morphe_music_auto_song_version_summary">Thay thế các video âm nhạc chính thức trong hàng đợi bằng bài hát tương ứng. Yêu cầu cài đặt ứng dụng \'Không phát video âm nhạc\' phải được bật. Các bài hát không có bản khớp chính xác sẽ được giữ nguyên</string>
   <!-- interaction.downloads.downloadsPatch -->

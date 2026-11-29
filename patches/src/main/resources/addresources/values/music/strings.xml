@@ -129,6 +129,14 @@ Second \"item\" text"</string>
     <!-- misc.audiovideoswitch.enableAudioVideoSwitchPatch -->
     <string name="morphe_music_enable_audio_video_switch_title">Enable audio/video switch</string>
     <string name="morphe_music_enable_audio_video_switch_summary">Try to switch Audio Track Version and Official Music Video</string>
+    <string name="morphe_music_audio_video_switch_no_video">No corresponding music video found.</string>
+    <string name="morphe_music_audio_video_switch_no_audio">No corresponding audio track found.</string>
+    <string name="morphe_music_audio_video_switch_unavailable">Can’t switch the current track.</string>
+    <string name="morphe_music_audio_video_switch_network_error">Check your connection and try again.</string>
+    <string name="morphe_music_audio_video_switch_api_error">The music search service returned an error. Try again later.</string>
+    <string name="morphe_music_audio_video_switch_partial_no_match">Some search sources failed. No matching version was verified.</string>
+    <string name="morphe_music_audio_video_switch_timeout">The search took too long. Try again.</string>
+    <string name="morphe_music_audio_video_switch_metadata_missing">Not enough information about this track to search.</string>
     <string name="morphe_music_auto_song_version_title">Always play the song version</string>
     <string name="morphe_music_auto_song_version_summary">Replaces official music videos in the queue with the matching song. Requires the app setting \'Don\'t play music videos\' to be on. Tracks without an exact match are left unchanged</string>
 

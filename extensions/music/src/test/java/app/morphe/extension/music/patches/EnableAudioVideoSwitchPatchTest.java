@@ -1,0 +1,260 @@
+/*
+ * Copyright 2026 Morphe.
+ * https://github.com/MorpheApp/morphe-patches/pull/3471
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to this code.
+ */
+
+package app.morphe.extension.music.patches;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+
+import android.content.ContextWrapper;
+import android.view.View;
+
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.BeforeClass;
+import org.junit.Test;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import app.morphe.extension.music.patches.lyrics.LyricsTestEnv;
+import app.morphe.extension.music.settings.Settings;
+import app.morphe.extension.music.shared.VideoInformation;
+import app.morphe.extension.shared.settings.BooleanSetting;
+
+public class EnableAudioVideoSwitchPatchTest {
+    private static final String AUDIO_ID = "A1234567890";
+    private static final String VIDEO_ID = "V1234567890";
+
+    @BeforeClass
+    public static void initializeSettings() {
+        LyricsTestEnv.bootstrap();
+    }
+
+    @Before
+    public void enable() {
+        BooleanSetting.privateSetValue(Settings.ENABLE_AUDIO_VIDEO_SWITCH, true);
+    }
+
+    @After
+    public void reset() {
+        BooleanSetting.privateSetValue(Settings.ENABLE_AUDIO_VIDEO_SWITCH, false);
+        EnableAudioVideoSwitchPatch.resetCurrentTrack();
+        VideoInformation.setVideoId("");
+    }
+
+    @Test
+    public void eligibleTrackKeepsNativeLinkedClickAndDisabledSettingKeepsStock() {
+        VideoInformation.setVideoId(AUDIO_ID);
+        EnableAudioVideoSwitchPatch.setCurrentTrack(AUDIO_ID, EnableAudioVideoSwitchPatch.AUDIO_TYPE);
+        assertTrue(EnableAudioVideoSwitchPatch.canHandlePillClick());
+        assertFalse(EnableAudioVideoSwitchPatch.handlePillClick(null, true, true, true));
+        assertTrue(EnableAudioVideoSwitchPatch.handlePillClick(null, true, true, true));
+
+        BooleanSetting.privateSetValue(Settings.ENABLE_AUDIO_VIDEO_SWITCH, false);
+        assertFalse(EnableAudioVideoSwitchPatch.canHandlePillClick());
+        assertFalse(EnableAudioVideoSwitchPatch.handlePillClick(null, false, false, true));
+    }
+
+    @Test
+    public void eligiblePillRemovesStockDimmingAndRestoresNativeAlphaWhenDisabled() {
+        VideoInformation.setVideoId(AUDIO_ID);
+        EnableAudioVideoSwitchPatch.setCurrentTrack(AUDIO_ID, EnableAudioVideoSwitchPatch.AUDIO_TYPE);
+        TestPill pill = new TestPill();
+        EnableAudioVideoSwitchPatch.applyPillAlpha(pill, 0.4f);
+        assertEquals(1.0f, pill.alpha, 0.0f);
+
+        BooleanSetting.privateSetValue(Settings.ENABLE_AUDIO_VIDEO_SWITCH, false);
+        EnableAudioVideoSwitchPatch.applyPillAlpha(pill, 0.4f);
+        assertEquals(0.4f, pill.alpha, 0.0f);
+    }
+
+    @Test
+    public void modelChangeAndPlayerRecreationDiscardOldMusicEligibility() {
+        VideoInformation.setVideoId(VIDEO_ID);
+        EnableAudioVideoSwitchPatch.setCurrentTrack(VIDEO_ID, EnableAudioVideoSwitchPatch.VIDEO_TYPE);
+        assertTrue(EnableAudioVideoSwitchPatch.canHandlePillClick());
+
+        VideoInformation.setVideoId(AUDIO_ID);
+        assertFalse(EnableAudioVideoSwitchPatch.canHandlePillClick());
+        EnableAudioVideoSwitchPatch.setCurrentTrack(AUDIO_ID, EnableAudioVideoSwitchPatch.AUDIO_TYPE);
+        assertTrue(EnableAudioVideoSwitchPatch.canHandlePillClick());
+
+        EnableAudioVideoSwitchPatch.resetCurrentTrack();
+        assertFalse(EnableAudioVideoSwitchPatch.canHandlePillClick());
+    }
+
+    @Test
+    public void podcastLiveAndUnknownMetadataKeepStock() {
+        VideoInformation.setVideoId(AUDIO_ID);
+        for (String type : new String[] {
+                "MUSIC_VIDEO_TYPE_PODCAST_EPISODE", "MUSIC_VIDEO_TYPE_LIVE_STREAM", null
+        }) {
+            EnableAudioVideoSwitchPatch.setCurrentTrack(AUDIO_ID, type);
+            assertFalse(EnableAudioVideoSwitchPatch.canHandlePillClick());
+            assertFalse(EnableAudioVideoSwitchPatch.handlePillClick(null, false, false, true));
+        }
+    }
+
+    @Test
+    public void tintUsesNativeSelectedAndUnselectedPaletteForMusicOnly() {
+        TestPill pill = new TestPill();
+        VideoInformation.setVideoId(AUDIO_ID);
+        EnableAudioVideoSwitchPatch.setCurrentTrack(AUDIO_ID, EnableAudioVideoSwitchPatch.OFFICIAL_MUSIC_TYPE);
+        assertTrue(EnableAudioVideoSwitchPatch.renderPillAvailable(pill, false));
+
+        VideoInformation.setVideoId(VIDEO_ID);
+        assertFalse(EnableAudioVideoSwitchPatch.renderPillAvailable(pill, false));
+        assertTrue(EnableAudioVideoSwitchPatch.renderPillAvailable(pill, true));
+
+        EnableAudioVideoSwitchPatch.setCurrentTrack(VIDEO_ID, EnableAudioVideoSwitchPatch.USER_MUSIC_TYPE);
+        assertTrue(EnableAudioVideoSwitchPatch.renderPillAvailable(pill, false));
+        BooleanSetting.privateSetValue(Settings.ENABLE_AUDIO_VIDEO_SWITCH, false);
+        assertFalse(EnableAudioVideoSwitchPatch.renderPillAvailable(pill, false));
+    }
+
+    @Test
+    public void rejectsUnplayableMismatchedAndLiveTargetResponses() throws Exception {
+        JSONObject status = new JSONObject().put("status", "OK");
+        JSONObject details = new JSONObject().put("videoId", VIDEO_ID);
+        JSONObject response = new JSONObject().put("playabilityStatus", status).put("videoDetails", details);
+        assertTrue(EnableAudioVideoSwitchPatch.isPlayableResponse(VIDEO_ID, response));
+        assertFalse(EnableAudioVideoSwitchPatch.isPlayableResponse(AUDIO_ID, response));
+
+        details.put("isLiveContent", true);
+        assertFalse(EnableAudioVideoSwitchPatch.isPlayableResponse(VIDEO_ID, response));
+
+        details.remove("isLiveContent");
+        status.put("status", "LOGIN_REQUIRED");
+        assertFalse(EnableAudioVideoSwitchPatch.isPlayableResponse(VIDEO_ID, response));
+        assertFalse(EnableAudioVideoSwitchPatch.isPlayableResponse(VIDEO_ID, new JSONObject()));
+    }
+
+    @Test
+    public void repeatedPillClicksShareOneRequestAndTrackChangeDiscardsIt() throws Exception {
+        CountDownLatch workerEntered = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        AtomicInteger queueChecks = new AtomicInteger();
+        TestQueue queue = new TestQueue(Runnable::run) {
+            @Override
+            public boolean patch_atvLocal() {
+                queueChecks.incrementAndGet();
+                workerEntered.countDown();
+                try {
+                    assertTrue(releaseWorker.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                return false;
+            }
+        };
+
+        EnableAudioVideoSwitchPatch.capture(queue);
+        VideoInformation.setVideoId(AUDIO_ID);
+        EnableAudioVideoSwitchPatch.setCurrentTrack(AUDIO_ID, EnableAudioVideoSwitchPatch.AUDIO_TYPE);
+        try {
+            assertTrue(EnableAudioVideoSwitchPatch.handlePillClick(null, true, false, true));
+            assertTrue(workerEntered.await(5, TimeUnit.SECONDS));
+            for (int i = 0; i < 10; i++) {
+                assertTrue(EnableAudioVideoSwitchPatch.handlePillClick(null, true, false, true));
+            }
+            assertEquals(1, queueChecks.get());
+        } finally {
+            VideoInformation.setVideoId(VIDEO_ID);
+            EnableAudioVideoSwitchPatch.setCurrentTrack(VIDEO_ID, EnableAudioVideoSwitchPatch.VIDEO_TYPE);
+            releaseWorker.countDown();
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (EnableAudioVideoSwitchPatch.handlePillClick(null, true, true, false)) {
+            assertTrue("Pending switch did not finish", System.nanoTime() < deadline);
+            Thread.sleep(10);
+        }
+        assertEquals(0, queue.enqueued);
+    }
+
+    @Test
+    public void queueMutationRechecksRequestOnExecutor() {
+        AtomicBoolean current = new AtomicBoolean(true);
+        TestQueue queue = new TestQueue(task -> {
+            current.set(false);
+            task.run();
+        });
+        assertFalse(EnableAudioVideoSwitchPatch.switchInQueue(
+                new ContextWrapper(null), queue, AUDIO_ID, VIDEO_ID, queue.item, current::get));
+        assertEquals(0, queue.enqueued);
+    }
+
+    @Test
+    public void repeatedVideoIdCannotReplaceAnotherQueueOccurrence() {
+        TestQueue queue = new TestQueue(Runnable::run);
+        Object previousOccurrence = new Object();
+        assertFalse(EnableAudioVideoSwitchPatch.switchInQueue(
+                new ContextWrapper(null), queue, AUDIO_ID, VIDEO_ID, previousOccurrence, () -> true));
+        assertEquals(0, queue.enqueued);
+    }
+
+    @Test
+    public void queueFinishRequiresPlaybackAndRemovalOfTheExactSource() throws Exception {
+        for (boolean removes : new boolean[] {false, true}) {
+            Object target = new Object();
+            AtomicBoolean removed = new AtomicBoolean();
+            TestQueue queue = new TestQueue(Runnable::run) {
+                @Override public int patch_atvCurrentIndex() { return removed.get() ? 0 : 1; }
+                @Override public Object[] patch_atvItems() {
+                    return removed.get() ? new Object[] {target} : new Object[] {item, target};
+                }
+                @Override public String patch_atvVideoId(Object entry) { return entry == item ? AUDIO_ID : VIDEO_ID; }
+                @Override public void patch_atvRemove(Object entry) {
+                    assertSame(item, entry);
+                    removed.set(removes);
+                }
+            };
+            EnableAudioVideoSwitchPatch.capture(queue);
+            VideoInformation.setVideoId(AUDIO_ID);
+            assertFalse(EnableAudioVideoSwitchPatch.finishSwitch(queue, queue.executor, 0, queue.item, VIDEO_ID, true));
+            VideoInformation.setVideoId(VIDEO_ID);
+            assertEquals(removes, EnableAudioVideoSwitchPatch.finishSwitch(queue, queue.executor, 0, queue.item, VIDEO_ID, true));
+        }
+    }
+
+    private static final class TestPill extends View {
+        float alpha;
+
+        TestPill() {
+            super(new ContextWrapper(null));
+        }
+
+        @Override public void setAlpha(float alpha) { this.alpha = alpha; }
+    }
+
+    private static class TestQueue implements EnableAudioVideoSwitchPatch.QueueAccess {
+        final Object item = new Object();
+        final Executor executor;
+        int enqueued;
+
+        TestQueue(Executor executor) {
+            this.executor = executor;
+        }
+
+        @Override public void patch_atvEnqueue(byte[] command) { enqueued++; }
+        @Override public Executor patch_atvExecutor() { return executor; }
+        @Override public int patch_atvCurrentIndex() { return 0; }
+        @Override public Object[] patch_atvItems() { return new Object[] {item}; }
+        @Override public String patch_atvVideoId(Object item) { return AUDIO_ID; }
+        @Override public void patch_atvRemove(Object item) { throw new AssertionError(); }
+        @Override public void patch_atvMove(int from, int to) { throw new AssertionError(); }
+        @Override public Object patch_atvPrimaryLane() { return this; }
+        @Override public void patch_atvAddListener(Object lane, Object listener) { throw new AssertionError(); }
+        @Override public boolean patch_atvLocal() { return true; }
+    }
+}

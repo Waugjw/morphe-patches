@@ -2098,6 +2098,11 @@ public class CrossfadePatch {
                 + " class=" + nba.getClass().getSimpleName());
     }
 
+    /** Read-only restriction for the Audio/Video switch's independent queue fallback. */
+    static boolean blocksManualVideoSwitch() {
+        return CROSSFADE_ENABLED && !isCrossfadePaused;
+    }
+
     /**
      * Injection point.
      */
