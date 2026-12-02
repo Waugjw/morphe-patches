@@ -1,5 +1,6 @@
 name: Retrieve tested MPP for local APK verification
 on:
+  workflow_dispatch:
   push:
     branches: [test/5607-final-playback]
 permissions:
