@@ -1,0 +1,31 @@
+package app.morphe.extension.music.patches;
+
+import java.io.ByteArrayOutputStream;
+import com.google.protobuf.CodedOutputStream;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class PlaylistDisplayTest {
+    static byte[] field(int tag, byte[] value) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        var out = CodedOutputStream.newInstance(bytes);
+        out.writeByteArray(tag, value);
+        out.flush();
+        return bytes.toByteArray();
+    }
+    @Test public void repeatedRenderPreservesOtherFieldsAndOriginal() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        bytes.write(field(2, "original".getBytes()));
+        bytes.write(field(3, "artist".getBytes()));
+        bytes.write(field(4, new byte[]{8,1}));
+        bytes.write(field(1, field(1, field(1, field(1, "old".getBytes())))));
+        byte[] row = bytes.toByteArray();
+        var replacement = new PlaylistDisplay.Track("song", "singer", "https://example.org/cover", 125);
+        var result = new ProtoMessage(PlaylistDisplay.render(row, replacement));
+        assertEquals("song", result.stringField(2));
+        assertEquals("singer • 2:05", result.stringField(3));
+        assertEquals(replacement.artwork(), result.messagePath(1,1,1).stringField(1));
+        assertArrayEquals(new byte[]{8,1}, result.messageField(4).serializedBytes());
+        assertEquals("original", new ProtoMessage(row).stringField(2));
+    }
+}

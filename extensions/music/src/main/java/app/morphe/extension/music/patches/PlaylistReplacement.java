@@ -79,7 +79,10 @@ public final class PlaylistReplacement {
                 if (id == null) { input.setError("Invalid YouTube link"); return; }
                 synchronized (mappings) {
                     if (entry.video().equals(id)) mappings.remove(entry);
-                    else mappings.put(entry, id);
+                    else {
+                        mappings.put(entry, id);
+                        PlaylistDisplay.prepare(id);
+                    }
                 }
                 editor.dismiss();
                 Toast.makeText(context, "Saved for playlist playback", Toast.LENGTH_SHORT).show();
