@@ -10,17 +10,12 @@ jobs:
   recover:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v7
-        with:
-          run-id: 46921020225
-          github-token: ${{ github.token }}
-          name: patches-2.5.0-dev.9.mpp
-          path: bundle
       - name: Make the same bundle available through the fork's Git blob API
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          file=$(find bundle -type f -name '*.mpp' -print -quit)
+          file=bundle.mpp
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15629300568/zip" > "$file"
           echo "3f09c24a18a7fdf09307a09000aaffcaf0141b3144c3706a064ceb3979c92b46  $file" | sha256sum -c
           python - "$file" <<'PY' | gh api "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha
           import base64,json,sys
