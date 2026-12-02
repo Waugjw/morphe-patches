@@ -15,6 +15,8 @@ public final class ManualQueueTest {
         assertTrue(ManualQueue.replaced(before, new Object[]{a,target}, 1, target));
         assertFalse(ManualQueue.replaced(before, new Object[]{target,b}, 1, target));
         assertFalse(ManualQueue.replaced(before, new Object[]{a,target,b}, 1, target));
+        assertEquals("bXJl5HbHfI0", ManualQueue.id("https://youtube.com/watch?si=abc&v=bXJl5HbHfI0"));
+        assertEquals("bXJl5HbHfI0", ManualQueue.id("https://music.youtube.com/watch?v=bXJl5HbHfI0&si=abc"));
         assertTrue(ManualQueue.id("https://youtu.be/bXJl5HbHfI0?t=20").equals("bXJl5HbHfI0"));
         assertTrue(ManualQueue.id("https://music.youtube.com/watch?v=bXJl5HbHfI0").equals("bXJl5HbHfI0"));
         assertTrue(ManualQueue.id("https://youtube.com.fake/watch?v=bXJl5HbHfI0") == null);

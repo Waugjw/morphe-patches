@@ -1149,4 +1149,10 @@ To keep it working during background playback, set the battery usage of YouTube 
     <string name="morphe_music_audio_video_switch_search_again">Search again</string>
     <string name="morphe_music_audio_video_switch_current_picture">Show current video</string>
     <string name="morphe_music_audio_video_switch_queue_failed">Could not switch versions in the current queue</string>
+    <string name="morphe_music_replace_song">Replace song</string>
+    <string name="morphe_music_replace_song_link">YouTube or YouTube Music link</string>
+    <string name="morphe_music_replace_song_restore">Restore original</string>
+    <string name="morphe_music_replace_song_invalid_link">Invalid YouTube link</string>
+    <string name="morphe_music_replace_song_unavailable">Playback availability could not be verified</string>
+    <string name="morphe_music_replace_song_saved">Saved for playlist playback</string>
 </resources>

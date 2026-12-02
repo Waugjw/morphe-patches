@@ -5,12 +5,18 @@ import android.app.Dialog;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
+import android.graphics.drawable.Drawable;
+import android.widget.LinearLayout;
+import android.view.Gravity;
+import app.morphe.extension.shared.theme.ThemeUtils;
+import app.morphe.extension.shared.ui.Dim;
+import static app.morphe.extension.shared.StringRef.str;
 import android.widget.EditText;
 import android.widget.Toast;
 import java.util.Map;
 import java.util.IdentityHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
@@ -22,6 +28,7 @@ public final class PlaylistReplacement {
     private static final AtomicBoolean running = new AtomicBoolean();
     private static final AtomicBoolean changed = new AtomicBoolean();
     private static volatile Session session;
+    private static final AtomicLong editRevision = new AtomicLong();
     private static final class Session {
         final String playlist;
         final Map<Object,String> attempted = new IdentityHashMap<>();
@@ -30,7 +37,10 @@ public final class PlaylistReplacement {
 
     static boolean enabled() { return Settings.MANUAL_MUSIC_REPLACEMENT.get(); }
     private static final android.content.SharedPreferences.OnSharedPreferenceChangeListener toggleListener =
-            (prefs, key) -> { if ("morphe_music_manual_replacement".equals(key)) session = null; };
+            (prefs, key) -> { if ("morphe_music_manual_replacement".equals(key)) {
+                session = null;
+                editRevision.incrementAndGet();
+            } };
     private static boolean listening;
 
     static synchronized void begin(String playlist) {
@@ -45,47 +55,87 @@ public final class PlaylistReplacement {
 
     public static void menu(Dialog dialog, Object payload) {
         if (dialog == null || !enabled()) return;
-        PlaylistTagsProto.Entry entry = PlaylistTagsProto.menuEntry(PlaylistTagsPatch.serialize(payload));
+        PlaylistTagsProto.Entry entry = PlaylistDisplay.menuEntry(PlaylistTagsPatch.serialize(payload));
         if (entry == null) return;
         View list = dialog.findViewById(ResourceUtils.getIdIdentifier("bottom_sheet_list"));
         if (list == null || !(list.getParent() instanceof ViewGroup container)) return;
         String tag = "morphe_replace_song_action";
         View old = container.findViewWithTag(tag);
         if (old != null) container.removeView(old);
-        Button button = new Button(dialog.getContext());
+        var context = container.getContext();
+        var button = new LinearLayout(context);
         button.setTag(tag);
-        button.setText("Replace song");
-        container.addView(button, 0);
+        button.setGravity(Gravity.CENTER_VERTICAL);
+        button.setMinimumHeight(Dim.dp(56));
+        button.setPaddingRelative(Dim.dp(24), Dim.dp8, Dim.dp(24), Dim.dp8);
+        Drawable background = list.getBackground();
+        Drawable.ConstantState style = background == null ? null : background.getConstantState();
+        if (style != null) button.setBackground(style.newDrawable().mutate());
+        else button.setBackgroundColor(ThemeUtils.getAppBackgroundColor());
+        button.setForeground(context.getDrawable(
+                ThemeUtils.getThemeResourceId(context, android.R.attr.selectableItemBackground)));
+        var label = PlaylistTagsDialogs.createLineText(context, str("morphe_music_replace_song"), 16);
+        int iconId = ResourceUtils.getDrawableIdentifier("morphe_replace_song_swap");
+        Drawable icon = iconId == 0 ? null : context.getDrawable(iconId);
+        if (icon != null) {
+            icon.setTint(label.getCurrentTextColor());
+            label.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, null, null, null);
+            label.setCompoundDrawablePadding(Dim.dp(24));
+        }
+        button.addView(label);
+        container.addView(button, 0, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         button.setOnClickListener(v -> {
             if (!enabled()) return;
-            var context = dialog.getContext();
+            long revision = editRevision.incrementAndGet();
             dialog.dismiss();
             EditText input = new EditText(context);
             input.setSingleLine();
             input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-            input.setHint("YouTube or YouTube Music link");
+            input.setHint(str("morphe_music_replace_song_link"));
             String saved;
             synchronized (mappings) { saved = mappings.get(entry); }
             if (saved != null) input.setText("https://youtu.be/" + saved);
-            var builder = new AlertDialog.Builder(context).setTitle("Replace song").setView(input)
+            var builder = new AlertDialog.Builder(context).setTitle(str("morphe_music_replace_song")).setView(input)
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(android.R.string.ok, null);
-            if (saved != null) builder.setNeutralButton("Restore original", (d,w) -> {
-                synchronized (mappings) { mappings.remove(entry); }
+            if (saved != null) builder.setNeutralButton(str("morphe_music_replace_song_restore"), (d,w) -> {
+                editRevision.incrementAndGet();
+                mappings.remove(entry);
             });
             AlertDialog editor = builder.show();
             editor.getButton(-1).setOnClickListener(ignore -> {
                 String id = ManualQueue.id(input.getText().toString());
-                if (id == null) { input.setError("Invalid YouTube link"); return; }
-                synchronized (mappings) {
-                    if (entry.video().equals(id)) mappings.remove(entry);
-                    else {
-                        mappings.put(entry, id);
-                        PlaylistDisplay.prepare(id);
-                    }
+                if (id == null) {
+                    input.setError(str("morphe_music_replace_song_invalid_link"));
+                    return;
                 }
-                editor.dismiss();
-                Toast.makeText(context, "Saved for playlist playback", Toast.LENGTH_SHORT).show();
+                if (entry.video().equals(id)) {
+                    mappings.remove(entry);
+                    editor.dismiss();
+                    return;
+                }
+                ignore.setEnabled(false);
+                Utils.runOnBackgroundThread(() -> {
+                    PlaylistDisplay.Track verified;
+                    try {
+                        verified = PlaylistDisplay.verify(id);
+                    } catch (Exception unavailable) {
+                        verified = null;
+                    }
+                    boolean playable = verified != null;
+                    Utils.runOnMainThread(() -> {
+                        if (!enabled() || revision != editRevision.get() || !editor.isShowing()) return;
+                        if (!playable) {
+                            input.setError(str("morphe_music_replace_song_unavailable"));
+                            ignore.setEnabled(true);
+                            return;
+                        }
+                        mappings.put(entry, id);
+                        editor.dismiss();
+                        Toast.makeText(context, str("morphe_music_replace_song_saved"), Toast.LENGTH_SHORT).show();
+                    });
+                });
             });
         });
     }

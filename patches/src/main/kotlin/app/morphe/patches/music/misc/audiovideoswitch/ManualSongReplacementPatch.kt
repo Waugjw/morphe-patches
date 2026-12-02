@@ -1,6 +1,8 @@
 package app.morphe.patches.music.misc.audiovideoswitch
 
 import app.morphe.patcher.patch.patch
+import app.morphe.util.ResourceGroup
+import app.morphe.util.copyResources
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
@@ -26,7 +28,14 @@ val manualSongReplacementPatch = patch(
     description = "Replaces a selected local queue entry with a YouTube or YouTube Music link.",
     default = false,
 ) {
-    dependsOn(enableAudioVideoSwitchPatch, playlistTrackTapPatch, elementProtoParserHookPatch)
+    dependsOn(
+        enableAudioVideoSwitchPatch, playlistTrackTapPatch, elementProtoParserHookPatch,
+        patch {
+            execute {
+                copyResources("manualsongreplacement", ResourceGroup("drawable", "morphe_replace_song_swap.xml"))
+            }
+        },
+    )
     compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
     execute {
         hookElement("Lapp/morphe/extension/music/patches/PlaylistDisplay;->element")

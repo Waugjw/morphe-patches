@@ -150,10 +150,19 @@ final class PlaylistTagsProto {
     }
 
     private static Entry entry(byte[] data, boolean readRemoval) {
-        if (data == null || data.length > 512 * 1024) return null;
-        Set<Entry> entries = new LinkedHashSet<>();
-        scanEntries(data, 0, data.length, 0, entries, readRemoval);
+        Set<Entry> entries = entries(data, readRemoval);
         return entries.size() == 1 ? entries.iterator().next() : null;
+    }
+
+    static boolean menuAgreesWith(byte[] data, Entry source) {
+        return entries(data, true).stream().allMatch(source::equals);
+    }
+
+    private static Set<Entry> entries(byte[] data, boolean readRemoval) {
+        Set<Entry> entries = new LinkedHashSet<>();
+        if (data != null && data.length <= 512 * 1024)
+            scanEntries(data, 0, data.length, 0, entries, readRemoval);
+        return entries;
     }
 
     private static void scanEntries(byte[] data, int start, int end, int depth, Set<Entry> entries, boolean readRemoval) {

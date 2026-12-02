@@ -9,6 +9,8 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.function.UnaryOperator;
+import java.util.LinkedHashMap;
+import java.util.UUID;
 import org.json.JSONObject;
 import app.morphe.extension.music.shared.WebRequests;
 import app.morphe.extension.shared.Utils;
@@ -21,41 +23,92 @@ public final class PlaylistDisplay {
     private static final HashMap<String,Track> tracks = new HashMap<>();
     private static final HashSet<String> requested = new HashSet<>();
 
+    // Only tokens created on this device can recover an identity from a converted row menu.
+    private static final int MENU_OCCURRENCE = 500_000_012;
+    private static final int MAX_OPENABLE_MENU_TOKENS = 2048;
+    private static final LinkedHashMap<String, PlaylistTagsProto.Entry> menuEntries = new LinkedHashMap<>();
+
+    static PlaylistTagsProto.Entry menuEntry(byte[] payload) {
+        var nativeEntry = PlaylistTagsProto.menuEntry(payload);
+        if (payload == null || payload.length > 512 * 1024) return nativeEntry;
+        try {
+            var token = new ProtoMessage(payload).stringField(MENU_OCCURRENCE);
+            if (token.isEmpty()) return nativeEntry;
+            synchronized (menuEntries) {
+                var entry = menuEntries.get(token);
+                return entry != null && PlaylistTagsProto.menuAgreesWith(payload, entry) ? entry : null;
+            }
+        } catch (IllegalArgumentException malformed) {
+            return null;
+        }
+    }
+
+    static byte[] markMenu(byte[] menu, PlaylistTagsProto.Entry entry) {
+        if (!PlaylistTagsProto.menuAgreesWith(menu, entry)) return menu;
+        if (PlaylistTagsProto.menuEntry(menu) != null) return menu;
+        String token = UUID.randomUUID().toString();
+        try {
+            var out = new ByteArrayOutputStream(menu.length + 48);
+            out.write(menu);
+            var coded = CodedOutputStream.newInstance(out);
+            coded.writeString(MENU_OCCURRENCE, token);
+            coded.flush();
+            synchronized (menuEntries) {
+                menuEntries.put(token, entry);
+                if (menuEntries.size() > MAX_OPENABLE_MENU_TOKENS)
+                    menuEntries.remove(menuEntries.keySet().iterator().next());
+            }
+            return out.toByteArray();
+        } catch (IOException ex) {
+            return menu;
+        }
+    }
+
+    static Track verify(String id) throws Exception {
+        synchronized (PlaylistDisplay.class) {
+            Track cached = tracks.get(id);
+            if (cached != null) return cached;
+        }
+        JSONObject response = WebRequests.requestWebRemix(INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY,
+                new JSONObject().put("videoId", id));
+        if (!"OK".equals(response.getJSONObject("playabilityStatus").optString("status"))) return null;
+        JSONObject details = response.getJSONObject("videoDetails");
+        if (!id.equals(details.getString("videoId"))) return null;
+        var thumbnails = details.getJSONObject("thumbnail").getJSONArray("thumbnails");
+        var track = new Track(details.getString("title"), details.getString("author"),
+                thumbnails.getJSONObject(thumbnails.length() - 1).getString("url"), details.getLong("lengthSeconds"));
+        if (track.title.isBlank() || track.seconds < 0 || !track.artwork.startsWith("https://")) return null;
+        synchronized (PlaylistDisplay.class) { tracks.put(id, track); }
+        return track;
+    }
+
     static synchronized void prepare(String id) {
-        if (!PlaylistReplacement.enabled() || !requested.add(id)) return;
+        if (!PlaylistReplacement.enabled() || tracks.containsKey(id) || !requested.add(id)) return;
         Utils.runOnBackgroundThread(() -> {
             try {
-                if (!PlaylistReplacement.enabled()) return;
-                JSONObject response = WebRequests.requestWebRemix(INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY,
-                        new JSONObject().put("videoId", id));
-                if (!"OK".equals(response.getJSONObject("playabilityStatus").optString("status"))) return;
-                JSONObject details = response.getJSONObject("videoDetails");
-                if (!id.equals(details.getString("videoId"))) return;
-                var thumbnails = details.getJSONObject("thumbnail").getJSONArray("thumbnails");
-                var track = new Track(details.getString("title"), details.getString("author"),
-                        thumbnails.getJSONObject(thumbnails.length()-1).getString("url"), details.getLong("lengthSeconds"));
-                if (track.seconds < 0 || !track.artwork.startsWith("https://")) return;
-                synchronized (PlaylistDisplay.class) { tracks.put(id, track); }
+                if (PlaylistReplacement.enabled()) verify(id);
             } catch (Exception ignored) { /* Render the native source when metadata is unavailable. */ }
         });
     }
 
     /** Runs before native binding. No view reference survives row recycling. */
     public static byte[] element(byte[] bytes) {
-        if (bytes == null || bytes.length > 512 * 1024 || !PlaylistReplacement.enabled()
-                || PlaylistReplacement.mappings.isEmpty()) return bytes;
+        if (bytes == null || bytes.length > 512 * 1024 || !PlaylistReplacement.enabled()) return bytes;
         try {
             return path(bytes, row -> {
                 var entry = PlaylistTagsProto.entry(new ProtoMessage(row).messageField(RESULT_TAP).serializedBytes());
                 if (entry == null) return row;
+                byte[] identified = path(row, menu -> markMenu(menu, entry),
+                        RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
                 String id = PlaylistReplacement.mappings.get(entry);
-                if (id == null) return row;
+                if (id == null) return identified;
                 prepare(id);
                 Track track;
                 synchronized (PlaylistDisplay.class) { track = tracks.get(id); }
-                if (track == null) return row;
-                byte[] result = replaceQueueActions(render(row, track), entry.video(), id);
-                return PlaylistReplacement.enabled() && id.equals(PlaylistReplacement.mappings.get(entry)) ? result : row;
+                if (track == null) return identified;
+                byte[] result = replaceQueueActions(render(identified, track), entry.video(), id);
+                return PlaylistReplacement.enabled() && id.equals(PlaylistReplacement.mappings.get(entry))
+                        ? result : identified;
             }, ELEMENT_TYPE, COMPONENT_TYPE, COMPONENT_MODEL, RESULT_ROWS, RESULT_ROWS_ITEMS);
         } catch (IllegalArgumentException malformed) { return bytes; }
     }

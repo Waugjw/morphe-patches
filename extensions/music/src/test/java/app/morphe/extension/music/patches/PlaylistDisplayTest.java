@@ -13,6 +13,17 @@ public class PlaylistDisplayTest {
         out.flush();
         return bytes.toByteArray();
     }
+    @Test public void collaboratorMenusKeepSeparateOccurrenceIDs() {
+        byte[] menu = new byte[0];
+        var first = new PlaylistTagsProto.Entry("PL1", "itemA", "UTOZWO1rGzE");
+        var second = new PlaylistTagsProto.Entry("PL1", "itemB", "UTOZWO1rGzE");
+        byte[] markedFirst = PlaylistDisplay.markMenu(menu, first);
+        byte[] markedSecond = PlaylistDisplay.markMenu(menu, second);
+        assertEquals(first, PlaylistDisplay.menuEntry(markedFirst));
+        assertEquals(second, PlaylistDisplay.menuEntry(markedSecond));
+        assertNull(PlaylistDisplay.menuEntry(menu));
+    }
+
     @Test public void repeatedRenderPreservesOtherFieldsAndOriginal() throws Exception {
         var bytes = new ByteArrayOutputStream();
         bytes.write(field(2, "original".getBytes()));
