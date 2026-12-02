@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - test/p3-manual-mpp
       - dev
   pull_request:
     branches:
