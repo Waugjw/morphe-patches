@@ -8,7 +8,7 @@
 package app.morphe.patches.music.misc.audiovideoswitch
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
@@ -68,7 +68,7 @@ val enableAudioVideoSwitchPatch = patch(
                 it.instructionMatches.first().getMethodCalled()
             )
 
-            it.method.addInstructionsWithLabels(
+            it.method.addInstructions(
                 0,
                 """
                     invoke-static { p0 }, $EXTENSION_CLASS->onSwitchClicked(Ljava/lang/Object;)Z
@@ -82,7 +82,7 @@ val enableAudioVideoSwitchPatch = patch(
         }
 
         // Tracks the app has no other version for.
-        AudioVideoUnavailableFingerprint.method.addInstructionsWithLabels(
+        AudioVideoUnavailableFingerprint.method.addInstructions(
             0,
             """
                 invoke-static { p0 }, $EXTENSION_CLASS->onSwitchUnavailable(Ljava/lang/Object;)Z
