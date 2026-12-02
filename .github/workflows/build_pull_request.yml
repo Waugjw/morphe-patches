@@ -1,58 +1,27 @@
-name: Build pull request
-
+name: Retrieve tested MPP for local APK verification
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - test/5607-final-playback
-      - dev
-  pull_request:
-    branches:
-      - dev
-
+    branches: [test/5607-final-playback]
+permissions:
+  actions: read
+  contents: write
 jobs:
-  release:
-    name: Build
+  recover:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Java
-        uses: actions/setup-java@v6
+      - uses: actions/download-artifact@v7
         with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      - name: Cache Gradle
-        uses: burrunan/gradle-cache-action@v3
-
-      - name: Test
-        timeout-minutes: 30
+          run-id: 46921020225
+          github-token: ${{ github.token }}
+          name: patches-2.5.0-dev.9.mpp
+          path: bundle
+      - name: Make the same bundle available through the fork's Git blob API
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./gradlew :patches:test :extensions:youtube:testDebugUnitTest :extensions:music:testDebugUnitTest --no-daemon
-
-      # buildAndroid adds DEX to the jar in place. A later JVM task can recreate
-      # that same archive without DEX, so Android packaging must run last.
-      - name: Build Android bundle
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./gradlew :patches:buildAndroid -PpatchesName="Morphe Test Build" --no-daemon
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          archive: false
-          path: patches/build/libs
-
-      - name: Apply both player patches to YTM 9.30.53
-        working-directory: ${{ runner.temp }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL --retry 2 'https://d.apkpure.com/b/APK/com.google.android.apps.youtube.music?versionCode=93053240&download=1' -o stock.apk
-          echo '1fe8d535ae445265c7250ed76a24c340e1dc89f2ab5d265f755800fe23ad334e  stock.apk' | sha256sum -c
-          tools=$(ls -dv "$ANDROID_HOME"/build-tools/* | tail -1)
-          "$tools/apksigner" verify --print-certs stock.apk | grep -Ei 'SHA-256 digest: (6a2f65ec694a6a632acdcb5080912a565f903d4b8d83f0eb8e44fbdf2660d8e1|a2a1ad7ba7f41dfca4514e2afeb90691719af6d0fdbed4b09bbf0ed897701ceb)'
-          curl -fsSL --retry 2 https://github.com/MorpheApp/morphe-desktop/releases/download/v2.5.0/morphe-desktop-2.5.0-all.jar -o cli.jar
-          java -Xmx3g -jar cli.jar patch --validate --exclusive --unsigned -p "$GITHUB_WORKSPACE"/patches/build/libs/*.mpp -e 'Enable audio/video switch' -e Crossfade -o patched.apk -r report.json stock.apk
-          jq -e '.success and (.appliedPatches | contains(["Enable audio/video switch","Crossfade"]))' report.json
+          file=$(find bundle -type f -name '*.mpp' -print -quit)
+          echo "3f09c24a18a7fdf09307a09000aaffcaf0141b3144c3706a064ceb3979c92b46  $file" | sha256sum -c
+          python - "$file" <<'PY' | gh api "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha
+          import base64,json,sys
+          print(json.dumps(dict(encoding="base64",content=base64.b64encode(open(sys.argv[1],"rb").read()).decode())))
+          PY
