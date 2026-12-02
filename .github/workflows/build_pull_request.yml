@@ -52,6 +52,9 @@ jobs:
           mpp=$(find patches/build/libs -name '*.mpp' -print -quit)
           test -f "$mpp"
           java -jar "$RUNNER_TEMP/morphe.jar" patch --exclusive --unsigned -p "$mpp" -e "Manual song replacement" -o "$RUNNER_TEMP/ytm-patched.apk" -r "$RUNNER_TEMP/patch-result.json" "$RUNNER_TEMP/ytm.apk"
+          java -jar "$RUNNER_TEMP/morphe.jar" patch --validate --exclusive --unsigned -p "$mpp" -e "Manual song replacement" -o "$RUNNER_TEMP/ytm-validated.apk" "$RUNNER_TEMP/ytm.apk"
+          java -jar "$RUNNER_TEMP/morphe.jar" patch --unsigned -p "$mpp" -e "Manual song replacement" -o "$RUNNER_TEMP/ytm-default.apk" "$RUNNER_TEMP/ytm.apk"
+
 
       - name: Upload artifacts
         if: always()
