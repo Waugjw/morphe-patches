@@ -12,6 +12,7 @@ package app.morphe.patches.youtube.video.quality
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addPatchInterface
@@ -65,7 +66,7 @@ internal val advancedVideoQualityMenuPatch = patch {
                 )
             }
 
-            it.method.addInstructions(
+            it.method.addInstructionsWithLabels(
                 0,
                 """
                     invoke-static { p0 }, $EXTENSION_CLASS->openAvailableQualityMenu($EXTENSION_QUALITY_MENU_INTERFACE)Z
@@ -127,7 +128,7 @@ internal val advancedVideoQualityMenuPatch = patch {
                 layoutIndex, windowRegister, widthRegister, layoutInstruction.registerE
             )
 
-            it.method.addInstructions(
+            it.method.addInstructionsWithLabels(
                 layoutIndex,
                 """
                     instance-of v$freeRegister, p0, ${QualityListMenuFingerprint.originalClassDef.type}

@@ -13,6 +13,7 @@ import app.morphe.patcher.Match
 import app.morphe.patcher.checkCast
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
@@ -170,7 +171,7 @@ val askFlyoutMenuPatch = patch(
         // of another video.
         val continuationField = GetPanelRequestDescriptionFingerprint.instructionMatches[3].getFieldReference()
         val formDataField = GetPanelRequestDescriptionFingerprint.instructionMatches[4].getFieldReference()
-        GetPanelRequestBuilderFingerprint.method.addInstructions(
+        GetPanelRequestBuilderFingerprint.method.addInstructionsWithLabels(
             0,
             """
                 iget-object v0, p0, $continuationField
@@ -402,7 +403,7 @@ private fun addSummarizeItemToMenu() {
 
     // The bottom sheet handles the taps on its rows itself, and the popup with a tap handler of its rows.
     for (rowTapMethod in listOf(rowTapMatch.method, popupMenu.rowTapMethod)) {
-        mutableClassDefBy(rowTapMethod.definingClass).findMutableMethodOf(rowTapMethod).addInstructions(
+        mutableClassDefBy(rowTapMethod.definingClass).findMutableMethodOf(rowTapMethod).addInstructionsWithLabels(
             0,
             """
                 invoke-static/range { p1 .. p1 }, $EXTENSION_CLASS->onMenuRowTapped(Ljava/lang/Object;)Z
@@ -429,7 +430,7 @@ private fun addSummarizeItemToMenu() {
         )
     ).matchAll(1..2).forEach { itemTapMatch ->
         val itemField = itemTapMatch.instructionMatches[1].getFieldReference()
-        itemTapMatch.method.addInstructions(
+        itemTapMatch.method.addInstructionsWithLabels(
             0,
             """
                 move-object/from16 v0, p0
@@ -562,7 +563,7 @@ private fun restoreMenuRowTextConstraints() {
         val startConstraintFields = it.instructionMatches.takeLast(2).map { match -> match.getFieldReference() }
 
         // -1 is unset, as the layout of the row does not set them.
-        it.method.addInstructions(
+        it.method.addInstructionsWithLabels(
             0,
             $$"""
                 move-object/from16 v0, p0

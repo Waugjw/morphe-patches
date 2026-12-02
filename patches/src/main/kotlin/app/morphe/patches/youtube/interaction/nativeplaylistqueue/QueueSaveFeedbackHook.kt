@@ -8,11 +8,12 @@
 package app.morphe.patches.youtube.interaction.nativeplaylistqueue
 
 import app.morphe.patcher.patch.mutableClassDefBy
-import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.cloneParameters
+import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patcher.util.p0Register
 import app.morphe.patcher.util.proxy.mutableTypes.MutableField.Companion.toMutable
+import app.morphe.util.addInstructionsAtControlFlowLabel
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
@@ -93,14 +94,15 @@ internal fun installQueueSaveConfirmationDuration() {
 
     val exit = factory.instructionMatches.last()
     val builder = exit.getInstruction<OneRegisterInstruction>().registerA
-    check(builder <= 15) { "Native playlist queue: snackbar duration requires low registers" }
+    val duration = factory.method.findFreeRegister(exit.index)
+    check(builder <= 15 && duration <= 15) { "Native playlist queue: snackbar duration requires low registers" }
     factory.method.addInstructionsAtControlFlowLabel(
         exit.index,
         """
             invoke-static/range {p1 .. p1}, $SAVE_FEEDBACK_CLASS->confirmationDuration(Lcom/google/protobuf/MessageLite;)I
-            move-result t0
-            if-lez t0, :native_duration
-            invoke-virtual {v$builder, t0}, $durationSetter
+            move-result v$duration
+            if-lez v$duration, :native_duration
+            invoke-virtual {v$builder, v$duration}, $durationSetter
 
             :native_duration
             nop

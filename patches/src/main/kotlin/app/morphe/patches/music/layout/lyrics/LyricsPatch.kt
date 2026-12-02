@@ -11,6 +11,7 @@ package app.morphe.patches.music.layout.lyrics
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
@@ -559,7 +560,7 @@ val lyricsPatch = patch(
                 "invoke-virtual"
             }
 
-            GetPanelIdentifierFingerprint.method.addInstructions(
+            GetPanelIdentifierFingerprint.method.addInstructionsWithLabels(
                 0,
                 """
                     check-cast p0, $engagementPanelType

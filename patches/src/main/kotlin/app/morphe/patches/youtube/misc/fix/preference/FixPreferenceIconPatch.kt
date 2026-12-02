@@ -8,13 +8,15 @@
 package app.morphe.patches.youtube.misc.fix.preference
 
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.cloneParameters
+import app.morphe.patcher.util.getFreeRegisterProvider
+import app.morphe.patcher.util.p0Register
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.playservice.is_21_14_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
+import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.indexOfFirstInstructionReversedOrThrow
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
@@ -51,28 +53,30 @@ internal val preferenceScreenHookPatch = patch {
 
 /**
  * Adds [instructions] before the settings screen method returns.
- * [instructions] gets the temporary register of the settings screen (not null),
- * and [freeRegisterCount] more temporary registers.
+ * [instructions] gets the register of the settings screen (not null),
+ * and [freeRegisterCount] free registers.
  */
 internal fun addPreferenceScreenHook(
     freeRegisterCount: Int,
-    instructions: (screenRegister: String, freeRegisters: List<String>) -> String
+    instructions: (screenRegister: Int, freeRegisters: List<Int>) -> String
 ) {
     preferenceScreenMethodRef.get()!!.apply {
         val insertIndex = indexOfFirstInstructionReversedOrThrow { opcode == Opcode.RETURN_VOID }
-        val freeRegisters = List(freeRegisterCount) { "t${it + 1}" }
+        val registerProvider = getFreeRegisterProvider(insertIndex, freeRegisterCount + 1, p0Register)
+        val screenRegister = registerProvider.getFreeRegister()
+        val freeRegisters = List(freeRegisterCount) { registerProvider.getFreeRegister() }
 
         addInstructionsAtControlFlowLabel(
             insertIndex,
             """
                 # p0 can be above v15 after the parameters are cloned.
-                move-object/from16 t0, p0
-                iget-object t0, t0, $fragmentField
-                invoke-virtual { t0 }, $getPreferenceScreenMethod
-                move-result-object t0
-                if-eqz t0, :morphe_preference_screen_hook_exit
+                move-object/from16 v$screenRegister, p0
+                iget-object v$screenRegister, v$screenRegister, $fragmentField
+                invoke-virtual { v$screenRegister }, $getPreferenceScreenMethod
+                move-result-object v$screenRegister
+                if-eqz v$screenRegister, :morphe_preference_screen_hook_exit
 
-                ${instructions("t0", freeRegisters)}
+                ${instructions(screenRegister, freeRegisters)}
 
                 :morphe_preference_screen_hook_exit
                 nop
@@ -149,7 +153,7 @@ internal val fixPreferenceIconPatch = patch{
         }
 
         addPreferenceScreenHook(0) { screenRegister, _ ->
-            "invoke-virtual { $screenRegister }, $helperMethod"
+            "invoke-virtual { v$screenRegister }, $helperMethod"
         }
     }
 }

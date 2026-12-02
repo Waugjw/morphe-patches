@@ -11,12 +11,13 @@
 package app.morphe.patches.music.interaction.downloads
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.cloneParameters
+import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patcher.util.getReference
 import app.morphe.patcher.util.numberOfParameterRegistersLogical
 import app.morphe.patcher.util.registersUsed
@@ -50,6 +51,7 @@ import app.morphe.patches.youtube.interaction.downloads.ResolveCommandFingerprin
 import app.morphe.patches.youtube.interaction.downloads.UpdateOfflineVideoPolicyFingerprint
 import app.morphe.patches.youtube.interaction.downloads.playerResponseGetterFingerprint
 import app.morphe.patches.youtube.interaction.downloads.playerResponseModelFromBytesFingerprint
+import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.findInstructionIndicesReversedOrThrow
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
@@ -129,7 +131,7 @@ val downloadsPatch = patch(
         ResolveCommandFingerprint.method.apply {
             val commandType = parameterTypes.first().toString()
 
-            addInstructions(
+            addInstructionsWithLabels(
                 0,
                 """
                     invoke-static/range { p1 .. p2 }, $EXTENSION_CLASS->replaceDownloadCommand(Lcom/google/protobuf/MessageLite;Ljava/util/Map;)[B
@@ -203,7 +205,7 @@ val downloadsPatch = patch(
             val responseType = it.instructionMatches.first().instruction.getReference<TypeReference>()!!.type
             val commandField = it.instructionMatches[2].fieldReference
 
-            it.method.addInstructions(
+            it.method.addInstructionsWithLabels(
                 0,
                 """
                     move-object/from16 v0, p0
@@ -283,23 +285,23 @@ val downloadsPatch = patch(
 
         // Keep saved tracks playable if the server disables them during background policy refreshes.
         UpdateOfflineVideoPolicyFingerprint.matchAll().forEach { match ->
-            match.method.apply {
+            match.method.cloneParameters().apply {
                 val offlineStateType = parameterTypes[2].toString()
 
-                addInstructions(
+                addInstructionsWithLabels(
                     0,
                     """
                         invoke-static/range { p4 .. p4 }, $EXTENSION_CLASS->replaceDisabledOfflineState(Lcom/google/protobuf/MessageLite;)[B
-                        move-result-object t0
-                        if-eqz t0, :keep_offline_state
+                        move-result-object v0
+                        if-eqz v0, :keep_offline_state
 
-                        sget-object t1, ${protoDefaultInstance(offlineStateType)}
+                        sget-object v1, ${protoDefaultInstance(offlineStateType)}
                         invoke-static { }, $GET_GENERATED_REGISTRY
-                        move-result-object t2
-                        invoke-static { t1, t0, t2 }, ${parseByteArrayWithRegistryMethodRef.get()!!}
-                        move-result-object t0
-                        check-cast t0, $offlineStateType
-                        move-object/from16 p4, t0
+                        move-result-object v2
+                        invoke-static { v1, v0, v2 }, ${parseByteArrayWithRegistryMethodRef.get()!!}
+                        move-result-object v0
+                        check-cast v0, $offlineStateType
+                        move-object/from16 p4, v0
                         :keep_offline_state
                         nop
                     """
@@ -403,13 +405,14 @@ val downloadsPatch = patch(
             it.method.cloneParameters().apply {
                 findInstructionIndicesReversedOrThrow(Opcode.RETURN_OBJECT).forEach { index ->
                     val itemsRegister = getInstruction<OneRegisterInstruction>(index).registerA
+                    val menuRegister = findFreeRegister(index, itemsRegister)
 
                     // The loop jumps to the return when it ends, so the code goes at its label.
                     addInstructionsAtControlFlowLabel(
                         index,
                         """
-                            iget-object t0, p0, $menuField
-                            invoke-static { v$itemsRegister, t0 }, $addExportMenuItemMethod
+                            iget-object v$menuRegister, p0, $menuField
+                            invoke-static { v$itemsRegister, v$menuRegister }, $addExportMenuItemMethod
                         """
                     )
                 }
@@ -421,11 +424,13 @@ val downloadsPatch = patch(
             val menuItemField = it.instructionMatches.first().fieldReference
 
             it.method.apply {
+                val register = findFreeRegister(0)
+
                 addInstructions(
                     0,
                     """
-                        iget-object t0, p0, $menuItemField
-                        invoke-static { t0 }, $EXPORT_MENU_ITEM->onMenuItemClick(Ljava/lang/Object;)V
+                        iget-object v$register, p0, $menuItemField
+                        invoke-static { v$register }, $EXPORT_MENU_ITEM->onMenuItemClick(Ljava/lang/Object;)V
                     """
                 )
             }

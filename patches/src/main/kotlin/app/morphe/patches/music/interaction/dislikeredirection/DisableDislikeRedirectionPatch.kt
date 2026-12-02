@@ -7,7 +7,7 @@
 
 package app.morphe.patches.music.interaction.dislikeredirection
 
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.patch
@@ -23,6 +23,7 @@ import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.util.indexOfFirstInstructionOrThrow
 import app.morphe.util.indexOfFirstInstructionReversedOrThrow
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/music/patches/DisableDislikeRedirectionPatch;"
@@ -87,15 +88,18 @@ val disableDislikeRedirectionPatch = patch(
     }
 }
 
+// Register from the existing IF_EQZ is reused for move-result; both branches
+// reassign it before the next read, so the clobber is safe.
 private fun MutableMethod.injectRedirectionGuard(onClickIndex: Int) {
     val targetIndex = indexOfFirstInstructionReversedOrThrow(onClickIndex, Opcode.IF_EQZ)
+    val insertRegister = getInstruction<OneRegisterInstruction>(targetIndex).registerA
 
-    addInstructions(
+    addInstructionsWithLabels(
         targetIndex + 1,
         """
             invoke-static { }, $EXTENSION_CLASS->disableDislikeRedirection()Z
-            move-result t0
-            if-nez t0, :disable
+            move-result v$insertRegister
+            if-nez v$insertRegister, :disable
         """,
         ExternalLabel("disable", getInstruction(onClickIndex + 1))
     )

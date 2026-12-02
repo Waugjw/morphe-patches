@@ -7,9 +7,9 @@
 
 package app.morphe.patches.youtube.shared
 
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.getFreeRegisterProvider
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patches.all.misc.resources.addResourcesPatch
 import app.morphe.patches.youtube.misc.playservice.is_21_20_or_greater
@@ -17,6 +17,7 @@ import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.patches.youtube.misc.settings.settingsPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 import app.morphe.patches.youtube.video.information.PlaybackStartDescriptorToStringFingerprint
+import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.indexOfFirstStringInstructionOrThrow
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import java.lang.ref.WeakReference
@@ -26,6 +27,8 @@ private lateinit var playbackStartVideoIdMethod: WeakReference<MutableMethod>
 private lateinit var videoPlaybackIntentMethod: WeakReference<MutableMethod>
 private var videoPlaybackIntentInsertIndex: Int = 0
 private var videoPlaybackIntentPlayerDescriptorClassRegister: Int = 0
+private var videoPlaybackIntentFreeRegister1: Int = 0
+private var videoPlaybackIntentFreeRegister2: Int = 0
 
 private lateinit var shortsPlaybackIntentMethod: WeakReference<MutableMethod>
 
@@ -55,10 +58,19 @@ val openVideoIntentPatch = patch(
                 val match = it.instructionMatches[1]
                 val moveResultRegister = match.getInstruction<OneRegisterInstruction>().registerA
                 val insertIndex = match.index + 1
+                val registerProvider = getFreeRegisterProvider(
+                    insertIndex,
+                    2,
+                    moveResultRegister
+                )
+                val free1 = registerProvider.getFreeRegister()
+                val free2 = registerProvider.getFreeRegister()
 
                 videoPlaybackIntentMethod = WeakReference(this)
                 videoPlaybackIntentInsertIndex = insertIndex
                 videoPlaybackIntentPlayerDescriptorClassRegister = moveResultRegister
+                videoPlaybackIntentFreeRegister1 = free1
+                videoPlaybackIntentFreeRegister2 = free2
             }
         }
 
@@ -81,7 +93,7 @@ val openVideoIntentPatch = patch(
         if (playbackDescriptorTransforms.isNotEmpty()) {
             val index = method.indexOfFirstStringInstructionOrThrow("PLAYBACK_START_DESCRIPTOR_MUTATOR")
             val descriptor = "v$videoPlaybackIntentPlayerDescriptorClassRegister"
-            val context = "t0"
+            val context = "v$videoPlaybackIntentFreeRegister1"
             val descriptorType = PlaybackStartDescriptorToStringFingerprint.originalClassDef.type
 
             playbackDescriptorTransforms.asReversed().forEach { (classDescriptor, regularMethod, shortsMethod) ->
@@ -114,13 +126,15 @@ val openVideoIntentPatch = patch(
                 """
             )
         }
+        // Index 0: no local register is written yet, and the method has local registers
+        // (the hooks inserted during execute use them), so v0 is free.
         videoIntentInterceptors.asReversed().forEach { (classDescriptor, methodName) ->
             method.addInstructionsAtControlFlowLabel(
                 0,
                 """
                     invoke-static/range {p1 .. p2}, $classDescriptor->$methodName(Lcom/google/protobuf/MessageLite;Ljava/util/Map;)Z
-                    move-result t0
-                    if-eqz t0, :continue_video_intent
+                    move-result v0
+                    if-eqz v0, :continue_video_intent
                     return-void
                     :continue_video_intent
                     nop
@@ -173,8 +187,8 @@ fun hookVideoIntent(
             videoPlaybackIntentInsertIndex,
             patchLogic(
                 "v$videoPlaybackIntentPlayerDescriptorClassRegister",
-                "t0",
-                "t1",
+                "v$videoPlaybackIntentFreeRegister1",
+                "v$videoPlaybackIntentFreeRegister2",
                 classDescriptor,
                 methodName
             )
@@ -182,12 +196,12 @@ fun hookVideoIntent(
     }
 
     if (detectShorts) {
-        shortsPlaybackIntentMethod.get()!!.addInstructions(
+        shortsPlaybackIntentMethod.get()!!.addInstructionsWithLabels(
             0,
             patchLogic(
                 "p1",
-                "t0",
-                "t1",
+                "v0",
+                "v1",
                 classDescriptor,
                 methodName
             )

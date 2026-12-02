@@ -8,11 +8,13 @@
 package app.morphe.patches.reddit.layout.sidebar
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.addPatchInterface
+import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.reddit.misc.settings.settingsPatch
 import app.morphe.patches.reddit.shared.Constants.COMPATIBILITY_REDDIT
@@ -108,13 +110,14 @@ val settingsInSidebarPatch = patch(
                 val checkCastIndex = it.instructionMatches[1].index
                 val itemRegister = getInstruction(checkCastIndex).registersUsed[0]
                 val insertIndex = checkCastIndex + 1
+                val freeRegister = findFreeRegister(insertIndex, itemRegister)
 
-                addInstructions(
+                addInstructionsWithLabels(
                     insertIndex,
                     """
                         invoke-static/range { v$itemRegister .. v$itemRegister }, $EXTENSION_CLASS->isSettingsRow(Ljava/lang/Object;)Z
-                        move-result t0
-                        if-eqz t0, :ignore
+                        move-result v$freeRegister
+                        if-eqz v$freeRegister, :ignore
                         invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->openSettings($EXTENSION_SIDEBAR_PRESENTER_INTERFACE)V
                         return-void
                         :ignore

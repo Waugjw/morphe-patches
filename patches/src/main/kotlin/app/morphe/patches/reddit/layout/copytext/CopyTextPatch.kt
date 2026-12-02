@@ -10,6 +10,7 @@ package app.morphe.patches.reddit.layout.copytext
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
@@ -17,6 +18,7 @@ import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.addPatchInterface
+import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patches.reddit.misc.settings.settingsPatch
 import app.morphe.patches.reddit.misc.version.is_2026_24_0_or_greater
 import app.morphe.patches.reddit.misc.version.versionCheckPatch
@@ -199,7 +201,7 @@ val copyTextPatch = patch(
         }
 
         // Rich text renderer, used for post and comment bodies.
-        ComposeRichTextFingerprint.method.addInstructions(
+        ComposeRichTextFingerprint.method.addInstructionsWithLabels(
             0,
             """
                 invoke-static { }, $EXTENSION_CLASS->shouldWrapRichText()Z
@@ -256,16 +258,17 @@ val copyTextPatch = patch(
             it.method.apply {
                 val branchIndex = it.instructionMatches[3].index
                 val collapsedRegister = getInstruction<OneRegisterInstruction>(branchIndex).registerA
+                val freeRegister = findFreeRegister(branchIndex, collapsedRegister)
                 val unitField = getInstruction<ReferenceInstruction>(it.instructionMatches.last().index).reference
 
-                addInstructions(
+                addInstructionsWithLabels(
                     branchIndex,
                     """
                         invoke-static/range { v$collapsedRegister .. v$collapsedRegister }, $EXTENSION_CLASS->shouldBlockCommentCollapse(Z)Z
-                        move-result t0
-                        if-eqz t0, :morphe_collapse_allowed
-                        sget-object t0, $unitField
-                        return-object t0
+                        move-result v$freeRegister
+                        if-eqz v$freeRegister, :morphe_collapse_allowed
+                        sget-object v$freeRegister, $unitField
+                        return-object v$freeRegister
                         :morphe_collapse_allowed
                         nop
                     """
@@ -329,7 +332,7 @@ val copyTextPatch = patch(
             "invoke-static/range { p1 .. p1 }, $EXTENSION_CLASS->onComposeTouchEvent(Landroid/view/MotionEvent;)V"
         )
 
-        FocusClearFingerprint.method.addInstructions(
+        FocusClearFingerprint.method.addInstructionsWithLabels(
             0,
             """
                 invoke-static { }, $EXTENSION_CLASS->shouldBlockFocusClear()Z

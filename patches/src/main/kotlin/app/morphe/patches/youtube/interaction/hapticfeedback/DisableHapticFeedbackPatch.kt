@@ -2,6 +2,7 @@ package app.morphe.patches.youtube.interaction.hapticfeedback
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.methodCall
@@ -45,7 +46,7 @@ val disableHapticFeedbackPatch = patch(
             SeekUndoHapticsFingerprint to "disableSeekUndoVibrate",
             ZoomHapticsFingerprint to "disableZoomVibrate"
         ).forEach { (fingerprint, methodName) ->
-            fingerprint.method.addInstructions(
+            fingerprint.method.addInstructionsWithLabels(
                 0,
                 """
                     invoke-static {}, $EXTENSION_CLASS->$methodName()Z

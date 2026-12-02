@@ -10,7 +10,7 @@ package app.morphe.patches.shared.layout.font
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchDefinition
@@ -79,7 +79,7 @@ fun baseCustomFontPatch(
                 }
             ).originalMethod
 
-            addInstructions(
+            addInstructionsWithLabels(
                 0,
                 """
                     invoke-static { p0, p1, p3 }, $EXTENSION_CLASS->getCustomTypeface(Landroid/content/Context;II)Landroid/graphics/Typeface;
@@ -95,7 +95,7 @@ fun baseCustomFontPatch(
             )
         }
 
-        FontEnumTypefaceFingerprint.method.addInstructions(
+        FontEnumTypefaceFingerprint.method.addInstructionsWithLabels(
             0,
             """
                 invoke-static { p0, p2 }, $EXTENSION_CLASS->getCustomTypeface(Ljava/lang/Enum;I)Landroid/graphics/Typeface;

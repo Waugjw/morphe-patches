@@ -11,6 +11,7 @@ package app.morphe.patches.youtube.layout.theme
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.literal
@@ -208,7 +209,7 @@ val splashAnimationPatch = patch {
             // 21.44+ has a second Rive library that the server can turn on,
             // and the app then shows the Lottie animation instead of the Rive animation.
             if (is_21_44_or_greater) {
-                BootstrapStoreReadFingerprint.method.addInstructions(
+                BootstrapStoreReadFingerprint.method.addInstructionsWithLabels(
                     0,
                     """
                         const v0, $RIVE_V1_LIBRARY_BOOTSTRAP_FLAG
@@ -351,7 +352,7 @@ val splashAnimationPatch = patch {
             val riveAnimationShownField = RiveSplashScreenViewFingerprint.instructionMatches[1]
                 .fieldReference
 
-            SplashScreenOnStartFingerprint.method.addInstructions(
+            SplashScreenOnStartFingerprint.method.addInstructionsWithLabels(
                 0,
                 """
                     iget-boolean v0, p0, $riveAnimationShownField

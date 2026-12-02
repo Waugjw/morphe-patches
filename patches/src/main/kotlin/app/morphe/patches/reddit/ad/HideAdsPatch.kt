@@ -9,6 +9,7 @@ package app.morphe.patches.reddit.ad
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patches.reddit.misc.settings.settingsPatch
@@ -67,7 +68,7 @@ val hideAdsPatch = patch(
             it.method.apply {
                 val sectionRegister = "p5"
 
-                addInstructions(
+                addInstructionsWithLabels(
                     0,
                     """
                         invoke-static { $sectionRegister }, $EXTENSION_CLASS->hideNewPostAds(Ljava/util/List;)Ljava/util/List;
@@ -88,7 +89,7 @@ val hideAdsPatch = patch(
 
         // region Filter comment ads
 
-        CommentsViewModelAdLoaderFingerprint.method.addInstructions(
+        CommentsViewModelAdLoaderFingerprint.method.addInstructionsWithLabels(
             0,
             """
                 invoke-static { }, $EXTENSION_CLASS->hideCommentAds()Z

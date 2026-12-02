@@ -23,6 +23,7 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.OpcodesFilter.Companion.opcodesToFilters
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.patch.PatchDefinition
@@ -161,7 +162,7 @@ internal fun spoofVideoStreamsPatch(
 
         // The Onesie response of the app cannot be used with replaced SABR streams,
         // and its native check reports an error for each video. YouTube Music may not have it.
-        OnesieResponseCompatibilityFingerprint.methodOrNull?.addInstructions(
+        OnesieResponseCompatibilityFingerprint.methodOrNull?.addInstructionsWithLabels(
             0,
             """
                 invoke-static { p1 }, $EXTENSION_CLASS->skipOnesieCompatibilityCheck(Ljava/lang/String;)Z
@@ -393,7 +394,7 @@ internal fun spoofVideoStreamsPatch(
                 """
             )
 
-            it.method.addInstructions(
+            it.method.addInstructionsWithLabels(
                 0,
                 """
                     move-object/from16 v0, p0
@@ -560,7 +561,7 @@ internal fun spoofVideoStreamsPatch(
                     method.parameterTypes.size == 2
                             && method.parameterTypes[1].toString() == videoStreamingDataType
                 }
-            ).method.addInstructions(
+            ).method.addInstructionsWithLabels(
                 0,
                 """
                     iget-object v0, p2, $videoIdField

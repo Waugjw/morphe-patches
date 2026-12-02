@@ -8,6 +8,7 @@
 package app.morphe.patches.youtube.layout.shortsautoplay
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.patch
@@ -155,7 +156,7 @@ val shortsAutoplayPatch = patch(
                 """
             )
 
-            addInstructions(
+            addInstructionsWithLabels(
                 extensionReturnResultIndex + 1,
                 """
                     invoke-direct { p0, v$enumRegister }, $helperMethod

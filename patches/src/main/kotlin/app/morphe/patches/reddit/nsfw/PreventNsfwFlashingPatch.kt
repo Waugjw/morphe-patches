@@ -8,6 +8,7 @@
 package app.morphe.patches.reddit.nsfw
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.findFreeRegister
@@ -51,7 +52,7 @@ internal val preventNsfwFlashingPatch = patch {
             val (linkField, unitField) = fingerprint.instructionMatches.map { it.getFieldAccessed() }
             fingerprint.method.apply {
                 val register = findFreeRegister(0)
-                addInstructions(
+                addInstructionsWithLabels(
                     0,
                     """
                         move-object/from16 v$register, p0
@@ -96,7 +97,7 @@ internal val preventNsfwFlashingPatch = patch {
             null,
             MutableMethodImplementation(3)
         ).toMutable().apply {
-            addInstructions(
+            addInstructionsWithLabels(
                 0,
                 """
                     if-eqz p1, :show
@@ -132,7 +133,7 @@ internal val preventNsfwFlashingPatch = patch {
 
                 // Show the empty post view, which also hides the media preview. The post state
                 // is not changed, so Reddit can still check the post and show the warning.
-                addInstructions(
+                addInstructionsWithLabels(
                     index,
                     """
                         invoke-direct { v$viewModelRegister, v$linkRegister }, $shouldHidePostMethod
@@ -183,7 +184,7 @@ internal val preventNsfwFlashingPatch = patch {
             null,
             MutableMethodImplementation(3)
         ).toMutable().apply {
-            addInstructions(
+            addInstructionsWithLabels(
                 0,
                 """
                     iget-boolean v0, p1, $profileNsfwField
@@ -219,7 +220,7 @@ internal val preventNsfwFlashingPatch = patch {
                 val unitField = it.instructionMatches[3].getFieldAccessed()
                 val freeRegister = findFreeRegister(index)
 
-                addInstructions(
+                addInstructionsWithLabels(
                     index,
                     """
                         check-cast v$profileRegister, ${profileNsfwField.definingClass}

@@ -12,12 +12,14 @@ package app.morphe.patches.youtube.ad
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resourceLiteral
 import app.morphe.patcher.util.addMethod
+import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patcher.util.matchAllMethodIndicesForEach
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.registersUsed
@@ -99,7 +101,7 @@ val hideAdsPatch = patch(
     execute {
         // Hide video ads
 
-        PlayerBytesAdLayoutFingerprint.method.addInstructions(
+        PlayerBytesAdLayoutFingerprint.method.addInstructionsWithLabels(
             0,
             """
                 invoke-static { }, $EXTENSION_CLASS->hideVideoAds()Z
@@ -162,7 +164,7 @@ val hideAdsPatch = patch(
         // scheduled. The hooks above stop the slot from ever being scheduled, so the
         // deferral is never released and the video never starts. Skip the deferral.
         if (is_21_25_or_greater) {
-            PlayerBytesAdSchedulingFingerprint.method.addInstructions(
+            PlayerBytesAdSchedulingFingerprint.method.addInstructionsWithLabels(
                 0,
                 """
                     invoke-static { }, $EXTENSION_CLASS->hideVideoAds()Z
@@ -221,14 +223,15 @@ val hideAdsPatch = patch(
             val index = setMeasuredDimension.index
             val measuredWidthRegister = setMeasuredDimension.instruction.registersUsed[1]
             val measuredHeightRegister = setMeasuredDimension.instruction.registersUsed[2]
+            val tempRegister = it.method.findFreeRegister(index, measuredWidthRegister, measuredHeightRegister)
 
-            it.method.addInstructions(
+            it.method.addInstructionsWithLabels(
                 index,
                 """
                     # Override the internal measurement of the layout with zero values.
                     invoke-static {}, $EXTENSION_CLASS->hideGetPremiumView()Z
-                    move-result t0
-                    if-eqz t0, :allow
+                    move-result v$tempRegister
+                    if-eqz v$tempRegister, :allow
                     const/4 v$measuredWidthRegister, 0x0
                     const/4 v$measuredHeightRegister, 0x0
                     :allow
@@ -246,7 +249,7 @@ val hideAdsPatch = patch(
                 val index = it.instructionMatches.last().index
                 val register = getInstruction<OneRegisterInstruction>(index).registerA
 
-                addInstructions(
+                addInstructionsWithLabels(
                     index + 1,
                     """
                         invoke-static { v$register }, $EXTENSION_CLASS->allowAds(Z)Z

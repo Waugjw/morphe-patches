@@ -9,11 +9,12 @@ package app.morphe.patches.music.layout.miniplayer
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.addPatchInterface
+import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patcher.util.smali.ExternalLabel
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
 import app.morphe.patches.music.misc.playservice.is_9_43_or_greater
@@ -24,6 +25,7 @@ import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
 import app.morphe.patches.music.video.information.musicVideoIdHook
 import app.morphe.patches.music.video.information.musicVideoInformationPatch
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
+import app.morphe.util.addInstructionsAtControlFlowLabel
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
@@ -98,13 +100,14 @@ val enableSwipeToDismissMiniplayerPatch = patch(
             it.method.apply {
                 val insertIndex = it.instructionMatches.first().index
                 val peerRegister = getInstruction<TwoRegisterInstruction>(insertIndex).registerB
+                val freeRegister = findFreeRegister(insertIndex, peerRegister)
 
                 addInstructionsAtControlFlowLabel(
                     insertIndex,
                     """
                         invoke-static { }, $EXTENSION_CLASS->enableSwipeToDismissMiniplayer()Z
-                        move-result t0
-                        if-nez t0, :dismiss
+                        move-result v$freeRegister
+                        if-nez v$freeRegister, :dismiss
                         invoke-static { v$peerRegister }, $helperMethod
                         return-void
                         :dismiss
@@ -128,17 +131,21 @@ val enableSwipeToDismissMiniplayerPatch = patch(
         )
 
         WatchWhileLayoutRequestPlayerStateFingerprint.let {
-            it.method.addInstructions(
-                0,
-                """
-                    invoke-static/range { p0 .. p1 }, $EXTENSION_CLASS->ignorePlayerStateRequest(${WATCH_WHILE_LAYOUT_INTERFACE}Ljava/lang/Enum;)Z
-                    move-result t0
-                    if-eqz t0, :request
-                    return-void
-                    :request
-                    nop
-                """
-            )
+            it.method.apply {
+                val freeRegister = findFreeRegister(0)
+
+                addInstructionsWithLabels(
+                    0,
+                    """
+                        invoke-static/range { p0 .. p1 }, $EXTENSION_CLASS->ignorePlayerStateRequest(${WATCH_WHILE_LAYOUT_INTERFACE}Ljava/lang/Enum;)Z
+                        move-result v$freeRegister
+                        if-eqz v$freeRegister, :request
+                        return-void
+                        :request
+                        nop
+                    """
+                )
+            }
 
             // The extension requests the miniplayer again when a song is played after dismissing.
             it.classDef.addPatchInterface(WATCH_WHILE_LAYOUT_INTERFACE, "patch_requestPlayerState", it.method)
@@ -173,13 +180,14 @@ val enableSwipeToDismissMiniplayerPatch = patch(
             it.method.apply {
                 val insertIndex = it.instructionMatches.first().index
                 val jumpIndex = it.instructionMatches.last().index + 1
+                val freeRegister = findFreeRegister(insertIndex)
 
                 addInstructionsAtControlFlowLabel(
                     insertIndex,
                     """
                         invoke-static { }, $EXTENSION_CLASS->enableSwipeToDismissMiniplayer()Z
-                        move-result t0
-                        if-nez t0, :skip
+                        move-result v$freeRegister
+                        if-nez v$freeRegister, :skip
                     """, ExternalLabel("skip", getInstruction(jumpIndex))
                 )
             }
@@ -201,7 +209,7 @@ val enableSwipeToDismissMiniplayerPatch = patch(
                 PlayerPageBehaviorInterceptTouchEventFingerprint,
                 PlayerPageBehaviorTouchEventFingerprint
             ).forEach {
-                it.method.addInstructions(
+                it.method.addInstructionsWithLabels(
                     0,
                     """
                         invoke-static { }, $EXTENSION_CLASS->enableSwipeToDismissMiniplayer()Z
@@ -215,7 +223,7 @@ val enableSwipeToDismissMiniplayerPatch = patch(
                 )
             }
         } else {
-            PlayerPageBehaviorFingerprint.method.addInstructions(
+            PlayerPageBehaviorFingerprint.method.addInstructionsWithLabels(
                 0,
                 """
                     invoke-static { }, $EXTENSION_CLASS->enableSwipeToDismissMiniplayer()Z

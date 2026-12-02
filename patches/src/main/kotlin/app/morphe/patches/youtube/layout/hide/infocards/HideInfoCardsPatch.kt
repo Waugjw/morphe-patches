@@ -1,20 +1,11 @@
-/*
- * Copyright 2026 Morphe.
- * https://github.com/MorpheApp/morphe-patches
- *
- * Original hard forked code:
- * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
- *
- * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
- */
-
 package app.morphe.patches.youtube.layout.hide.infocards
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patcher.util.smali.ExternalLabel
 import app.morphe.patches.shared.misc.litho.filter.addLithoFilter
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
@@ -65,12 +56,14 @@ val hideInfoCardsPatch = patch(
             val invokeInterfaceIndex = it.instructionMatches[2].index
 
             it.method.apply {
-                addInstructions(
+                val free = findFreeRegister(invokeInterfaceIndex)
+
+                addInstructionsWithLabels(
                     invokeInterfaceIndex,
                     """
                         invoke-static {}, $EXTENSION_CLASS->hideInfoCardsMethodCall()Z
-                        move-result t0
-                        if-nez t0, :hide_info_cards
+                        move-result v$free
+                        if-nez v$free, :hide_info_cards
                     """,
                     ExternalLabel(
                         "hide_info_cards",

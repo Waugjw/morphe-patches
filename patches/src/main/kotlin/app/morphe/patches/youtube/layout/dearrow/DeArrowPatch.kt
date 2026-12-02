@@ -12,6 +12,7 @@
 package app.morphe.patches.youtube.layout.dearrow
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addPatchInterface
@@ -201,7 +202,7 @@ val deArrowPatch = patch(
         val viewTargetType = GlideViewTargetGetRequestFingerprint.classDef.type
         val viewTargetViewField = GlideViewTargetGetRequestFingerprint.instructionMatches.first().fieldReference
 
-        GlideRequestBuilderIntoFingerprint.method.addInstructions(
+        GlideRequestBuilderIntoFingerprint.method.addInstructionsWithLabels(
             0,
             """
                 const/4 v0, 0x0

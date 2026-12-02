@@ -10,6 +10,7 @@ package app.morphe.patches.reddit.misc.compose
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.addFreeRegisters
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.reddit.layout.glassnav.BottomNavBarFingerprint
 import app.morphe.patches.reddit.misc.extension.sharedExtensionPatch
@@ -78,11 +79,11 @@ internal val composePatch = patch {
             )
         }
 
-        GetEmptyModifierFingerprint.method.addInstructions(
+        GetEmptyModifierFingerprint.method.addFreeRegisters(1).first.addInstructions(
             0,
             """
-                sget-object t0, ${ModifierCompanionFingerprint.instructionMatches[0].fieldReference}
-                return-object t0
+                sget-object v0, ${ModifierCompanionFingerprint.instructionMatches[0].fieldReference}
+                return-object v0
             """
         )
 
@@ -90,12 +91,12 @@ internal val composePatch = patch {
             // Each RowScope and ColumnScope implementation creates the same weight element.
             val weightInit = WeightElementFingerprint.matchAll().first().instructionMatches[1].methodReference
 
-            NewWeightModifierFingerprint.method.addInstructions(
+            NewWeightModifierFingerprint.method.addFreeRegisters(1).first.addInstructions(
                 0,
                 """
-                    new-instance t0, ${weightInit.definingClass}
-                    invoke-direct { t0, p0, p1 }, $weightInit
-                    return-object t0
+                    new-instance v0, ${weightInit.definingClass}
+                    invoke-direct { v0, p0, p1 }, $weightInit
+                    return-object v0
                 """
             )
 
@@ -127,12 +128,12 @@ internal val composePatch = patch {
 
         // Used by 2026.47.0+ code only. 2026.24.0 has no matching mutableStateOf.
         if (is_2026_47_0_or_greater) {
-            NewMutableStateFingerprint.method.addInstructions(
+            NewMutableStateFingerprint.method.addFreeRegisters(1).first.addInstructions(
                 0,
                 """
                     invoke-static { p0 }, ${MutableStateOfFingerprint.method}
-                    move-result-object t0
-                    return-object t0
+                    move-result-object v0
+                    return-object v0
                 """
             )
 

@@ -14,12 +14,12 @@ import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.util.getMutableMethod
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patches.music.misc.mediasession.addSetMetadataWithSessionHook
 import app.morphe.patches.music.misc.mediasession.mediaSessionHookPatch
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
@@ -82,7 +82,7 @@ val enableAudioVideoSwitchPatch = patch(
                 it.instructionMatches.first().getMethodCalled()
             )
 
-            it.method.addInstructions(
+            it.method.addInstructionsWithLabels(
                 0,
                 """
                     invoke-static { p0 }, $EXTENSION_CLASS->onSwitchClicked(Ljava/lang/Object;)Z
@@ -96,7 +96,7 @@ val enableAudioVideoSwitchPatch = patch(
         }
 
         // Tracks the app has no other version for.
-        AudioVideoUnavailableFingerprint.method.addInstructions(
+        AudioVideoUnavailableFingerprint.method.addInstructionsWithLabels(
             0,
             """
                 invoke-static { p0 }, $EXTENSION_CLASS->onSwitchUnavailable(Ljava/lang/Object;)Z
@@ -138,7 +138,7 @@ val enableAudioVideoSwitchPatch = patch(
                 if (code.instructions.count { it.opcode == Opcode.IGET_BOOLEAN } != 1) return@apply
                 val field = getInstruction<TwoRegisterInstruction>(index)
                 if (field.registerB != code.registerCount - 2 || field.registerA == field.registerB) return@apply
-                addInstructions(index + 1, """
+                addInstructionsWithLabels(index + 1, """
                     invoke-static {v${field.registerA}}, $EXTENSION_CLASS->availableAppearance(Z)Z
                     move-result v${field.registerA}
                 """)

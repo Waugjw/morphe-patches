@@ -9,7 +9,9 @@
 package app.morphe.patches.music.misc.gms
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
+import app.morphe.patcher.util.findFreeRegister
 import app.morphe.patcher.util.returnEarly
 import app.morphe.patches.music.misc.playservice.is_9_30_or_greater
 import app.morphe.util.insertLiteralOverride
@@ -95,13 +97,14 @@ internal fun skipQueueRestorationWhileCasting() {
             // Skip inside the run-once guard, so the skipped restoration counts as having run
             // and does not come back after the cast ends.
             val index = it.instructionMatches.last().index + 1
+            val register = findFreeRegister(index)
 
-            addInstructions(
+            addInstructionsWithLabels(
                 index,
                 """
                     invoke-static { }, $EXTENSION_CLASS->skipQueueRestoration()Z
-                    move-result t0
-                    if-eqz t0, :restore
+                    move-result v$register
+                    if-eqz v$register, :restore
                     return-void
                     :restore
                     nop

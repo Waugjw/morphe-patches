@@ -12,6 +12,7 @@ package app.morphe.patches.music.ad
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.methodCall
@@ -77,7 +78,7 @@ val hideAdsPatch = patch(
             )
         }
 
-        MembershipSettingsFingerprint.method.addInstructions(
+        MembershipSettingsFingerprint.method.addInstructionsWithLabels(
             0,
             """
                 invoke-static { }, $EXTENSION_CLASS->hideGetPremiumLabel()Z

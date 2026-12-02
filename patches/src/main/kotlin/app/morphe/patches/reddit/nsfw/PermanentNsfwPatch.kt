@@ -9,6 +9,7 @@ package app.morphe.patches.reddit.nsfw
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.cloneParameters
@@ -46,7 +47,7 @@ private const val PREFERENCE_STATE_DISABLED =
  * Returns early from the method if NSFW content is permanently disabled.
  */
 private fun MutableMethod.addPermanentlyDisabledReturn(index: Int, register: Int, returnInstructions: String) {
-    addInstructions(
+    addInstructionsWithLabels(
         index,
         """
             invoke-static {}, $EXTENSION_CLASS->isEnabled()Z
@@ -257,7 +258,7 @@ val permanentNsfwPatch = patch(
                 val index = it.instructionMatches.last().index
                 val register = findFreeRegister(index)
 
-                addInstructions(
+                addInstructionsWithLabels(
                     index,
                     """
                         invoke-static {}, $EXTENSION_CLASS->isEnabled()Z
@@ -284,7 +285,7 @@ val permanentNsfwPatch = patch(
             method.apply {
                 val register = findFreeRegister(index)
 
-                addInstructions(
+                addInstructionsWithLabels(
                     index,
                     """
                         invoke-static {}, $EXTENSION_CLASS->isEnabled()Z
@@ -310,7 +311,7 @@ val permanentNsfwPatch = patch(
         SearchBannerViewStateConstructorFingerprint.let {
             it.method.apply {
                 // All parameters are saved to fields at this point, so p1 and p2 are free.
-                addInstructions(
+                addInstructionsWithLabels(
                     it.instructionMatches.last().index,
                     """
                         invoke-static {}, $EXTENSION_CLASS->isEnabled()Z
@@ -358,7 +359,7 @@ val permanentNsfwPatch = patch(
                 null,
                 MutableMethodImplementation(3)
             ).toMutable().apply {
-                addInstructions(
+                addInstructionsWithLabels(
                     0,
                     """
                         instance-of v0, p0, $dropdownType
@@ -395,7 +396,7 @@ val permanentNsfwPatch = patch(
             it.method.apply {
                 val register = findFreeRegister(0)
 
-                addInstructions(
+                addInstructionsWithLabels(
                     0,
                     """
                         invoke-static {}, $EXTENSION_CLASS->isEnabled()Z
@@ -421,7 +422,7 @@ val permanentNsfwPatch = patch(
         SetUpSubredditFingerprint.instructionMatches.first().getMethodCalled().apply {
             val register = findFreeRegister(0)
 
-            addInstructions(
+            addInstructionsWithLabels(
                 0,
                 """
                     invoke-static/range { p1 .. p1 }, $EXTENSION_CLASS->skipRecentSubreddit(Lcom/reddit/domain/model/Subreddit;)Z
