@@ -14,6 +14,7 @@ import com.google.protobuf.WireFormat;
 import app.morphe.extension.shared.Logger;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -38,6 +39,9 @@ final class PlaylistTagsProto {
     // Command extensions. Same numbers as AndroidAutoBrowseResponseParser.
     private static final int BROWSE_ENDPOINT = 48_687_626;
     private static final int BROWSE_ID = 2;
+    private static final int WATCH_ENDPOINT = 48_687_757;
+    private static final int PLAYLIST_EDIT_ENDPOINT = 60_666_189;
+    private static final int REMOVE_VIDEO = 2;
     private static final int WATCH_PLAYLIST_ENDPOINT = 52_666_186;
     private static final int WATCH_PLAYLIST_ID = 1;
 
@@ -137,13 +141,22 @@ final class PlaylistTagsProto {
     record Entry(String playlist, String occurrence, String video) {}
 
     static Entry entry(byte[] data) {
+        return entry(data, false);
+    }
+
+    // The menu's watch actions may omit the occurrence. Its exact removal action carries it.
+    static Entry menuEntry(byte[] data) {
+        return entry(data, true);
+    }
+
+    private static Entry entry(byte[] data, boolean readRemoval) {
         if (data == null || data.length > 512 * 1024) return null;
         Set<Entry> entries = new LinkedHashSet<>();
-        scanEntries(data, 0, data.length, 0, entries);
+        scanEntries(data, 0, data.length, 0, entries, readRemoval);
         return entries.size() == 1 ? entries.iterator().next() : null;
     }
 
-    private static void scanEntries(byte[] data, int start, int end, int depth, Set<Entry> entries) {
+    private static void scanEntries(byte[] data, int start, int end, int depth, Set<Entry> entries, boolean readRemoval) {
         if (depth > MAX_SCAN_DEPTH || entries.size() > 1) return;
         WireReader reader = new WireReader(data, start, end);
         while (reader.position < end) {
@@ -157,14 +170,29 @@ final class PlaylistTagsProto {
             int from = reader.readLengthDelimited();
             if (from < 0) return;
             int to = reader.position;
-            if ((key >>> 3) == 48687757) {
+            if ((key >>> 3) == WATCH_ENDPOINT) {
                 String video = readStringField(data, from, to, 1);
                 String playlist = readStringField(data, from, to, 2);
                 String occurrence = readStringField(data, from, to, 13);
                 if (video != null && video.matches("[A-Za-z0-9_-]{11}") && playlist != null
                         && !playlist.isEmpty() && occurrence != null && !occurrence.isEmpty())
                     entries.add(new Entry(playlist, occurrence, video));
-            } else scanEntries(data, from, to, depth + 1, entries);
+            } else if (readRemoval && (key >>> 3) == PLAYLIST_EDIT_ENDPOINT) {
+                try {
+                    var edit = new ProtoMessage(Arrays.copyOfRange(data, from, to));
+                    var actions = edit.repeatedMessageField(2);
+                    if (actions.size() != 1) continue;
+                    var action = actions.get(0);
+                    if (action.varintField(6) != REMOVE_VIDEO) continue;
+                    String playlist = edit.stringField(1);
+                    String occurrence = action.stringField(3);
+                    String video = action.stringField(17);
+                    if (isPlaylistId(playlist) && !occurrence.isEmpty() && video.matches("[A-Za-z0-9_-]{11}"))
+                        entries.add(new Entry(playlist, occurrence, video));
+                } catch (IllegalArgumentException malformed) {
+                    // A malformed edit cannot provide an identity.
+                }
+            } else scanEntries(data, from, to, depth + 1, entries, readRemoval);
         }
     }
 

@@ -45,7 +45,7 @@ public final class PlaylistReplacement {
 
     public static void menu(Dialog dialog, Object payload) {
         if (dialog == null || !enabled()) return;
-        PlaylistTagsProto.Entry entry = PlaylistTagsProto.entry(PlaylistTagsPatch.serialize(payload));
+        PlaylistTagsProto.Entry entry = PlaylistTagsProto.menuEntry(PlaylistTagsPatch.serialize(payload));
         if (entry == null) return;
         View list = dialog.findViewById(ResourceUtils.getIdIdentifier("bottom_sheet_list"));
         if (list == null || !(list.getParent() instanceof ViewGroup container)) return;
