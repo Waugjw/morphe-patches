@@ -48,25 +48,13 @@ jobs:
             fi
           done
           echo "1fe8d535ae445265c7250ed76a24c340e1dc89f2ab5d265f755800fe23ad334e  $RUNNER_TEMP/ytm.apk" | sha256sum -c
-          curl -fLsS --retry 2 'https://github.com/MorpheApp/morphe-desktop/releases/download/v2.6.0/morphe-desktop-2.6.0-all.jar' -o "$RUNNER_TEMP/morphe.jar"
+          curl -fLsS --retry 2 'https://github.com/MorpheApp/morphe-desktop/releases/download/v2.5.0/morphe-desktop-2.5.0-all.jar' -o "$RUNNER_TEMP/morphe.jar"
           mpp=$(find patches/build/libs -name '*.mpp' -print -quit)
           test -f "$mpp"
           java -jar "$RUNNER_TEMP/morphe.jar" patch --exclusive --unsigned -p "$mpp" -e "Manual song replacement" -o "$RUNNER_TEMP/ytm-patched.apk" -r "$RUNNER_TEMP/patch-result.json" "$RUNNER_TEMP/ytm.apk"
           java -jar "$RUNNER_TEMP/morphe.jar" patch --validate --exclusive --unsigned -p "$mpp" -e "Manual song replacement" -o "$RUNNER_TEMP/ytm-validated.apk" "$RUNNER_TEMP/ytm.apk"
           java -jar "$RUNNER_TEMP/morphe.jar" patch --unsigned -p "$mpp" -e "Manual song replacement" -o "$RUNNER_TEMP/ytm-default.apk" "$RUNNER_TEMP/ytm.apk"
 
-
-      - name: Apply Manual Song Replacement to YTM 9.15.51
-        run: |
-          for host in d.apkpure.net d.apkpure.com; do
-            if curl -fLsS --max-time 60 "https://$host/b/APK/com.google.android.apps.youtube.music?versionCode=91551240&nc=arm64-v8a&sv=26" -o "$RUNNER_TEMP/ytm-915.apk" &&
-              echo "a003ac2e673c2979b2268e5acfbfd74f88b93c4b75af5c7d604b3c7fb92768a4  $RUNNER_TEMP/ytm-915.apk" | sha256sum -c; then
-              break
-            fi
-          done
-          echo "a003ac2e673c2979b2268e5acfbfd74f88b93c4b75af5c7d604b3c7fb92768a4  $RUNNER_TEMP/ytm-915.apk" | sha256sum -c
-          mpp=$(find patches/build/libs -name '*.mpp' -print -quit)
-          java -jar "$RUNNER_TEMP/morphe.jar" patch --unsigned -p "$mpp" -e "Manual song replacement" -o "$RUNNER_TEMP/ytm-915-patched.apk" "$RUNNER_TEMP/ytm-915.apk"
 
       - name: Upload artifacts
         if: always()
