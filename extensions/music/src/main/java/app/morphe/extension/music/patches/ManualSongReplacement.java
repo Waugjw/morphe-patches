@@ -1,0 +1,173 @@
+package app.morphe.extension.music.patches;
+
+import android.content.Context;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Callable;
+import java.util.function.BooleanSupplier;
+import org.json.JSONObject;
+import app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.QueueAccess;
+import app.morphe.extension.music.patches.jam.QueueCommand;
+import app.morphe.extension.music.shared.VideoInformation;
+import app.morphe.extension.music.shared.WebRequests;
+
+import static app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.*;
+
+final class ManualSongReplacement {
+    // Access only under AutoSongVersionPatch.queueEditLock. Native row identity scopes choices to this queue.
+    private record Choice(WeakReference<Object> row, String original) {}
+    private static final ArrayList<Choice> originals = new ArrayList<>();
+    private static final IdentityHashMap<Object, Object> pending = new IdentityHashMap<>();
+    private static WeakReference<Object> lane = new WeakReference<>(null);
+
+    private static String lookup(Object row) {
+        for (Choice choice : originals) if (choice.row.get() == row) return choice.original;
+        return null;
+    }
+
+    static String original(QueueAccess queue, Object row) {
+        synchronized (AutoSongVersionPatch.queueEditLock) {
+            return queue.patch_atvPrimaryLane() == lane.get() ? lookup(row) : null;
+        }
+    }
+
+    static boolean protectedAt(QueueAccess queue, int index) {
+        if (!PlaylistReplacement.enabled()) return false;
+        if (PlaylistReplacement.mapped(queue, index)) return true;
+        if (originals.isEmpty() && pending.isEmpty()) return false;
+        Object[] rows = queue.patch_atvItems();
+        return index >= 0 && index < rows.length && (pending.containsKey(rows[index])
+                || queue.patch_atvPrimaryLane() == lane.get() && lookup(rows[index]) != null);
+    }
+
+    private static <T> T read(Executor executor, Callable<T> action) throws Exception {
+        FutureTask<T> task = new FutureTask<>(action);
+        executor.execute(task);
+        try {
+            return task.get(5, TimeUnit.SECONDS);
+        } finally {
+            task.cancel(false);
+        }
+    }
+
+    static String replace(Context context, QueueAccess queue, Object selected, String target, BooleanSupplier stillSelected) throws Exception {
+        Object scope = queue.patch_atvPrimaryLane();
+        String sourceId = queue.patch_atvVideoId(selected);
+        if (sourceId.equals(target)) return "Already selected";
+        Object ticket = new Object();
+        synchronized (AutoSongVersionPatch.queueEditLock) {
+            pending.put(selected, ticket);
+        }
+        try {
+            JSONObject response = WebRequests.requestWebRemix(INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY,
+                    new JSONObject().put("videoId", target));
+            JSONObject status = response.optJSONObject("playabilityStatus");
+            JSONObject details = response.optJSONObject("videoDetails");
+            if (status == null || !"OK".equals(status.optString("status")) || details == null
+                    || !target.equals(details.optString("videoId"))) return "Target playback could not be verified";
+            synchronized (AutoSongVersionPatch.queueEditLock) {
+                if (!stillSelected.getAsBoolean() || pending.get(selected) != ticket) return "A newer selection is pending";
+                return replaceVerified(context, queue, scope, selected, sourceId, target, stillSelected);
+            }
+        } finally {
+            synchronized (AutoSongVersionPatch.queueEditLock) {
+                pending.remove(selected, ticket);
+            }
+        }
+    }
+
+    static String replaceVerified(Context context, QueueAccess queue, Object scope, Object selected,
+                                  String sourceId, String target, BooleanSupplier stillSelected) throws Exception {
+        AutoSongVersionPatch.listenToQueue(queue);
+        synchronized (AutoSongVersionPatch.queueEditLock) {
+            if (!stillSelected.getAsBoolean() || !sameQueue(queue, scope)) return "Queue selection changed";
+            Executor executor = queue.patch_atvExecutor();
+            Object owner = queue.patch_atvPrimaryLane();
+            Object[] before = queue.patch_atvItems();
+            int current = queue.patch_atvCurrentIndex();
+            int position = ManualQueue.index(before, selected);
+            if (current < 0 || position < current) return "Queue selection changed";
+            int next = current + 1;
+            byte[] command = QueueCommand.encode(target, true);
+            boolean sent = read(executor, () -> {
+                if (!stillSelected.getAsBoolean() || !sameQueue(queue, owner) || current != queue.patch_atvCurrentIndex()
+                        || !sameRows(before, queue.patch_atvItems())) return false;
+                queue.patch_atvEnqueue(command);
+                return true;
+            });
+            if (!sent) return "Queue selection changed";
+            Object[] added = new Object[1];
+            if (!await(() -> {
+                Object[] rows = queue.patch_atvItems();
+                if (!ManualQueue.inserted(before, rows, next) || !target.equals(queue.patch_atvVideoId(rows[next]))) return false;
+                added[0] = rows[next];
+                return true;
+            }, 4000)) return "Native insertion could not be confirmed";
+            Object inserted = added[0];
+            boolean committed = false;
+            try {
+                boolean prepared = read(executor, () -> {
+                    Object[] rows = queue.patch_atvItems();
+                    if (!stillSelected.getAsBoolean() || !sameQueue(queue, owner) || queue.patch_atvCurrentIndex() != current
+                            || !ManualQueue.inserted(before, rows, next) || rows[next] != inserted) return false;
+                    if (position == current) dispatchMediaKeyEvent(context);
+                    else if (next != position) queue.patch_atvMove(next, position);
+                    return true;
+                });
+                if (!prepared) return "Queue selection changed";
+                if (position == current) {
+                    long[] lastTime = {-1};
+                    if (!await(() -> {
+                        if (queue.patch_atvCurrentIndex() != next || !target.equals(VideoInformation.getVideoId())) return false;
+                        long time = VideoInformation.getVideoTime();
+                        boolean advanced = lastTime[0] >= 0 && time > lastTime[0];
+                        lastTime[0] = time;
+                        return advanced;
+                    }, 5000)) return "Playback was not confirmed";
+                }
+                int insertedAt = position == current ? next : position;
+                if (!await(() -> ManualQueue.index(queue.patch_atvItems(), inserted) == insertedAt, 1500))
+                    return "Queue move was not confirmed";
+                committed = read(executor, () -> {
+                    Object[] rows = queue.patch_atvItems();
+                    if (!stillSelected.getAsBoolean() || !sameQueue(queue, owner) || !ManualQueue.inserted(before, rows, insertedAt)
+                            || rows[insertedAt] != inserted || queue.patch_atvCurrentIndex() != (position == current ? next : current))
+                        return false;
+                    queue.patch_atvRemove(selected);
+                    return true;
+                });
+                if (!committed) return "Queue selection changed";
+                if (lane.get() != owner) {
+                    originals.clear();
+                    lane = new WeakReference<>(owner);
+                }
+                String first = lookup(selected);
+                originals.removeIf(choice -> choice.row.get() == null || choice.row.get() == selected);
+                originals.add(new Choice(new WeakReference<>(inserted), first == null ? sourceId : first));
+                if (!await(() -> ManualQueue.replaced(before, queue.patch_atvItems(), position, inserted), 1500))
+                    return "Queue removal could not be confirmed";
+                return "Song replaced";
+            } finally {
+                if (!committed) read(executor, () -> {
+                    if (sameQueue(queue, owner) && ManualQueue.index(queue.patch_atvItems(), inserted) >= 0)
+                        queue.patch_atvRemove(inserted);
+                    return null;
+                });
+            }
+        }
+    }
+
+    private static boolean sameQueue(QueueAccess queue, Object owner) {
+        return capturedQueue() == queue && queue.patch_atvLocal() && queue.patch_atvPrimaryLane() == owner;
+    }
+
+    private static boolean sameRows(Object[] left, Object[] right) {
+        if (left.length != right.length) return false;
+        for (int i = 0; i < left.length; i++) if (left[i] != right[i]) return false;
+        return true;
+    }
+}

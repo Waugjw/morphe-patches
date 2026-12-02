@@ -6,6 +6,7 @@ dependencies {
     implementation("io.github.fastfilter.fastfilter_java:fastfilter:1.0.5")
     implementation(libs.annotation)
     testImplementation(libs.junit)
+    testImplementation(libs.protobuf.javalite)
     testImplementation(libs.json)
     testImplementation(libs.kxml2)
     testImplementation(project(":extensions:shared:library"))

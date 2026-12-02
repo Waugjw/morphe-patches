@@ -134,7 +134,40 @@ final class PlaylistTagsProto {
         return null;
     }
 
-    @Nullable
+    record Entry(String playlist, String occurrence, String video) {}
+
+    static Entry entry(byte[] data) {
+        if (data == null || data.length > 512 * 1024) return null;
+        Set<Entry> entries = new LinkedHashSet<>();
+        scanEntries(data, 0, data.length, 0, entries);
+        return entries.size() == 1 ? entries.iterator().next() : null;
+    }
+
+    private static void scanEntries(byte[] data, int start, int end, int depth, Set<Entry> entries) {
+        if (depth > MAX_SCAN_DEPTH || entries.size() > 1) return;
+        WireReader reader = new WireReader(data, start, end);
+        while (reader.position < end) {
+            long key = reader.readTag();
+            if (key < 0) return;
+            int wire = (int) key & 7;
+            if (wire != 2) {
+                if (!reader.skipValue(wire)) return;
+                continue;
+            }
+            int from = reader.readLengthDelimited();
+            if (from < 0) return;
+            int to = reader.position;
+            if ((key >>> 3) == 48687757) {
+                String video = readStringField(data, from, to, 1);
+                String playlist = readStringField(data, from, to, 2);
+                String occurrence = readStringField(data, from, to, 13);
+                if (video != null && video.matches("[A-Za-z0-9_-]{11}") && playlist != null
+                        && !playlist.isEmpty() && occurrence != null && !occurrence.isEmpty())
+                    entries.add(new Entry(playlist, occurrence, video));
+            } else scanEntries(data, from, to, depth + 1, entries);
+        }
+    }
+
     private static String playlistIdFromBrowseId(@Nullable String browseId) {
         if (browseId == null || !browseId.startsWith(PLAYLIST_BROWSE_PREFIX)) return null;
         String id = browseId.substring(PLAYLIST_BROWSE_PREFIX.length());

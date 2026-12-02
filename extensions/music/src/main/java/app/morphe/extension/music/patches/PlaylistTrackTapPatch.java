@@ -117,12 +117,16 @@ public final class PlaylistTrackTapPatch {
             if (command == null) return null;
 
             TapAction action = Settings.PLAYLIST_TRACK_TAP_ACTION.get();
-            if (action == TapAction.DEFAULT) return command;
+            if (action == TapAction.DEFAULT && !PlaylistReplacement.enabled()) return command;
 
             Object watchEndpoint = command.patch_getWatchEndpoint();
             if (watchEndpoint == null) return command;
 
             WatchEndpointFields fields = parseWatchEndpoint(command.patch_serializeWatchEndpoint(watchEndpoint));
+            if (PlaylistReplacement.enabled() && (fields.playlistSetVideoId.isEmpty() || fields.params.isEmpty())) {
+                PlaylistReplacement.begin(action == TapAction.DEFAULT || !isPlaylistTrackTap(fields) ? fields.playlistId : "");
+            }
+            if (action == TapAction.DEFAULT) return command;
             if (!isPlaylistTrackTap(fields)) return command;
 
             if (action == TapAction.PLAY_SINGLE_TRACK) {
