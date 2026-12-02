@@ -54,12 +54,24 @@ public final class PlaylistReplacement {
     }
     static boolean active(Object token) { return token == session && token != null && enabled(); }
 
+    private static final java.util.Set<String> observations = new java.util.HashSet<>();
+    static synchronized void observe(String stage) {
+        if (observations.add(stage))
+            app.morphe.extension.shared.Logger.printInfo(() -> "Manual song replacement diagnostic: " + stage);
+    }
+
     public static void menu(Dialog dialog, Object payload) {
         if (dialog == null || !enabled()) return;
-        PlaylistTagsProto.Entry entry = PlaylistDisplay.menuEntry(PlaylistTagsPatch.serialize(payload));
+        byte[] bytes = PlaylistTagsPatch.serialize(payload);
+        PlaylistTagsProto.Entry entry = PlaylistDisplay.menuEntry(bytes);
+        observe(bytes == null ? "menu payload unavailable" : entry == null
+                ? "menu without verified occurrence" : "menu identity verified");
         if (entry == null) return;
         View list = dialog.findViewById(ResourceUtils.getIdIdentifier("bottom_sheet_list"));
-        if (list == null || !(list.getParent() instanceof ViewGroup container)) return;
+        if (list == null || !(list.getParent() instanceof ViewGroup container)) {
+            observe("menu list or container missing");
+            return;
+        }
         String tag = "morphe_replace_song_action";
         View old = container.findViewWithTag(tag);
         if (old != null) container.removeView(old);
@@ -117,13 +129,28 @@ public final class PlaylistReplacement {
                     return;
                 }
                 ignore.setEnabled(false);
+                boolean playing = PlaylistDisplay.playingTarget(id) != null;
                 Utils.runOnBackgroundThread(() -> {
-                    boolean playable = PlaylistDisplay.verify(id) != null;
+                    boolean playable = playing || PlaylistDisplay.verify(id, false) != null;
                     Utils.runOnMainThread(() -> {
                         if (!enabled() || revision != editRevision.get() || !editor.isShowing()) return;
                         if (!playable) {
                             input.setError(str("morphe_music_replace_song_unavailable"));
                             ignore.setEnabled(true);
+                            new AlertDialog.Builder(context)
+                                    .setMessage(str("morphe_music_replace_song_preview"))
+                                    .setNegativeButton(android.R.string.cancel, null)
+                                    .setPositiveButton(android.R.string.ok, (prompt, which) -> {
+                                        var intent = new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                                android.net.Uri.parse("https://music.youtube.com/watch?v=" + id))
+                                                .setPackage(context.getPackageName());
+                                        try {
+                                            context.startActivity(intent);
+                                            editor.dismiss();
+                                        } catch (android.content.ActivityNotFoundException ex) {
+                                            observe("native watch intent unavailable");
+                                        }
+                                    }).show();
                             return;
                         }
                         mappings.put(entry, id);

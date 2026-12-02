@@ -36,10 +36,16 @@ public final class PlaylistDisplay {
         if (payload == null || payload.length > 512 * 1024) return nativeEntry;
         try {
             var token = new ProtoMessage(payload).stringField(MENU_OCCURRENCE);
-            if (token.isEmpty()) return nativeEntry;
+            if (token.isEmpty()) {
+                PlaylistReplacement.observe("menu row marker absent");
+                return nativeEntry;
+            }
             synchronized (menuEntries) {
                 var entry = menuEntries.get(token);
-                return entry != null && PlaylistTagsProto.menuAgreesWith(payload, entry) ? entry : null;
+                boolean agrees = entry != null && PlaylistTagsProto.menuAgreesWith(payload, entry);
+                PlaylistReplacement.observe(entry == null ? "menu row marker expired" :
+                        agrees ? "menu row marker matched" : "menu row marker conflict");
+                return agrees ? entry : null;
             }
         } catch (IllegalArgumentException malformed) {
             return null;
@@ -67,10 +73,41 @@ public final class PlaylistDisplay {
         }
     }
 
+    // Only accept a local YTM session reporting actual playback of the exact target.
+    static Track playingTarget(String id) {
+        var activity = Utils.getActivity();
+        var controller = activity == null ? null : activity.getMediaController();
+        if (controller == null || !activity.getPackageName().equals(controller.getPackageName())) {
+            PlaylistReplacement.observe("activity media controller unavailable");
+            return null;
+        }
+        var info = controller.getPlaybackInfo();
+        var state = controller.getPlaybackState();
+        var m = controller.getMetadata();
+        if (info == null || info.getPlaybackType() != android.media.session.MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL
+                || state == null || state.getState() != android.media.session.PlaybackState.STATE_PLAYING
+                || m == null || !id.equals(m.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID))
+                || !id.equals(app.morphe.extension.music.shared.VideoInformation.getVideoId())
+                || app.morphe.extension.music.shared.VideoInformation.getVideoTime() <= 0) {
+            PlaylistReplacement.observe("no matching active local playback");
+            return null;
+        }
+        String title = m.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
+        String artist = m.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+        long duration = m.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION);
+        if (title == null || artist == null || duration <= 0) return null;
+        PlaylistReplacement.observe("matched active local playback");
+        return cache(id, new Track(title, artist, "https://i.ytimg.com/vi/" + id + "/default.jpg", duration / 1000));
+    }
+
     static Track verify(String id) {
+        return verify(id, true);
+    }
+
+    static Track verify(String id, boolean useCached) {
         synchronized (PlaylistDisplay.class) {
             Track cached = tracks.get(id);
-            if (cached != null) return cached;
+            if (useCached && cached != null) return cached;
         }
         String firstFailure;
         try {
@@ -81,7 +118,7 @@ public final class PlaylistDisplay {
             // Explicit access and availability restrictions must not be retried as another client.
             if (firstFailure.startsWith("playability:")
                     && !firstFailure.equals("playability:ERROR")) {
-                logFailure("WEB_REMIX " + firstFailure);
+                logFailure("WEB_REMIX " + firstFailure + " (" + reasonCategory(response) + ")");
                 return null;
             }
         } catch (Exception ex) {
@@ -96,6 +133,20 @@ public final class PlaylistDisplay {
             logFailure("WEB_REMIX " + firstFailure + ", ANDROID_MUSIC " + requestFailure(ex));
         }
         return null;
+    }
+
+    // Report only known, non-identifying categories from the English client response.
+    static String reasonCategory(JSONObject response) {
+        JSONObject status = response.optJSONObject("playabilityStatus");
+        String reason = status == null ? "" : status.optString("reason")
+                .toLowerCase(java.util.Locale.ROOT);
+        if (reason.isBlank()) return "no reason supplied";
+        if (reason.contains("not available in your country")) return "country unavailable";
+        if (reason.contains("private video")) return "private video";
+        if (reason.contains("age-restricted")) return "age restricted";
+        if (reason.contains("sign in")) return "sign-in requested";
+        if (reason.contains("not available on this app")) return "unavailable on this app";
+        return "other server reason";
     }
 
     static String failure(JSONObject response, String id) {
@@ -173,6 +224,7 @@ public final class PlaylistDisplay {
 
     private static byte[] elementRow(byte[] row) {
         var entry = PlaylistTagsProto.entry(new ProtoMessage(row).messageField(RESULT_TAP).serializedBytes());
+        PlaylistReplacement.observe(entry == null ? "playlist row missing identity" : "playlist row identity verified");
         if (entry == null) return row;
         byte[] identified = path(row, menu -> markMenu(menu, entry),
                 RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);

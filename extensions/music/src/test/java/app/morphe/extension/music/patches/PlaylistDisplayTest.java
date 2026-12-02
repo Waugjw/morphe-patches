@@ -30,6 +30,17 @@ public class PlaylistDisplayTest {
         assertEquals("playability:LOGIN_REQUIRED", PlaylistDisplay.failure(response, id));
     }
 
+    @Test public void webRefusalKeepsDecisionAndRedactsFreeText() throws Exception {
+        var status = new JSONObject().put("status", "UNPLAYABLE");
+        var response = new JSONObject().put("playabilityStatus", status);
+        assertEquals("no reason supplied", PlaylistDisplay.reasonCategory(response));
+        status.put("reason", "This video is not available on this app.");
+        assertEquals("unavailable on this app", PlaylistDisplay.reasonCategory(response));
+        status.put("reason", "Unrecognized private response detail");
+        assertEquals("other server reason", PlaylistDisplay.reasonCategory(response));
+        assertEquals("playability:UNPLAYABLE", PlaylistDisplay.failure(response, "BQqf7AuZpYM"));
+    }
+
     @Test public void collaboratorMenusKeepSeparateOccurrenceIDs() {
         byte[] menu = new byte[0];
         var first = new PlaylistTagsProto.Entry("PL1", "itemA", "UTOZWO1rGzE");

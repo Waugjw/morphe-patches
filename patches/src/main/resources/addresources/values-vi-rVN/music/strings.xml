@@ -1077,6 +1077,7 @@ Nếu bài hát không hiển thị, hãy bật \"Chia sẻ hoạt động đư�
     <string name="morphe_music_replace_song_link">Đường liên kết YouTube hoặc YouTube Music</string>
     <string name="morphe_music_replace_song_restore">Khôi phục bài gốc</string>
     <string name="morphe_music_replace_song_invalid_link">Đường liên kết YouTube không hợp lệ</string>
+    <string name="morphe_music_replace_song_preview">Phát thử trong YouTube Music? Khi bài đang phát, mở lại Thay bài hát và xác nhận cùng đường liên kết.</string>
     <string name="morphe_music_replace_song_unavailable">Không xác minh được khả năng phát</string>
     <string name="morphe_music_replace_song_saved">Đã lưu bản thay thế cho danh sách phát</string>
 </resources>
