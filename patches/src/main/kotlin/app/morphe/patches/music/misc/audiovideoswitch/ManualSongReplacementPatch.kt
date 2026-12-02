@@ -8,7 +8,10 @@ import app.morphe.patches.music.misc.proto.elementProtoParserHookPatch
 import app.morphe.patches.shared.misc.proto.hookElement
 import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
 import app.morphe.patches.music.interaction.playlisttracktap.playlistTrackTapPatch
-import app.morphe.patches.music.interaction.jam.resolveJamQueueAbi
+import app.morphe.patches.music.interaction.jam.concreteImplementationsOf
+import app.morphe.patches.music.interaction.jam.queueItemConstructorFingerprint
+import app.morphe.patcher.patch.classDefBy
+import com.android.tools.smali.dexlib2.AccessFlags
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.music.layout.playlisttags.MenuBottomSheetItemsFingerprint
@@ -32,12 +35,23 @@ val manualSongReplacementPatch = patch(
             NonInteractivePreference("morphe_music_clear_replacements", titleKey = null, summaryKey = null,
                 tag = "app.morphe.extension.music.patches.ClearPlaylistMappingsPreference", selectable = true),
         )
-        val item = resolveJamQueueAbi().item
-        val proto = item.itemProto.type
-        item.implementations.forEach { impl ->
-            val row = mutableClassDefBy(impl.type)
-            val field = row.fields.singleOrNull { it.type == proto && it.accessFlags and 8 == 0 } ?: return@forEach
-            row.addPatchInterface(
+        // Jam may have wrapped enqueue by this point. P3 only needs the native row message.
+        val queue = audioVideoQueueAbi
+        val implementations = concreteImplementationsOf(queue.itemType)
+        val constructor = queueItemConstructorFingerprint(
+            implementations.map { it.type }.toSet(),
+            classDefBy(queue.managerType).fields.map { it.type }.toSet(),
+        ).originalMethod
+        val proto = constructor.parameterTypes[1].toString()
+        val payloads = implementations.mapNotNull { impl ->
+            val field = impl.fields.singleOrNull { it.type == proto && !AccessFlags.STATIC.isSet(it.accessFlags) }
+            field?.let { impl.type to it }
+        }
+        require(payloads.any { (type, _) -> type == constructor.definingClass }) {
+            "Missing or ambiguous native playlist payload on ${constructor.definingClass}"
+        }
+        payloads.forEach { (type, field) ->
+            mutableClassDefBy(type).addPatchInterface(
                 "Lapp/morphe/extension/music/patches/PlaylistReplacement\$Row;",
                 "patch_playlistPayload",
                 "iget-object v0, p0, $field\nreturn-object v0",

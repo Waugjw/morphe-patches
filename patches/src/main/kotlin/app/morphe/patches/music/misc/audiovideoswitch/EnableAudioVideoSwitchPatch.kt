@@ -34,6 +34,9 @@ private const val SWITCH_ACCESS =
 internal const val AUTO_SONG_VERSION_CLASS =
     "Lapp/morphe/extension/music/patches/AutoSongVersionPatch;"
 
+internal lateinit var audioVideoQueueAbi: AudioVideoQueueAbi
+    private set
+
 val enableAudioVideoSwitchPatch = patch(
     name = "Enable audio/video switch",
     description = "Adds an option to switch between the song and the music video of a track without YouTube Music Premium, " +
@@ -91,7 +94,8 @@ val enableAudioVideoSwitchPatch = patch(
             """
         )
 
-        installAudioVideoSwitchQueue(resolveAudioVideoQueue())
+        audioVideoQueueAbi = resolveAudioVideoQueue()
+        installAudioVideoSwitchQueue(audioVideoQueueAbi)
 
         addPlayerResponseMethodHook(
             Hook.VideoIdAndPlaylistId(
