@@ -10,6 +10,7 @@ import android.widget.LinearLayout;
 import android.view.Gravity;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.shared.ui.CustomDialog;
 import static app.morphe.extension.shared.StringRef.str;
 import android.widget.EditText;
 import android.widget.Toast;
@@ -89,7 +90,7 @@ public final class PlaylistReplacement {
             if (!enabled()) return;
             long revision = editRevision.incrementAndGet();
             dialog.dismiss();
-            EditText input = new EditText(context);
+            EditText input = CustomDialog.createEditText(context);
             input.setSingleLine();
             input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
             input.setHint(str("morphe_music_replace_song_link"));
@@ -117,13 +118,7 @@ public final class PlaylistReplacement {
                 }
                 ignore.setEnabled(false);
                 Utils.runOnBackgroundThread(() -> {
-                    PlaylistDisplay.Track verified;
-                    try {
-                        verified = PlaylistDisplay.verify(id);
-                    } catch (Exception unavailable) {
-                        verified = null;
-                    }
-                    boolean playable = verified != null;
+                    boolean playable = PlaylistDisplay.verify(id) != null;
                     Utils.runOnMainThread(() -> {
                         if (!enabled() || revision != editRevision.get() || !editor.isShowing()) return;
                         if (!playable) {
@@ -132,6 +127,7 @@ public final class PlaylistReplacement {
                             return;
                         }
                         mappings.put(entry, id);
+                        queueChanged();
                         editor.dismiss();
                         Toast.makeText(context, str("morphe_music_replace_song_saved"), Toast.LENGTH_SHORT).show();
                     });
@@ -180,14 +176,13 @@ public final class PlaylistReplacement {
         if (current < 0 || current >= rows.length) return;
         for (int i = current; i < rows.length && active(selected); i++) {
             Object row = rows[i];
-            if (!(row instanceof Row r) || selected.attempted.containsKey(row)) continue;
+            if (!(row instanceof Row r)) continue;
             var key = PlaylistTagsProto.entry(PlaylistTagsPatch.serialize(r.patch_playlistPayload()));
             if (key == null || !selected.playlist.equals(key.playlist())
                     || !key.video().equals(queue.patch_atvVideoId(row))) continue;
             String id;
             synchronized (mappings) { id = mappings.get(key); }
-            if (id == null) continue;
-            selected.attempted.put(row, id);
+            if (id == null || id.equals(selected.attempted.put(row, id))) continue;
             try {
                 ManualSongReplacement.replace(Utils.getContext(), queue, row, id, () -> {
                     synchronized (mappings) {

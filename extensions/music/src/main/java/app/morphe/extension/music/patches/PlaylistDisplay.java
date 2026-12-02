@@ -12,6 +12,9 @@ import java.util.function.UnaryOperator;
 import java.util.LinkedHashMap;
 import java.util.UUID;
 import org.json.JSONObject;
+import org.json.JSONArray;
+import java.net.SocketTimeoutException;
+import app.morphe.extension.shared.Logger;
 import app.morphe.extension.music.shared.WebRequests;
 import app.morphe.extension.shared.Utils;
 
@@ -64,30 +67,96 @@ public final class PlaylistDisplay {
         }
     }
 
-    static Track verify(String id) throws Exception {
+    static Track verify(String id) {
         synchronized (PlaylistDisplay.class) {
             Track cached = tracks.get(id);
             if (cached != null) return cached;
         }
-        JSONObject response = WebRequests.requestWebRemix(INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY,
-                new JSONObject().put("videoId", id));
-        if (!"OK".equals(response.getJSONObject("playabilityStatus").optString("status"))) return null;
-        JSONObject details = response.getJSONObject("videoDetails");
-        if (!id.equals(details.getString("videoId"))) return null;
-        var thumbnails = details.getJSONObject("thumbnail").getJSONArray("thumbnails");
-        var track = new Track(details.getString("title"), details.getString("author"),
-                thumbnails.getJSONObject(thumbnails.length() - 1).getString("url"), details.getLong("lengthSeconds"));
-        if (track.title.isBlank() || track.seconds < 0 || !track.artwork.startsWith("https://")) return null;
-        synchronized (PlaylistDisplay.class) { tracks.put(id, track); }
+        String firstFailure;
+        try {
+            JSONObject response = WebRequests.requestWebRemix(INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY,
+                    new JSONObject().put("videoId", id));
+            firstFailure = failure(response, id);
+            if (firstFailure == null) return cache(id, metadata(response, id));
+            // Explicit access and availability restrictions must not be retried as another client.
+            if (firstFailure.startsWith("playability:")
+                    && !firstFailure.equals("playability:ERROR")) {
+                logFailure("WEB_REMIX " + firstFailure);
+                return null;
+            }
+        } catch (Exception ex) {
+            firstFailure = requestFailure(ex);
+        }
+        try {
+            JSONObject response = requestAndroidMusicPlayer(id);
+            String failure = failure(response, id);
+            if (failure == null) return cache(id, metadata(response, id));
+            logFailure("WEB_REMIX " + firstFailure + ", ANDROID_MUSIC " + failure);
+        } catch (Exception ex) {
+            logFailure("WEB_REMIX " + firstFailure + ", ANDROID_MUSIC " + requestFailure(ex));
+        }
+        return null;
+    }
+
+    static String failure(JSONObject response, String id) {
+        JSONObject status = response.optJSONObject("playabilityStatus");
+        if (status == null || status.optString("status").isEmpty()) return "missing playability status";
+        String value = status.optString("status");
+        if (!"OK".equals(value)) return "playability:" + (value.matches("[A-Z_]{1,40}") ? value : "UNKNOWN");
+        JSONObject details = response.optJSONObject("videoDetails");
+        if (details == null || !id.equals(details.optString("videoId"))) return "missing or mismatched Video ID";
+        return null;
+    }
+
+    static Track metadata(JSONObject response, String id) {
+        JSONObject details = response.optJSONObject("videoDetails");
+        if (details == null) return null;
+        JSONObject thumbnail = details.optJSONObject("thumbnail");
+        JSONArray images = thumbnail == null ? null : thumbnail.optJSONArray("thumbnails");
+        String artwork = "";
+        for (int i = images == null ? -1 : images.length() - 1; i >= 0; i--) {
+            JSONObject image = images.optJSONObject(i);
+            String url = image == null ? "" : image.optString("url");
+            if (url.startsWith("https://")) {
+                artwork = url;
+                break;
+            }
+        }
+        if (artwork.isEmpty()) artwork = "https://i.ytimg.com/vi/" + id + "/default.jpg";
+        return new Track(details.optString("title"), details.optString("author"), artwork,
+                details.optLong("lengthSeconds", -1));
+    }
+
+    private static synchronized Track cache(String id, Track track) {
+        if (track == null || track.title.isBlank() || track.artist.isBlank() || track.seconds < 0) {
+            logFailure("playable target has incomplete title, artist or duration");
+            return null;
+        }
+        tracks.put(id, track);
         return track;
+    }
+
+    private static String requestFailure(Exception ex) {
+        if (ex instanceof SocketTimeoutException) return "timeout";
+        String message = ex.getMessage();
+        if (message != null && message.matches("Request failed with status: [0-9]{3}")) return message;
+        return "request or response failed (" + ex.getClass().getSimpleName() + ")";
+    }
+
+    private static String lastFailure;
+    private static long lastFailureTime;
+    private static synchronized void logFailure(String reason) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (reason.equals(lastFailure) && now - lastFailureTime < 30_000) return;
+        lastFailure = reason;
+        lastFailureTime = now;
+        Logger.printInfo(() -> "Manual song replacement verification: " + reason);
     }
 
     static synchronized void prepare(String id) {
         if (!PlaylistReplacement.enabled() || tracks.containsKey(id) || !requested.add(id)) return;
         Utils.runOnBackgroundThread(() -> {
-            try {
-                if (PlaylistReplacement.enabled()) verify(id);
-            } catch (Exception ignored) { /* Render the native source when metadata is unavailable. */ }
+            if (PlaylistReplacement.enabled()) verify(id);
         });
     }
 
@@ -95,25 +164,32 @@ public final class PlaylistDisplay {
     public static byte[] element(byte[] bytes) {
         if (bytes == null || bytes.length > 512 * 1024 || !PlaylistReplacement.enabled()) return bytes;
         try {
-            return path(bytes, row -> {
-                var entry = PlaylistTagsProto.entry(new ProtoMessage(row).messageField(RESULT_TAP).serializedBytes());
-                if (entry == null) return row;
-                byte[] identified = path(row, menu -> markMenu(menu, entry),
-                        RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
-                String id = PlaylistReplacement.mappings.get(entry);
-                if (id == null) return identified;
-                prepare(id);
-                Track track;
-                synchronized (PlaylistDisplay.class) { track = tracks.get(id); }
-                if (track == null) return identified;
-                byte[] result = replaceQueueActions(render(identified, track), entry.video(), id);
-                return PlaylistReplacement.enabled() && id.equals(PlaylistReplacement.mappings.get(entry))
-                        ? result : identified;
-            }, ELEMENT_TYPE, COMPONENT_TYPE, COMPONENT_MODEL, RESULT_ROWS, RESULT_ROWS_ITEMS);
+            byte[] result = path(bytes, PlaylistDisplay::elementRow,
+                    ELEMENT_TYPE, COMPONENT_TYPE, COMPONENT_MODEL, RESULT_ROWS, RESULT_ROWS_ITEMS);
+            return path(result, PlaylistDisplay::elementRow,
+                    ELEMENT_TYPE, COMPONENT_TYPE, COMPONENT_MODEL, ROW_SHELF, ROW_SHELF_ITEMS);
         } catch (IllegalArgumentException malformed) { return bytes; }
     }
 
+    private static byte[] elementRow(byte[] row) {
+        var entry = PlaylistTagsProto.entry(new ProtoMessage(row).messageField(RESULT_TAP).serializedBytes());
+        if (entry == null) return row;
+        byte[] identified = path(row, menu -> markMenu(menu, entry),
+                RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
+        String id = PlaylistReplacement.mappings.get(entry);
+        if (id == null) return identified;
+        prepare(id);
+        Track track;
+        synchronized (PlaylistDisplay.class) { track = tracks.get(id); }
+        if (track == null) return identified;
+        byte[] result = replaceQueueActions(render(identified, track), entry.video(), id);
+        return PlaylistReplacement.enabled() && id.equals(PlaylistReplacement.mappings.get(entry))
+                ? result : identified;
+    }
+
     static byte[] render(byte[] row, Track t) {
+        // Keep the native row intact unless all replacement metadata is available.
+        if (t.title.isBlank() || t.artist.isBlank() || t.artwork.isBlank() || t.seconds < 0) return row;
         String duration = String.format(java.util.Locale.ROOT, "%d:%02d", t.seconds / 60, t.seconds % 60);
         byte[] result = path(row, old -> utf8(t.title), RESULT_TITLE);
         result = path(result, old -> utf8(t.artist + " • " + duration), RESULT_SUBTITLE);

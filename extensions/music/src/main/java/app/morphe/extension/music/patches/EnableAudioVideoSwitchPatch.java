@@ -1389,6 +1389,11 @@ public final class EnableAudioVideoSwitchPatch {
         return "";
     }
 
+    static JSONObject requestAndroidMusicPlayer(String videoId) throws Exception {
+        return requestJson(INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY,
+                ANDROID_CLIENT_NAME, ANDROID_CLIENT_VERSION, new JSONObject().put("videoId", videoId));
+    }
+
     private static JSONObject requestJson(String url, String clientName, String clientVersion,
                                           JSONObject payload) throws Exception {
         HttpURLConnection connection = Requester.openConnection(url);

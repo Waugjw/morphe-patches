@@ -9,11 +9,9 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Callable;
 import java.util.function.BooleanSupplier;
-import org.json.JSONObject;
 import app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.QueueAccess;
 import app.morphe.extension.music.patches.jam.QueueCommand;
 import app.morphe.extension.music.shared.VideoInformation;
-import app.morphe.extension.music.shared.WebRequests;
 
 import static app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.*;
 
@@ -63,12 +61,7 @@ final class ManualSongReplacement {
             pending.put(selected, ticket);
         }
         try {
-            JSONObject response = WebRequests.requestWebRemix(INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY,
-                    new JSONObject().put("videoId", target));
-            JSONObject status = response.optJSONObject("playabilityStatus");
-            JSONObject details = response.optJSONObject("videoDetails");
-            if (status == null || !"OK".equals(status.optString("status")) || details == null
-                    || !target.equals(details.optString("videoId"))) return "Target playback could not be verified";
+            if (PlaylistDisplay.verify(target) == null) return "Target playback could not be verified";
             synchronized (AutoSongVersionPatch.queueEditLock) {
                 if (!stillSelected.getAsBoolean() || pending.get(selected) != ticket) return "A newer selection is pending";
                 return replaceVerified(context, queue, scope, selected, sourceId, target, stillSelected);

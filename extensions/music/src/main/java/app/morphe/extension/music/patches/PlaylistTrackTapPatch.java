@@ -120,7 +120,18 @@ public final class PlaylistTrackTapPatch {
             if (action == TapAction.DEFAULT && !PlaylistReplacement.enabled()) return command;
 
             Object watchEndpoint = command.patch_getWatchEndpoint();
-            if (watchEndpoint == null) return command;
+            if (watchEndpoint == null) {
+                if (PlaylistReplacement.enabled()) {
+                    byte[] data = PlaylistTagsPatch.serialize(command);
+                    if (data != null) {
+                        String playlist = new ProtoMessage(data)
+                                .messageField(AndroidAutoBrowseResponseParser.WATCH_PLAYLIST)
+                                .stringField(AndroidAutoBrowseResponseParser.PLAYLIST_ID);
+                        if (!playlist.isEmpty()) PlaylistReplacement.begin(playlist);
+                    }
+                }
+                return command;
+            }
 
             WatchEndpointFields fields = parseWatchEndpoint(command.patch_serializeWatchEndpoint(watchEndpoint));
             if (PlaylistReplacement.enabled() && (fields.playlistSetVideoId.isEmpty() || fields.params.isEmpty())) {
