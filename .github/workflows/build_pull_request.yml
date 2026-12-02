@@ -41,14 +41,20 @@ jobs:
 
       - name: Apply Manual Song Replacement to YTM 9.30.53
         run: |
-          curl -fLsS --retry 2 'https://data.winudf.com/APK/Y29tLmdvb2dsZS5hbmRyb2lkLmFwcHMueW91dHViZS5tdXNpY185MzA1MzI0MF9lZDJkNGY3NA' -o "$RUNNER_TEMP/ytm.apk"
-          sha256sum "$RUNNER_TEMP/ytm.apk"
+          for host in d.apkpure.net d.apkpure.com; do
+            if curl -fLsS --max-time 60 "https://$host/b/APK/com.google.android.apps.youtube.music?versionCode=93053240&nc=arm64-v8a&sv=26" -o "$RUNNER_TEMP/ytm.apk" &&
+              echo "1fe8d535ae445265c7250ed76a24c340e1dc89f2ab5d265f755800fe23ad334e  $RUNNER_TEMP/ytm.apk" | sha256sum -c; then
+              break
+            fi
+          done
+          echo "1fe8d535ae445265c7250ed76a24c340e1dc89f2ab5d265f755800fe23ad334e  $RUNNER_TEMP/ytm.apk" | sha256sum -c
           curl -fLsS --retry 2 'https://github.com/MorpheApp/morphe-desktop/releases/download/v2.6.0/morphe-desktop-2.6.0-all.jar' -o "$RUNNER_TEMP/morphe.jar"
           mpp=$(find patches/build/libs -name '*.mpp' -print -quit)
           test -f "$mpp"
           java -jar "$RUNNER_TEMP/morphe.jar" patch --exclusive --unsigned -p "$mpp" -e "Manual song replacement" -o "$RUNNER_TEMP/ytm-patched.apk" -r "$RUNNER_TEMP/patch-result.json" "$RUNNER_TEMP/ytm.apk"
 
       - name: Upload artifacts
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           archive: false
