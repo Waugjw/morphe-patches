@@ -459,7 +459,7 @@ public final class EnableAudioVideoSwitchPatch {
      * headsets and does not require any special permissions. Both ACTION_DOWN and ACTION_UP are
      * sent, as some players ignore events without a matching up event.
      */
-    private static void dispatchMediaKeyEvent(Context context) {
+    static void dispatchMediaKeyEvent(Context context) {
         if (context.getSystemService(Context.AUDIO_SERVICE) instanceof AudioManager audioManager) {
             try {
                 long now = SystemClock.uptimeMillis();
