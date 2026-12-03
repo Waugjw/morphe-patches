@@ -14,33 +14,6 @@ public class PlaylistDisplayTest {
         out.flush();
         return bytes.toByteArray();
     }
-    @Test public void approvedPlayerResponseDoesNotRequireThumbnail() throws Exception {
-        String id = "bXJl5HbHfI0";
-        JSONObject details = new JSONObject().put("videoId", id).put("title", "Title")
-                .put("author", "Artist").put("lengthSeconds", "120");
-        JSONObject status = new JSONObject().put("status", "OK");
-        var response = new JSONObject().put("videoDetails", details).put("playabilityStatus", status);
-        assertNull(PlaylistDisplay.failure(response, id));
-        var track = PlaylistDisplay.metadata(response, id);
-        assertEquals("Artist", track.artist());
-        assertEquals(120, track.seconds());
-        assertEquals("https://i.ytimg.com/vi/" + id + "/default.jpg", track.artwork());
-        assertNotNull(PlaylistDisplay.failure(response, "UTOZWO1rGzE"));
-        status.put("status", "LOGIN_REQUIRED");
-        assertEquals("playability:LOGIN_REQUIRED", PlaylistDisplay.failure(response, id));
-    }
-
-    @Test public void webRefusalKeepsDecisionAndRedactsFreeText() throws Exception {
-        var status = new JSONObject().put("status", "UNPLAYABLE");
-        var response = new JSONObject().put("playabilityStatus", status);
-        assertEquals("no reason supplied", PlaylistDisplay.reasonCategory(response));
-        status.put("reason", "This video is not available on this app.");
-        assertEquals("unavailable on this app", PlaylistDisplay.reasonCategory(response));
-        status.put("reason", "Unrecognized private response detail");
-        assertEquals("other server reason", PlaylistDisplay.reasonCategory(response));
-        assertEquals("playability:UNPLAYABLE", PlaylistDisplay.failure(response, "BQqf7AuZpYM"));
-    }
-
     @Test public void collaboratorMenusKeepSeparateOccurrenceIDs() {
         byte[] menu = new byte[0];
         var first = new PlaylistTagsProto.Entry("PL1", "itemA", "UTOZWO1rGzE");

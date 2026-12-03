@@ -61,7 +61,6 @@ final class ManualSongReplacement {
             pending.put(selected, ticket);
         }
         try {
-            if (PlaylistDisplay.verify(target) == null) return "Target playback could not be verified";
             synchronized (AutoSongVersionPatch.queueEditLock) {
                 if (!stillSelected.getAsBoolean() || pending.get(selected) != ticket) return "A newer selection is pending";
                 return replaceVerified(context, queue, scope, selected, sourceId, target, stillSelected);

@@ -10,8 +10,8 @@ package app.morphe.extension.music.patches;
 import static app.morphe.extension.shared.StringRef.str;
 
 import android.app.Activity;
-import android.content.Context;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -28,8 +28,9 @@ import android.os.SystemClock;
 import android.text.Layout;
 import android.view.KeyEvent;
 import android.view.View;
-import android.widget.ImageView;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -57,9 +58,10 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import app.morphe.extension.music.patches.jam.QueueCommand;
 import app.morphe.extension.music.patches.lyrics.utils.CharactersConverter;
@@ -107,7 +109,7 @@ public final class EnableAudioVideoSwitchPatch {
      *
      * @param counterparts Other versions the app links to the track.
      */
-    private record Track(String videoId, String type, String title, String artist, List<Track> counterparts,
+    record Track(String videoId, String type, String title, String artist, List<Track> counterparts,
                          String duration) {
         Track(String videoId, String type, String title, String artist, List<Track> counterparts) {
             this(videoId, type, title, artist, counterparts, "");
@@ -158,22 +160,51 @@ public final class EnableAudioVideoSwitchPatch {
     private static final long SEEK_RETRY_MILLISECONDS = 500;
     private static final long MAX_WAIT_FOR_SEEK_MILLISECONDS = 5_000;
     private static final long MAX_WAIT_FOR_OTHER_VERSION_MILLISECONDS = 3_000;
+    /** Seeking to the very end would skip to the next track. */
+    private static final long MIN_TIME_BEFORE_END_MILLISECONDS = 500;
 
-    @Nullable private static AlertDialog versionDialog;
+    private static final int THUMBNAIL_TIMEOUT_MILLISECONDS = 2_000;
+    /** default.jpg is the 120 x 90 thumbnail. */
+    private static final int MAX_THUMBNAIL_WIDTH = 160;
+    private static final int MAX_THUMBNAIL_HEIGHT = 120;
+    private static final int MAX_THUMBNAIL_BYTES = 64 * 1024;
+
+    private static final int VERSION_THUMBNAIL_SIZE_DIP = 48;
+    private static final int MAX_SEARCH_KEYWORDS_LENGTH = 160;
+    private static final String VERSION_DETAILS_SEPARATOR = "  ·  ";
+
+    @Nullable
+    private static AlertDialog versionDialog;
     private static volatile boolean busy;
     private static volatile boolean keepVideo;
-    private static volatile boolean replacingVersion;
-    @Nullable private static volatile String selectedVideo;
+    /** The music video the user switched to, so a recreated player keeps showing the video. */
+    @Nullable
+    private static volatile String selectedVideo;
     private static volatile WeakReference<AudioVideoModeAccess> lastMode = new WeakReference<>(null);
     private static volatile WeakReference<MediaSession> playbackSession = new WeakReference<>(null);
     private static final AtomicLong transportRevision = new AtomicLong();
-    @Nullable private static volatile NativeChoice nativeChoice;
+    /** A switch the app makes itself, see {@link #rememberNativeChoice()}. */
+    @Nullable
+    private static volatile NativeChoice nativeChoice;
 
-    private record NativeChoice(String id, QueueAccess queue, Object[] items, int index, long until) {}
+    /**
+     * The queue before the app replaced the song with its music video.
+     */
+    private record NativeChoice(String id, QueueAccess queue, Object[] items, int index, long until) {
+    }
+
+    /**
+     * The playback of the version switched from.
+     *
+     * @param revision Transport commands until the switch, so ones made during the switch are kept.
+     */
     private record PlaybackTransfer(long position, long revision, long submittedAt, @Nullable PlaybackState state,
-                                    WeakReference<MediaSession> session) {}
+                                    WeakReference<MediaSession> session) {
+    }
+
     private static volatile boolean searchingInBackground;
-    // default.jpg is the 120 x 90 thumbnail. Retain at most one picker's worth.
+
+    /** Retains at most one picker's worth. */
     private static final Map<String, Bitmap> thumbnails = Collections.synchronizedMap(
             Utils.createSizeRestrictedMap(MAX_VERSIONS));
 
@@ -182,10 +213,8 @@ public final class EnableAudioVideoSwitchPatch {
     static final int SONG_VERSIONS_TO_REMEMBER = 300;
 
     /** Both versions of each track switched, so the toggle returns to the very same entry. */
-    private record Counterpart(String id, boolean video) {}
-    // Only confirmed playback choices belong here. Auto Song Version also populates switchedVersions.
-    private static final Map<String, String> preferredVideos = Collections.synchronizedMap(
-            Utils.createSizeRestrictedMap(SONG_VERSIONS_TO_REMEMBER));
+    private record Counterpart(String id, boolean video) {
+    }
     private static final Map<String, Counterpart> switchedVersions = Collections.synchronizedMap(
             Utils.createSizeRestrictedMap(SONG_VERSIONS_TO_REMEMBER));
 
@@ -197,22 +226,28 @@ public final class EnableAudioVideoSwitchPatch {
     /** Tracks are searched once they played this long, so skipped tracks are not searched. */
     private static final long BACKGROUND_SEARCH_DELAY_MILLISECONDS = 6_000;
 
+    private static final int SEARCHED_TRACKS_TO_REMEMBER = 24;
     private static final Map<String, SearchedTrack> searchedTracks = Collections.synchronizedMap(
-            Utils.createSizeRestrictedMap(24));
+            Utils.createSizeRestrictedMap(SEARCHED_TRACKS_TO_REMEMBER));
 
     static {
-        VideoInformation.addVideoIdListener(id -> {
-            Utils.runOnMainThread(() -> {
-                if (versionDialog != null) versionDialog.dismiss();
-                FoundVideoDot.update();
-            });
-            Utils.runOnMainThread(() -> observeNativeChoice(id));
-            if (!busy && (keepVideo || preferredVideos.containsKey(id) || prefersCurrentVideo(id))) continueVideo(id);
-            if (isBackgroundSearchEnabled()) searchInBackground(id);
-        });
+        VideoInformation.addVideoIdListener(EnableAudioVideoSwitchPatch::onVideoIdChanged);
     }
 
     private EnableAudioVideoSwitchPatch() {
+    }
+
+    private static void onVideoIdChanged(String id) {
+        // Other patches use this class too, such as Crossfade.
+        if (!Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()) return;
+
+        Utils.runOnMainThread(() -> {
+            if (versionDialog != null) versionDialog.dismiss();
+            FoundVideoDot.update();
+            observeNativeChoice(id);
+        });
+        if (keepVideo && !busy) continueVideo(id);
+        if (isBackgroundSearchEnabled()) searchInBackground(id);
     }
 
     public static void capture(QueueAccess access) {
@@ -234,10 +269,13 @@ public final class EnableAudioVideoSwitchPatch {
             // A version switched to here can have no link to the original in the app,
             // so the app would only change the mode instead of returning to the original.
             if (((SwitchAccess) dispatcher).patch_canSwitchNatively()
-                    && !(Settings.CROSSFADE_ENABLED.isAvailable() && Settings.CROSSFADE_ENABLED.get())
                     && !switchedVersions.containsKey(VideoInformation.getVideoId())
                     && !(mode.patch_isAudioMode() && hasWarmVersions(VideoInformation.getVideoId()))) {
-                if (mode.patch_isAudioMode() && !crossfadeBlocksSwitch()) rememberNativeChoice();
+                if (!mode.patch_isAudioMode()) {
+                    stopKeepingVideo();
+                } else if (!crossfadeBlocksSwitch()) {
+                    rememberNativeChoice();
+                }
                 return false;
             }
             return switchVersion(mode, false);
@@ -263,7 +301,7 @@ public final class EnableAudioVideoSwitchPatch {
     }
 
     private static boolean crossfadeBlocksSwitch() {
-        return Settings.CROSSFADE_ENABLED.isAvailable() && CrossfadePatch.isCrossfadeTransitionRunning();
+        return Settings.CROSSFADE_ENABLED.isAvailable() && CrossfadePatch.isCrossfadeActive();
     }
 
     static boolean shouldOpenVersionPicker(boolean unavailable, boolean alreadyInRequestedMode, boolean hasCandidates) {
@@ -271,6 +309,9 @@ public final class EnableAudioVideoSwitchPatch {
     }
 
     private static boolean switchVersion(AudioVideoModeAccess mode, boolean unavailable) {
+        // The native toggle owns its Crossfade message. The unavailable callback only
+        // shows the stock "no version" message, so still let the user search there.
+        if (!unavailable && crossfadeBlocksSwitch()) return false;
         if (busy) return true;
 
         final String id = VideoInformation.getVideoId();
@@ -303,8 +344,10 @@ public final class EnableAudioVideoSwitchPatch {
                         ? unavailable || !alreadyInMode ? searchPicker(track, toVideo, "") : List.of()
                         : warm.versions;
                 if (!current.ok()) return;
-                SearchedTrack result = warm != null ? warm : toVideo ? searchedTracks.get(id) : null;
-                String directVideoId = result == null ? null : result.uniqueVideoId;
+                String directVideoId = warm != null ? warm.uniqueVideoId
+                        : toVideo && !alreadyInMode && !versions.isEmpty()
+                            && titleCreditsMatch(track.title, track.artist, versions.get(0).title)
+                            ? versions.get(0).videoId : null;
                 if (directVideoId != null && occurrence != null && !crossfadeBlocksSwitch()) {
                     applyVersion(access, id, directVideoId, true, modeRef, current);
                 } else if (shouldOpenVersionPicker(unavailable, alreadyInMode, !versions.isEmpty())) {
@@ -362,19 +405,6 @@ public final class EnableAudioVideoSwitchPatch {
             });
             return;
         }
-        synchronized (AutoSongVersionPatch.queueEditLock) {
-            if (!current.ok() || crossfadeBlocksSwitch()) return;
-            replacingVersion = true;
-            try {
-                replaceVersion(access, id, target, toVideo, mode, current);
-            } finally {
-                replacingVersion = false;
-            }
-        }
-    }
-
-    private static void replaceVersion(QueueAccess access, String id, String target, boolean toVideo,
-                                       WeakReference<AudioVideoModeAccess> mode, Condition current) {
         AudioVideoModeAccess dispatcher = mode.get();
         if (dispatcher == null) return;
         PlaybackTransfer[] transfer = new PlaybackTransfer[1];
@@ -404,8 +434,6 @@ public final class EnableAudioVideoSwitchPatch {
             Condition sameTarget = () -> queue.get() == access && target.equals(VideoInformation.getVideoId())
                     && queueItem(access, access.patch_atvCurrentIndex()) == selected;
             rememberSwitch(toVideo ? target : id, toVideo ? id : target);
-            if (toVideo) preferredVideos.put(id, target);
-            else preferredVideos.remove(target, id);
             selectedVideo = toVideo ? target : null;
             keepVideo = toVideo;
             long switchTime = SystemClock.uptimeMillis();
@@ -419,22 +447,39 @@ public final class EnableAudioVideoSwitchPatch {
         }
     }
 
-    public static void capturePlaybackSession(MediaSession session, @Nullable MediaMetadata metadata) {
+    /**
+     * Injection point.
+     */
+    public static void setMediaSession(MediaSession session, @Nullable MediaMetadata metadata) {
         if (Settings.ENABLE_AUDIO_VIDEO_SWITCH.get() && playbackSession.get() != session) {
             playbackSession = new WeakReference<>(session);
         }
     }
 
-    public static void onTransportChanged() {
-        transportRevision.incrementAndGet();
+    /**
+     * Injection point. Play, pause or seek of the media session, such as from the notification.
+     */
+    public static void onTransportCommand() {
+        if (Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()) {
+            transportRevision.incrementAndGet();
+        }
     }
 
-    public static boolean availableAppearance(boolean stock) {
-        return stock || Settings.ENABLE_AUDIO_VIDEO_SWITCH.get();
+    /**
+     * Injection point. The switch of a track without other version can be tapped to search for one.
+     *
+     * @param available If the app has another version of the track.
+     * @return If the icons of the switch are not dimmed.
+     */
+    public static boolean isSwitchAvailable(boolean available) {
+        return available || Settings.ENABLE_AUDIO_VIDEO_SWITCH.get();
     }
 
-    public static void applyAvailabilityAlpha(View view, float stockAlpha) {
-        view.setAlpha(Settings.ENABLE_AUDIO_VIDEO_SWITCH.get() ? 1f : stockAlpha);
+    /**
+     * Injection point. Replaces the call that dims the switch of a track without other version.
+     */
+    public static void setSwitchAlpha(View switchView, float alpha) {
+        switchView.setAlpha(Settings.ENABLE_AUDIO_VIDEO_SWITCH.get() ? 1f : alpha);
     }
 
     private static void rememberNativeChoice() {
@@ -462,7 +507,6 @@ public final class EnableAudioVideoSwitchPatch {
                 && onlyReplaced(choice.items, items, choice.index)) {
             nativeChoice = null;
             rememberSwitch(id, choice.id);
-            preferredVideos.put(choice.id, id);
             selectedVideo = id;
             keepVideo = true;
         }
@@ -472,28 +516,17 @@ public final class EnableAudioVideoSwitchPatch {
         Utils.runOnMainThread(() -> {
             QueueAccess access = queue.get();
             AudioVideoModeAccess mode = lastMode.get();
-            if (busy || crossfadeBlocksSwitch() || !Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
+            if (!keepVideo || busy || crossfadeBlocksSwitch() || !Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
                     || access == null || !access.patch_atvLocal() || mode == null) return;
             Object item = queueItem(access, access.patch_atvCurrentIndex());
             if (item == null || !id.equals(VideoInformation.getVideoId())
                     || !id.equals(access.patch_atvVideoId(item))) return;
-            if (prefersCurrentVideo(id)) {
-                selectedVideo = id;
-                if (mode.patch_isAudioMode()) mode.patch_restoreVideoMode();
-                return;
-            }
-            String preferred = preferredVideos.get(id);
-            if (!keepVideo && preferred == null) return;
-            Condition current = () -> Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
+            Condition current = () -> keepVideo && Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
                     && queue.get() == access && id.equals(VideoInformation.getVideoId())
                     && queueItem(access, access.patch_atvCurrentIndex()) == item;
             busy = true;
             Utils.runOnBackgroundThread(() -> {
                 try {
-                    if (preferred != null) {
-                        applyVersion(access, id, preferred, true, new WeakReference<>(mode), current);
-                        return;
-                    }
                     Track source = loadPickerTrack(id);
                     if (source == null || !isAudio(source.type) || !current.ok()) return;
                     for (Track linked : source.counterparts) {
@@ -522,7 +555,7 @@ public final class EnableAudioVideoSwitchPatch {
         if (versionDialog != null) versionDialog.dismiss();
         LinearLayout rows = new LinearLayout(activity);
         rows.setOrientation(LinearLayout.VERTICAL);
-        int size = Math.round(48 * activity.getResources().getDisplayMetrics().density);
+        int thumbnailSize = Math.round(VERSION_THUMBNAIL_SIZE_DIP * activity.getResources().getDisplayMetrics().density);
         EditText query = new EditText(activity);
         query.setSingleLine(true);
         query.setHint(str("morphe_music_audio_video_switch_search_again"));
@@ -535,12 +568,11 @@ public final class EnableAudioVideoSwitchPatch {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setNeutralButton(str("morphe_music_audio_video_switch_search_again"), null).create();
         if (pictureOnly) {
-            android.widget.Button picture = new android.widget.Button(activity);
+            Button picture = new Button(activity);
             picture.setText(str("morphe_music_audio_video_switch_current_picture"));
             picture.setOnClickListener(view -> {
                 if (!current.ok() || !canApplyVersion()) return;
                 dialog.dismiss();
-                selectedVideo = source.videoId;
                 setMode(mode, true);
             });
             rows.addView(picture);
@@ -549,12 +581,11 @@ public final class EnableAudioVideoSwitchPatch {
         for (Track track : versions) {
             LinearLayout row = new LinearLayout(activity);
             ImageView image = new ImageView(activity);
-            row.addView(image, new LinearLayout.LayoutParams(size, size));
+            row.addView(image, new LinearLayout.LayoutParams(thumbnailSize, thumbnailSize));
             image.setImageBitmap(thumbnails.get(track.videoId));
             artwork.add(new WeakReference<>(image));
-            android.widget.Button title = new android.widget.Button(activity);
-            title.setText(String.join("  ·  ", List.of(track.title, track.artist, track.duration)
-                    .stream().filter(value -> !value.isEmpty()).toList()));
+            Button title = new Button(activity);
+            title.setText(versionDetails(track));
             title.setAllCaps(false);
             title.setOnClickListener(view -> {
                 if (busy || !current.ok() || !canApplyVersion()) return;
@@ -568,7 +599,7 @@ public final class EnableAudioVideoSwitchPatch {
                     }
                 });
             });
-            row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             rows.addView(row);
         }
         versionDialog = dialog;
@@ -578,7 +609,7 @@ public final class EnableAudioVideoSwitchPatch {
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
             String keywords = query.getText().toString().trim();
-            if (keywords.isEmpty() || keywords.length() > 160 || busy || !current.ok()) return;
+            if (keywords.isEmpty() || keywords.length() > MAX_SEARCH_KEYWORDS_LENGTH || busy || !current.ok()) return;
             busy = true;
             dialog.dismiss();
             Utils.runOnBackgroundThread(() -> {
@@ -592,6 +623,16 @@ public final class EnableAudioVideoSwitchPatch {
         });
         WeakReference<AlertDialog> dialogRef = new WeakReference<>(dialog);
         if (!versions.isEmpty()) Utils.runOnBackgroundThread(() -> loadArtwork(versions, artwork, dialogRef, current));
+    }
+
+    private static String versionDetails(Track track) {
+        StringBuilder details = new StringBuilder();
+        for (String value : new String[]{track.title, track.artist, track.duration}) {
+            if (value.isEmpty()) continue;
+            if (details.length() > 0) details.append(VERSION_DETAILS_SEPARATOR);
+            details.append(value);
+        }
+        return details.toString();
     }
 
     private static void loadArtwork(List<Track> versions, List<WeakReference<ImageView>> artwork,
@@ -615,10 +656,10 @@ public final class EnableAudioVideoSwitchPatch {
         HttpURLConnection connection = null;
         try {
             connection = Requester.openConnection("https://i.ytimg.com/vi/" + id + "/default.jpg");
-            connection.setConnectTimeout(2_000);
-            connection.setReadTimeout(2_000);
+            connection.setConnectTimeout(THUMBNAIL_TIMEOUT_MILLISECONDS);
+            connection.setReadTimeout(THUMBNAIL_TIMEOUT_MILLISECONDS);
             try (var input = connection.getInputStream()) {
-                byte[] bytes = new byte[64 * 1024];
+                byte[] bytes = new byte[MAX_THUMBNAIL_BYTES];
                 int length = 0;
                 int count;
                 while (length < bytes.length && (count = input.read(bytes, length, bytes.length - length)) > 0) {
@@ -628,13 +669,16 @@ public final class EnableAudioVideoSwitchPatch {
                 BitmapFactory.Options options = new BitmapFactory.Options();
                 options.inJustDecodeBounds = true;
                 BitmapFactory.decodeByteArray(bytes, 0, length, options);
-                if (options.outWidth <= 0 || options.outHeight <= 0 || options.outWidth > 160 || options.outHeight > 120) return null;
+                if (options.outWidth <= 0 || options.outHeight <= 0
+                        || options.outWidth > MAX_THUMBNAIL_WIDTH || options.outHeight > MAX_THUMBNAIL_HEIGHT) {
+                    return null;
+                }
                 Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, length);
                 if (bitmap != null) thumbnails.put(id, bitmap);
                 return bitmap;
             }
         } catch (IOException ex) {
-            Logger.printDebug(() -> "audio/video thumbnail unavailable");
+            Logger.printInfo(() -> "audio/video thumbnail unavailable: " + id, ex);
             return null;
         } finally {
             if (connection != null) connection.disconnect();
@@ -651,8 +695,17 @@ public final class EnableAudioVideoSwitchPatch {
         if (video) {
             mode.patch_restoreVideoMode();
         } else {
+            stopKeepingVideo();
             mode.patch_setAudioMode();
         }
+    }
+
+    /**
+     * The user chose the song, so the next tracks are no longer switched to their music video.
+     */
+    private static void stopKeepingVideo() {
+        keepVideo = false;
+        selectedVideo = null;
     }
 
     private static void restorePlayback(PlaybackTransfer transfer, Condition current, long switchTime) {
@@ -669,7 +722,7 @@ public final class EnableAudioVideoSwitchPatch {
         long length = VideoInformation.getVideoLength();
         if (transfer.position >= MIN_POSITION_TO_RESTORE_MILLISECONDS
                 && VideoInformation.getVideoTime() < transfer.position
-                && (length <= 0 || !VideoInformation.seekTo(Math.min(transfer.position, Math.max(0, length - 500))))) {
+                && (length <= 0 || !VideoInformation.seekTo(Math.min(transfer.position, Math.max(0, length - MIN_TIME_BEFORE_END_MILLISECONDS))))) {
             Utils.runOnMainThreadDelayed(() -> restorePlayback(transfer, current, switchTime), SEEK_RETRY_MILLISECONDS);
             return;
         }
@@ -700,18 +753,8 @@ public final class EnableAudioVideoSwitchPatch {
         return next == null ? nativeAudioMode : next.video;
     }
 
-    private static boolean prefersCurrentVideo(String id) {
-        Counterpart pair = switchedVersions.get(id);
-        return pair != null && !pair.video && id.equals(preferredVideos.get(pair.id));
-    }
-
-    static boolean useNativeTransition() {
-        return Settings.ENABLE_AUDIO_VIDEO_SWITCH.get() && (replacingVersion || hasSelectedVideo());
-    }
-
     static boolean hasSelectedVideo() {
-        String id = VideoInformation.getVideoId();
-        return id != null && Settings.ENABLE_AUDIO_VIDEO_SWITCH.get() && (id.equals(selectedVideo) || prefersCurrentVideo(id));
+        return Settings.ENABLE_AUDIO_VIDEO_SWITCH.get() && VideoInformation.getVideoId().equals(selectedVideo);
     }
 
     static void rememberSwitch(String video, String audio) {
@@ -763,6 +806,13 @@ public final class EnableAudioVideoSwitchPatch {
 
     private static boolean switchInQueue(Context context, @Nullable QueueAccess access, String currentId,
                                          String targetId, Condition current, Runnable prepare) {
+        synchronized (AutoSongVersionPatch.queueEditLock) {
+            return switchLocked(context, access, currentId, targetId, current, prepare);
+        }
+    }
+
+    private static boolean switchLocked(Context context, QueueAccess access, String currentId,
+                                        String targetId, Condition current, Runnable prepare) {
         if (access == null || !access.patch_atvLocal()) return false;
         Executor executor = access.patch_atvExecutor();
         if (executor == null) return false;
@@ -825,7 +875,7 @@ public final class EnableAudioVideoSwitchPatch {
                         }
                     });
                 } catch (Exception ex) {
-                    Logger.printDebug(() -> "audio/video switch: insertion cleanup failed");
+                    Logger.printException(() -> "switchInQueue cleanup failure", ex);
                 }
             }
         }
@@ -917,7 +967,7 @@ public final class EnableAudioVideoSwitchPatch {
 
     private static boolean hasWarmVersions(String id) {
         SearchedTrack result = searchedTracks.get(id);
-        return result != null && !result.versions.isEmpty();
+        return isBackgroundSearchEnabled() && result != null && !result.versions.isEmpty();
     }
 
     private static boolean isBackgroundSearchEnabled() {
@@ -925,23 +975,42 @@ public final class EnableAudioVideoSwitchPatch {
     }
 
     /**
-     * Searches the other version of the track, so the switch needs no search and shows if a music video exists.
+     * Keeps the found versions, so the switch needs no search and shows if a music video exists.
      */
     private static void cacheVideos(Track track, List<Track> versions) {
-        List<String> trusted = versions.stream().filter(candidate -> VIDEO_TYPE.equals(candidate.type)
-                && (titleCreditsMatch(track.title, track.artist, candidate.title)
-                    || track.counterparts.stream().anyMatch(link -> link.videoId.equals(candidate.videoId))
-                    || !track.artist.isEmpty() && normalize(track.artist).equals(normalize(candidate.artist))
-                        && containsSongTitle(track.title, candidate.title))).limit(2).map(Track::videoId).toList();
+        // Two are enough to know if only one music video is certain.
+        List<String> trusted = versions.stream()
+                .filter(candidate -> isTrustedVideo(track, candidate))
+                .limit(2)
+                .map(Track::videoId)
+                .collect(Collectors.toList());
         searchedTracks.put(track.videoId, new SearchedTrack(
                 new Track(track.videoId, track.type, track.title, track.artist, List.of(), track.duration),
                 versions, !trusted.isEmpty(), uniqueCandidate(trusted)));
         Utils.runOnMainThread(FoundVideoDot::update);
     }
 
+    /**
+     * If the candidate is surely the music video of the track.
+     */
+    private static boolean isTrustedVideo(Track track, Track candidate) {
+        if (!VIDEO_TYPE.equals(candidate.type)) return false;
+        if (titleCreditsMatch(track.title, track.artist, candidate.title)) return true;
+        for (Track linked : track.counterparts) {
+            if (linked.videoId.equals(candidate.videoId)) return true;
+        }
+        return !track.artist.isEmpty() && normalize(track.artist).equals(normalize(candidate.artist))
+                && containsSongTitle(track.title, candidate.title);
+    }
+
     @Nullable
     static String uniqueCandidate(List<String> trustedIds) {
         return trustedIds.size() == 1 ? trustedIds.get(0) : null;
+    }
+
+    private static boolean canSearchOnNetwork() {
+        return !Settings.AUDIO_VIDEO_BACKGROUND_SEARCH_WIFI_ONLY.get()
+                || Utils.getNetworkType() == Utils.NetworkType.OTHER;
     }
 
     private static void searchInBackground(String videoId) {
@@ -952,8 +1021,7 @@ public final class EnableAudioVideoSwitchPatch {
                     || switchedVersions.containsKey(videoId)) {
                 return;
             }
-            if (Settings.AUDIO_VIDEO_BACKGROUND_SEARCH_WIFI_ONLY.get()
-                    && Utils.getNetworkType() != Utils.NetworkType.OTHER) {
+            if (!canSearchOnNetwork()) {
                 Logger.printDebug(() -> "audio/video switch: not searching " + videoId + " on mobile data");
                 return;
             }
@@ -962,8 +1030,9 @@ public final class EnableAudioVideoSwitchPatch {
             Utils.runOnBackgroundThread(() -> {
                 try {
                     Track track = loadTrack(videoId);
-                    if (track == null || track.type.isEmpty()) {
-                        Logger.printDebug(() -> "audio/video switch: " + videoId + " not in up next");
+                    // A music video played as a song only changes the mode, so nothing is searched.
+                    if (track == null || !isAudio(track.type)) {
+                        Logger.printDebug(() -> "audio/video switch: " + videoId + " is not a song in up next");
                         return;
                     }
                     List<Track> versions = findVersions(track, true, "");
@@ -971,8 +1040,7 @@ public final class EnableAudioVideoSwitchPatch {
                     cacheVideos(track, versions);
                     for (Track candidate : versions) {
                         if (busy || !isBackgroundSearchEnabled() || !videoId.equals(VideoInformation.getVideoId())
-                                || (Settings.AUDIO_VIDEO_BACKGROUND_SEARCH_WIFI_ONLY.get()
-                                && Utils.getNetworkType() != Utils.NetworkType.OTHER)) break;
+                                || !canSearchOnNetwork()) break;
                         thumbnail(candidate.videoId);
                     }
                 } catch (IOException ex) {
@@ -990,13 +1058,15 @@ public final class EnableAudioVideoSwitchPatch {
      * Injection point.
      */
     public static void onSwitchViewInflated(View switchView) {
-        if (hasSelectedVideo()) switchView.post(() -> {
-            AudioVideoModeAccess mode = lastMode.get();
-            if (mode != null && mode.patch_isAudioMode() && hasSelectedVideo()) mode.patch_restoreVideoMode();
-        });
-        if (!isBackgroundSearchEnabled()) return;
         try {
-            FoundVideoDot.add(switchView);
+            if (!Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()) return;
+
+            // A recreated player starts in the mode the app chose, not in the video switched to.
+            if (hasSelectedVideo()) switchView.post(() -> {
+                AudioVideoModeAccess mode = lastMode.get();
+                if (mode != null && mode.patch_isAudioMode() && hasSelectedVideo()) mode.patch_restoreVideoMode();
+            });
+            if (isBackgroundSearchEnabled()) FoundVideoDot.add(switchView);
         } catch (Exception ex) {
             Logger.printException(() -> "onSwitchViewInflated failure", ex);
         }
@@ -1097,7 +1167,7 @@ public final class EnableAudioVideoSwitchPatch {
      * The track as shown in the up next panel, with the other versions the app links to it.
      */
     @Nullable
-    private static Track loadTrack(String videoId) throws Exception {
+    static Track loadTrack(String videoId) throws Exception {
         JSONObject response = requestJson(NEXT_URL, WEB_CLIENT_NAME, WEB_CLIENT_VERSION,
                 new JSONObject().put("videoId", videoId).put("isAudioOnly", true));
 
@@ -1157,7 +1227,7 @@ public final class EnableAudioVideoSwitchPatch {
             for (Track track : current.counterparts) {
                 if (suitableVersion(current, track, toVideo)) ranked.put(track.videoId, track);
             }
-            if (current.title.isBlank()) return ranked.values().stream().limit(MAX_VERSIONS).toList();
+            if (current.title.isBlank()) return ranked.values().stream().limit(MAX_VERSIONS).collect(Collectors.toList());
         }
 
         JSONObject response;
@@ -1167,7 +1237,7 @@ public final class EnableAudioVideoSwitchPatch {
         } catch (Exception ex) {
             if (ranked.isEmpty()) throw ex;
             Logger.printInfo(() -> "audio/video search failed; retaining linked versions", ex);
-            return ranked.values().stream().limit(MAX_VERSIONS).toList();
+            return ranked.values().stream().limit(MAX_VERSIONS).collect(Collectors.toList());
         }
         Map<String, Track> items = new LinkedHashMap<>();
         collectItems(response, "", null, items);
@@ -1187,7 +1257,7 @@ public final class EnableAudioVideoSwitchPatch {
                 }).reversed())
                 .limit(Math.max(0, MAX_VERSIONS - ranked.size()))
                 .forEach(track -> ranked.put(track.videoId, track));
-        return ranked.values().stream().limit(MAX_VERSIONS).toList();
+        return ranked.values().stream().limit(MAX_VERSIONS).collect(Collectors.toList());
     }
 
     static boolean titleCreditsMatch(String song, String artist, String title) {
@@ -1387,11 +1457,6 @@ public final class EnableAudioVideoSwitchPatch {
             return builder.toString();
         }
         return "";
-    }
-
-    static JSONObject requestAndroidMusicPlayer(String videoId) throws Exception {
-        return requestJson(INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY,
-                ANDROID_CLIENT_NAME, ANDROID_CLIENT_VERSION, new JSONObject().put("videoId", videoId));
     }
 
     private static JSONObject requestJson(String url, String clientName, String clientVersion,

@@ -591,7 +591,7 @@ public class CrossfadePatch {
             return false;
         }
 
-        if (isCrossfadePaused || EnableAudioVideoSwitchPatch.useNativeTransition() || getCrossfadeDurationMs() <= 0) {
+        if (isCrossfadePaused || getCrossfadeDurationMs() <= 0) {
             logDebug(() -> "stopVideo(5): skip [paused=" + isCrossfadePaused
                     + " inVideo=" + isCurrentlyInVideoMode() + "]");
             return false;
@@ -754,7 +754,7 @@ public class CrossfadePatch {
             return;
         }
 
-        if (isCrossfadePaused || EnableAudioVideoSwitchPatch.useNativeTransition() || getCrossfadeDurationMs() <= 0) {
+        if (isCrossfadePaused || getCrossfadeDurationMs() <= 0) {
             logDebug(() -> "Chained skip: crossfade now paused, aborting crossfade");
             abortCrossfadeNow();
             return;
@@ -989,7 +989,7 @@ public class CrossfadePatch {
                 + " autoAdvance=" + autoAdvanceCrossfadeActive + "]");
         tryAttachLongPressHandler();
 
-        if (isCrossfadePaused || EnableAudioVideoSwitchPatch.useNativeTransition() || getCrossfadeDurationMs() <= 0) {
+        if (isCrossfadePaused || getCrossfadeDurationMs() <= 0) {
             return false;
         }
         if (crossfadeInProgress) {
@@ -2331,7 +2331,7 @@ public class CrossfadePatch {
                 + " nbaAlive=" + (lastNbaRef != null && lastNbaRef.get() != null) + "]");
 
         // The toggle hook only catches manual toggles, not music videos that start in video mode.
-        if (!isCrossfadePaused && !EnableAudioVideoSwitchPatch.useNativeTransition() && isCurrentlyInVideoMode()) {
+        if (!isCrossfadePaused && isCurrentlyInVideoMode()) {
             logDebug(() -> "onPlayVideo: coercing video -> audio (crossfade active)");
             forceAudioModeIfNeeded();
         }
@@ -2613,7 +2613,7 @@ public class CrossfadePatch {
                 // A pause fading out near the end of a song must not start a crossfade.
                 // An A-B loop pulls the song back only about once a second, so it would lose
                 // a loop end in the last seconds to the crossfade.
-                if (EnableAudioVideoSwitchPatch.useNativeTransition() || isAudioRoutedToCast() || sleepTimerEndOfTrack || isSabrStream()
+                if (isAudioRoutedToCast() || sleepTimerEndOfTrack || isSabrStream()
                         // A resume fading in would jump back to full volume for the fade-out.
                         || pauseFadeRunning
                         || LoopVideoPatch.isLoopActive()) {
@@ -3284,7 +3284,8 @@ public class CrossfadePatch {
         activityRunning = true;
         logInfo(() -> "onActivityStart");
 
-        // A recreated Activity can still be playing the explicitly selected video.
+        // Pausing is per session, and the process is not always killed on swipe.
+        // A recreated Activity can still be playing the video the user switched to.
         if (isCrossfadePaused && !EnableAudioVideoSwitchPatch.hasSelectedVideo()) {
             logDebug(() -> "onActivityStart: auto-resetting isCrossfadePaused to false");
             isCrossfadePaused = false;
@@ -3446,15 +3447,15 @@ public class CrossfadePatch {
     /**
      * Crossfade plays in audio mode only, unless the user paused it.
      */
-    static boolean isCrossfadeTransitionRunning() {
-        return CROSSFADE_ENABLED && (crossfadeInProgress || autoAdvanceCrossfadeActive);
+    static boolean isCrossfadeActive() {
+        return CROSSFADE_ENABLED && !isCrossfadePaused;
     }
 
     /**
      * Injection point.
      */
     public static boolean shouldBlockVideoToggle(Object nba) {
-        if (!CROSSFADE_ENABLED || Settings.ENABLE_AUDIO_VIDEO_SWITCH.get() && !isCrossfadeTransitionRunning()) return false;
+        if (!CROSSFADE_ENABLED) return false;
         lastNbaRef = new WeakReference<>(nba);
         tryAttachLongPressHandler();
         try {

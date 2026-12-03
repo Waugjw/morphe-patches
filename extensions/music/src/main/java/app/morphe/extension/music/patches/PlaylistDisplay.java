@@ -73,141 +73,24 @@ public final class PlaylistDisplay {
         }
     }
 
-    // Only accept a local YTM session reporting actual playback of the exact target.
-    static Track playingTarget(String id) {
-        var activity = Utils.getActivity();
-        var controller = activity == null ? null : activity.getMediaController();
-        if (controller == null || !activity.getPackageName().equals(controller.getPackageName())) {
-            PlaylistReplacement.observe("activity media controller unavailable");
-            return null;
-        }
-        var info = controller.getPlaybackInfo();
-        var state = controller.getPlaybackState();
-        var m = controller.getMetadata();
-        if (info == null || info.getPlaybackType() != android.media.session.MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL
-                || state == null || state.getState() != android.media.session.PlaybackState.STATE_PLAYING
-                || m == null || !id.equals(m.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID))
-                || !id.equals(app.morphe.extension.music.shared.VideoInformation.getVideoId())
-                || app.morphe.extension.music.shared.VideoInformation.getVideoTime() <= 0) {
-            PlaylistReplacement.observe("no matching active local playback");
-            return null;
-        }
-        String title = m.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
-        String artist = m.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
-        long duration = m.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION);
-        if (title == null || artist == null || duration <= 0) return null;
-        PlaylistReplacement.observe("matched active local playback");
-        return cache(id, new Track(title, artist, "https://i.ytimg.com/vi/" + id + "/default.jpg", duration / 1000));
-    }
-
-    static Track verify(String id) {
-        return verify(id, true);
-    }
-
-    static Track verify(String id, boolean useCached) {
-        synchronized (PlaylistDisplay.class) {
-            Track cached = tracks.get(id);
-            if (useCached && cached != null) return cached;
-        }
-        String firstFailure;
-        try {
-            JSONObject response = WebRequests.requestWebRemix(INNERTUBE_URL + "player" + INNERTUBE_KEY_QUERY,
-                    new JSONObject().put("videoId", id));
-            firstFailure = failure(response, id);
-            if (firstFailure == null) return cache(id, metadata(response, id));
-            // Explicit access and availability restrictions must not be retried as another client.
-            if (firstFailure.startsWith("playability:")
-                    && !firstFailure.equals("playability:ERROR")) {
-                logFailure("WEB_REMIX " + firstFailure + " (" + reasonCategory(response) + ")");
-                return null;
-            }
-        } catch (Exception ex) {
-            firstFailure = requestFailure(ex);
-        }
-        try {
-            JSONObject response = requestAndroidMusicPlayer(id);
-            String failure = failure(response, id);
-            if (failure == null) return cache(id, metadata(response, id));
-            logFailure("WEB_REMIX " + firstFailure + ", ANDROID_MUSIC " + failure);
-        } catch (Exception ex) {
-            logFailure("WEB_REMIX " + firstFailure + ", ANDROID_MUSIC " + requestFailure(ex));
-        }
-        return null;
-    }
-
-    // Report only known, non-identifying categories from the English client response.
-    static String reasonCategory(JSONObject response) {
-        JSONObject status = response.optJSONObject("playabilityStatus");
-        String reason = status == null ? "" : status.optString("reason")
-                .toLowerCase(java.util.Locale.ROOT);
-        if (reason.isBlank()) return "no reason supplied";
-        if (reason.contains("not available in your country")) return "country unavailable";
-        if (reason.contains("private video")) return "private video";
-        if (reason.contains("age-restricted")) return "age restricted";
-        if (reason.contains("sign in")) return "sign-in requested";
-        if (reason.contains("not available on this app")) return "unavailable on this app";
-        return "other server reason";
-    }
-
-    static String failure(JSONObject response, String id) {
-        JSONObject status = response.optJSONObject("playabilityStatus");
-        if (status == null || status.optString("status").isEmpty()) return "missing playability status";
-        String value = status.optString("status");
-        if (!"OK".equals(value)) return "playability:" + (value.matches("[A-Z_]{1,40}") ? value : "UNKNOWN");
-        JSONObject details = response.optJSONObject("videoDetails");
-        if (details == null || !id.equals(details.optString("videoId"))) return "missing or mismatched Video ID";
-        return null;
-    }
-
-    static Track metadata(JSONObject response, String id) {
-        JSONObject details = response.optJSONObject("videoDetails");
-        if (details == null) return null;
-        JSONObject thumbnail = details.optJSONObject("thumbnail");
-        JSONArray images = thumbnail == null ? null : thumbnail.optJSONArray("thumbnails");
-        String artwork = "";
-        for (int i = images == null ? -1 : images.length() - 1; i >= 0; i--) {
-            JSONObject image = images.optJSONObject(i);
-            String url = image == null ? "" : image.optString("url");
-            if (url.startsWith("https://")) {
-                artwork = url;
-                break;
-            }
-        }
-        if (artwork.isEmpty()) artwork = "https://i.ytimg.com/vi/" + id + "/default.jpg";
-        return new Track(details.optString("title"), details.optString("author"), artwork,
-                details.optLong("lengthSeconds", -1));
-    }
-
-    private static synchronized Track cache(String id, Track track) {
-        if (track == null || track.title.isBlank() || track.artist.isBlank() || track.seconds < 0) {
-            logFailure("playable target has incomplete title, artist or duration");
-            return null;
-        }
+    static synchronized void remember(String id, Track track) {
         tracks.put(id, track);
-        return track;
-    }
-
-    private static String requestFailure(Exception ex) {
-        if (ex instanceof SocketTimeoutException) return "timeout";
-        String message = ex.getMessage();
-        if (message != null && message.matches("Request failed with status: [0-9]{3}")) return message;
-        return "request or response failed (" + ex.getClass().getSimpleName() + ")";
-    }
-
-    private static String lastFailure;
-    private static long lastFailureTime;
-    private static synchronized void logFailure(String reason) {
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (reason.equals(lastFailure) && now - lastFailureTime < 30_000) return;
-        lastFailure = reason;
-        lastFailureTime = now;
-        Logger.printInfo(() -> "Manual song replacement verification: " + reason);
     }
 
     static synchronized void prepare(String id) {
         if (!PlaylistReplacement.enabled() || tracks.containsKey(id) || !requested.add(id)) return;
         Utils.runOnBackgroundThread(() -> {
-            if (PlaylistReplacement.enabled()) verify(id);
+            try {
+                if (!PlaylistReplacement.enabled()) return;
+                var row = EnableAudioVideoSwitchPatch.loadTrack(id);
+                if (row == null || !id.equals(row.videoId()) || row.artist().isBlank() || row.title().isBlank()
+                        || !row.duration().matches("[0-9]{1,3}(:[0-5][0-9]){1,2}")) return;
+                long seconds = 0;
+                for (String part : row.duration().split(":")) seconds = 60 * seconds + Integer.parseInt(part);
+                remember(id, new Track(row.title(), row.artist(), "https://i.ytimg.com/vi/" + id + "/default.jpg", seconds));
+            } catch (Exception ex) {
+                PlaylistReplacement.observe("playlist metadata unavailable");
+            }
         });
     }
 

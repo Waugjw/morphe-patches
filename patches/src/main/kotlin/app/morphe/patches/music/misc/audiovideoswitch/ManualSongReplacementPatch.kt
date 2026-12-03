@@ -1,5 +1,8 @@
 package app.morphe.patches.music.misc.audiovideoswitch
 
+import app.morphe.patches.music.misc.mediasession.addSetMetadataWithSessionHook
+import app.morphe.patches.music.misc.mediasession.addSetPlaybackStateHook
+import app.morphe.patches.music.misc.mediasession.mediaSessionHookPatch
 import app.morphe.patcher.patch.patch
 import app.morphe.util.ResourceGroup
 import app.morphe.util.copyResources
@@ -29,7 +32,7 @@ val manualSongReplacementPatch = patch(
     default = false,
 ) {
     dependsOn(
-        enableAudioVideoSwitchPatch, playlistTrackTapPatch, elementProtoParserHookPatch,
+        mediaSessionHookPatch, enableAudioVideoSwitchPatch, playlistTrackTapPatch, elementProtoParserHookPatch,
         patch {
             execute {
                 copyResources("manualsongreplacement", ResourceGroup("drawable", "morphe_replace_song_swap.xml"))
@@ -38,6 +41,9 @@ val manualSongReplacementPatch = patch(
     )
     compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
     execute {
+        val preview = "Lapp/morphe/extension/music/patches/ReplacementPreview;"
+        addSetMetadataWithSessionHook("$preview->metadata(Landroid/media/session/MediaSession;Landroid/media/MediaMetadata;)V")
+        addSetPlaybackStateHook("$preview->state(Landroid/media/session/PlaybackState;)V")
         hookElement("Lapp/morphe/extension/music/patches/PlaylistDisplay;->element")
         PreferenceScreen.PLAYER.addPreferences(
             SwitchPreference("morphe_music_manual_replacement"),

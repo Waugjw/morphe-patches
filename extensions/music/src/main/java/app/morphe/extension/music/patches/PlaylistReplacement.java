@@ -29,7 +29,7 @@ public final class PlaylistReplacement {
     private static final AtomicBoolean running = new AtomicBoolean();
     private static final AtomicBoolean changed = new AtomicBoolean();
     private static volatile Session session;
-    private static final AtomicLong editRevision = new AtomicLong();
+    static final AtomicLong editRevision = new AtomicLong();
     private static final class Session {
         final String playlist;
         final Map<Object,String> attempted = new IdentityHashMap<>();
@@ -45,11 +45,7 @@ public final class PlaylistReplacement {
     private static boolean listening;
 
     static synchronized void begin(String playlist) {
-        if (!listening) {
-            app.morphe.extension.shared.settings.Setting.preferences.preferences
-                    .registerOnSharedPreferenceChangeListener(toggleListener);
-            listening = true;
-        }
+        listenForToggle();
         session = enabled() && !playlist.isEmpty() ? new Session(playlist) : null;
     }
     static boolean active(Object token) { return token == session && token != null && enabled(); }
@@ -60,8 +56,17 @@ public final class PlaylistReplacement {
             app.morphe.extension.shared.Logger.printInfo(() -> "Manual song replacement diagnostic: " + stage);
     }
 
+    static synchronized void listenForToggle() {
+        if (!listening) {
+            app.morphe.extension.shared.settings.Setting.preferences.preferences
+                    .registerOnSharedPreferenceChangeListener(toggleListener);
+            listening = true;
+        }
+    }
+
     public static void menu(Dialog dialog, Object payload) {
         if (dialog == null || !enabled()) return;
+        listenForToggle();
         byte[] bytes = PlaylistTagsPatch.serialize(payload);
         PlaylistTagsProto.Entry entry = PlaylistDisplay.menuEntry(bytes);
         observe(bytes == null ? "menu payload unavailable" : entry == null
@@ -128,37 +133,20 @@ public final class PlaylistReplacement {
                     editor.dismiss();
                     return;
                 }
-                ignore.setEnabled(false);
-                boolean playing = PlaylistDisplay.playingTarget(id) != null;
-                Utils.runOnBackgroundThread(() -> {
-                    boolean playable = playing || PlaylistDisplay.verify(id, false) != null;
-                    Utils.runOnMainThread(() -> {
-                        if (!enabled() || revision != editRevision.get() || !editor.isShowing()) return;
-                        if (!playable) {
-                            input.setError(str("morphe_music_replace_song_unavailable"));
-                            ignore.setEnabled(true);
-                            new AlertDialog.Builder(context)
-                                    .setMessage(str("morphe_music_replace_song_preview"))
-                                    .setNegativeButton(android.R.string.cancel, null)
-                                    .setPositiveButton(android.R.string.ok, (prompt, which) -> {
-                                        var intent = new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                                                android.net.Uri.parse("https://music.youtube.com/watch?v=" + id))
-                                                .setPackage(context.getPackageName());
-                                        try {
-                                            context.startActivity(intent);
-                                            editor.dismiss();
-                                        } catch (android.content.ActivityNotFoundException ex) {
-                                            observe("native watch intent unavailable");
-                                        }
-                                    }).show();
-                            return;
-                        }
-                        mappings.put(entry, id);
-                        queueChanged();
-                        editor.dismiss();
-                        Toast.makeText(context, str("morphe_music_replace_song_saved"), Toast.LENGTH_SHORT).show();
-                    });
-                });
+                new AlertDialog.Builder(context).setMessage(str("morphe_music_replace_song_preview"))
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(android.R.string.ok, (prompt, which) -> {
+                            var intent = new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("https://music.youtube.com/watch?v=" + id))
+                                    .setPackage(context.getPackageName());
+                            try {
+                                context.startActivity(intent);
+                                ReplacementPreview.start(entry, id, revision);
+                                editor.dismiss();
+                            } catch (android.content.ActivityNotFoundException ex) {
+                                input.setError(str("morphe_music_replace_song_unavailable"));
+                            }
+                        }).show();
             });
         });
     }

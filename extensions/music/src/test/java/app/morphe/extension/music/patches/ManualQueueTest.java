@@ -5,6 +5,7 @@ import static org.junit.Assert.*;
 
 public final class ManualQueueTest {
     @Test public void exactOccurrenceAndLinks() {
+        assertEquals("BQqf7AuZpYM", ManualQueue.id("https://youtu.be/BQqf7AuZpYM"));
         Object a = new String("same"), b = new String("same"), target = new String("same");
         Object[] before = {a, b};
         assertTrue(ManualQueue.index(before, b) == 1);
