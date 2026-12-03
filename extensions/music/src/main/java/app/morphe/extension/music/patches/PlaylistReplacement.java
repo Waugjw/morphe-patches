@@ -64,49 +64,62 @@ public final class PlaylistReplacement {
         }
     }
 
-    public static void menu(Dialog dialog, Object payload) {
-        if (dialog == null || !enabled()) return;
+    private static String menuToken;
+    private static PlaylistTagsProto.Entry menuSource;
+
+    public static byte[] menuItem(Object menu) {
+        menuToken = null;
+        menuSource = null;
+        if (!enabled()) return null;
         listenForToggle();
-        byte[] bytes = PlaylistTagsPatch.serialize(payload);
-        PlaylistTagsProto.Entry entry = PlaylistDisplay.menuEntry(bytes);
-        observe(bytes == null ? "menu payload unavailable" : entry == null
-                ? "menu without verified occurrence" : "menu identity verified");
-        if (entry == null) return;
-        View list = dialog.findViewById(ResourceUtils.getIdIdentifier("bottom_sheet_list"));
-        if (list == null || !(list.getParent() instanceof ViewGroup container)) {
-            observe("menu list or container missing");
-            return;
+        var entry = PlaylistDisplay.menuEntry(PlaylistTagsPatch.serialize(menu));
+        if (entry == null) {
+            observe("menu without verified occurrence");
+            return null;
         }
-        String tag = "morphe_replace_song_action";
-        View old = container.findViewWithTag(tag);
-        if (old != null) container.removeView(old);
-        var context = container.getContext();
-        var button = new LinearLayout(context);
-        button.setTag(tag);
-        button.setGravity(Gravity.CENTER_VERTICAL);
-        button.setMinimumHeight(Dim.dp(56));
-        button.setPaddingRelative(Dim.dp(24), Dim.dp8, Dim.dp(24), Dim.dp8);
-        Drawable background = list.getBackground();
-        Drawable.ConstantState style = background == null ? null : background.getConstantState();
-        if (style != null) button.setBackground(style.newDrawable().mutate());
-        else button.setBackgroundColor(ThemeUtils.getAppBackgroundColor());
-        button.setForeground(context.getDrawable(
-                ThemeUtils.getThemeResourceId(context, android.R.attr.selectableItemBackground)));
-        var label = PlaylistTagsDialogs.createLineText(context, str("morphe_music_replace_song"), 16);
-        int iconId = ResourceUtils.getDrawableIdentifier("morphe_replace_song_swap");
-        Drawable icon = iconId == 0 ? null : context.getDrawable(iconId);
-        if (icon != null) {
-            icon.setTint(label.getCurrentTextColor());
-            label.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, null, null, null);
-            label.setCompoundDrawablePadding(Dim.dp(24));
+        menuToken = java.util.UUID.randomUUID().toString();
+        menuSource = entry;
+        var nav = app.morphe.extension.shared.innertube.Menu.MenuNavigationItemRenderer.newBuilder()
+                .setText(app.morphe.extension.shared.innertube.Menu.MenuText.newBuilder().addRuns(
+                        app.morphe.extension.shared.innertube.Menu.MenuTextRun.newBuilder()
+                                .setText(str("morphe_music_replace_song"))))
+                .setIcon(app.morphe.extension.shared.innertube.Menu.MenuIcon.newBuilder().setIconType(18))
+                .setMorpheReplacementToken(menuToken);
+        return app.morphe.extension.shared.innertube.Menu.MenuItem.newBuilder()
+                .setMenuNavigationItemRenderer(nav).build().toByteArray();
+    }
+
+    public static java.util.List<?> insertItem(java.util.List<?> items, Object newItem) {
+        try {
+            for (int i = 0; i < items.size(); i++) {
+                byte[] bytes = PlaylistTagsPatch.serialize(items.get(i));
+                if (bytes == null) continue;
+                var row = new ProtoMessage(bytes);
+                for (int renderer : new int[]{66441108, 66441155}) {
+                    if (row.messagePath(renderer, 3, 163162354).varintField(2) != 2) continue;
+                    var result = new java.util.ArrayList<Object>(items);
+                    result.add(i + 1, newItem);
+                    return result;
+                }
+            }
+        } catch (IllegalArgumentException ex) {
+            observe("unrecognized queue menu item");
         }
-        button.addView(label);
-        container.addView(button, 0, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        button.setOnClickListener(v -> {
-            if (!enabled()) return;
-            long revision = editRevision.incrementAndGet();
-            dialog.dismiss();
+        return items;
+    }
+
+    public static void menuClick(Object item) {
+        if (!enabled() || menuToken == null) return;
+        byte[] bytes = PlaylistTagsPatch.serialize(item);
+        if (bytes == null) return;
+        try {
+            if (!menuToken.equals(new ProtoMessage(bytes).messageField(66441155).stringField(536870907))) return;
+        } catch (IllegalArgumentException malformed) { return; }
+        var entry = menuSource;
+        menuToken = null;
+        var context = Utils.getActivity();
+        if (context == null || entry == null) return;
+        long revision = editRevision.incrementAndGet();
             EditText input = CustomDialog.createEditText(context);
             input.setSingleLine();
             input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -148,7 +161,6 @@ public final class PlaylistReplacement {
                             }
                         }).show();
             });
-        });
     }
 
     static boolean mapped(EnableAudioVideoSwitchPatch.QueueAccess queue, int index) {

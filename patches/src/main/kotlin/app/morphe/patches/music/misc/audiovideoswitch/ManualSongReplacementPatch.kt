@@ -1,5 +1,15 @@
 package app.morphe.patches.music.misc.audiovideoswitch
 
+import app.morphe.patcher.util.addMethod
+import app.morphe.patcher.util.cloneParameters
+import app.morphe.patcher.util.getReference
+import app.morphe.patcher.util.registersUsed
+import app.morphe.patches.music.interaction.downloads.MusicMenuBottomSheetItemsFingerprint
+import app.morphe.patches.music.interaction.downloads.MenuItemClickFingerprint
+import app.morphe.patches.shared.misc.fix.proto.fixProtoLibraryPatch
+import app.morphe.patches.shared.misc.fix.proto.parseByteArrayMethodRef
+import app.morphe.patches.shared.misc.fix.proto.protoDefaultInstance
+import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import app.morphe.patches.music.misc.mediasession.addSetMetadataWithSessionHook
 import app.morphe.patches.music.misc.mediasession.addSetPlaybackStateHook
 import app.morphe.patches.music.misc.mediasession.mediaSessionHookPatch
@@ -32,7 +42,7 @@ val manualSongReplacementPatch = patch(
     default = false,
 ) {
     dependsOn(
-        mediaSessionHookPatch, enableAudioVideoSwitchPatch, playlistTrackTapPatch, elementProtoParserHookPatch,
+        fixProtoLibraryPatch, mediaSessionHookPatch, enableAudioVideoSwitchPatch, playlistTrackTapPatch, elementProtoParserHookPatch,
         patch {
             execute {
                 copyResources("manualsongreplacement", ResourceGroup("drawable", "morphe_replace_song_swap.xml"))
@@ -72,17 +82,50 @@ val manualSongReplacementPatch = patch(
                 "iget-object v0, p0, $field\nreturn-object v0",
             )
         }
-        val field = MenuBottomSheetItemsFingerprint.instructionMatches.first().fieldReference
-        MenuBottomSheetOnStartFingerprint.let { fingerprint ->
-            fingerprint.method.apply {
-                val index = fingerprint.instructionMatches.first().index
-                val dialog = getInstruction<TwoRegisterInstruction>(index).registerA
-                val menu = findFreeRegister(index + 1, dialog)
-                addInstructions(index + 1, """
-                    iget-object v$menu, p0, $field
-                    invoke-static {v$dialog, v$menu}, Lapp/morphe/extension/music/patches/PlaylistReplacement;->menu(Landroid/app/Dialog;Ljava/lang/Object;)V
+        val replacement = "Lapp/morphe/extension/music/patches/PlaylistReplacement;"
+        MusicMenuBottomSheetItemsFingerprint.let { fp ->
+            val menu = fp.instructionMatches.first().fieldReference
+            val item = fp.instructionMatches[3].instruction.getReference<TypeReference>()!!.type
+            val insert = fp.classDef.addMethod(
+                name = "patch_manualReplacementItems",
+                accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.STATIC),
+                parameters = listOf("Ljava/util/List;", fp.classDef.type),
+                returnType = "Ljava/util/List;",
+                smali = """
+                    iget-object v0, p1, $menu
+                    invoke-static { v0 }, $replacement->menuItem(Ljava/lang/Object;)[B
+                    move-result-object v0
+                    if-eqz v0, :original
+                    sget-object v1, ${protoDefaultInstance(item)}
+                    invoke-static { v1, v0 }, ${parseByteArrayMethodRef.get()!!}
+                    move-result-object v0
+                    invoke-static { p0, v0 }, $replacement->insertItem(Ljava/util/List;Ljava/lang/Object;)Ljava/util/List;
+                    move-result-object p0
+                    :original
+                    return-object p0
+                """
+            )
+            val iterator = fp.instructionMatches[1]
+            val list = iterator.instruction.registersUsed.first()
+            fp.method.cloneParameters().apply {
+                // cloneParameters prepends moves; locate the iterator in the cloned implementation.
+                val index = implementation!!.instructions.indexOfFirst {
+                    it.getReference<com.android.tools.smali.dexlib2.iface.reference.MethodReference>() == iterator.methodReference
+                }
+                require(index >= 0)
+                addInstructions(index, """
+                    invoke-static { v$list, p0 }, $insert
+                    move-result-object v$list
                 """)
             }
+        }
+        MenuItemClickFingerprint.let { fp ->
+            val field = fp.instructionMatches.first().fieldReference
+            val register = fp.method.findFreeRegister(0)
+            fp.method.addInstructions(0, """
+                iget-object v$register, p0, $field
+                invoke-static { v$register }, $replacement->menuClick(Ljava/lang/Object;)V
+            """)
         }
     }
 }
