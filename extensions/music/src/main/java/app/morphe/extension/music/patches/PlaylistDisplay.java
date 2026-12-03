@@ -75,7 +75,10 @@ public final class PlaylistDisplay {
 
     static synchronized void remember(String id, Track track) {
         tracks.put(id, track);
+        Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(null, id));
     }
+
+    static synchronized Track track(String id) { return tracks.get(id); }
 
     static synchronized void prepare(String id) {
         if (!PlaylistReplacement.enabled() || tracks.containsKey(id) || !requested.add(id)) return;
@@ -116,8 +119,7 @@ public final class PlaylistDisplay {
         prepare(id);
         Track track;
         synchronized (PlaylistDisplay.class) { track = tracks.get(id); }
-        if (track == null) return identified;
-        byte[] result = replaceQueueActions(render(identified, track), entry.video(), id);
+        byte[] result = replaceQueueActions(track == null ? identified : render(identified, track), entry.video(), id);
         return PlaylistReplacement.enabled() && id.equals(PlaylistReplacement.mappings.get(entry))
                 ? result : identified;
     }
@@ -132,18 +134,21 @@ public final class PlaylistDisplay {
     }
 
     static byte[] replaceQueueActions(byte[] row, String originalId, String targetId) {
+        return path(row, menu -> queueMenu(menu, originalId, targetId),
+                RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
+    }
+
+    static byte[] queueMenu(byte[] menu, String originalId, String targetId) {
         byte[] original = utf8(originalId);
         byte[] target = utf8(targetId);
         UnaryOperator<byte[]> swap = id -> Arrays.equals(original, id) ? target : id;
-        return path(row, menu -> {
-            for (int item : new int[]{66441155, 77258115}) {
-                menu = path(menu, command -> {
-                    byte[] direct = path(command, swap, 1);
-                    return path(direct, swap, 4, WATCH, 1);
-                }, 1, item, 3, 163162354, 1);
-            }
-            return menu;
-        }, RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
+        for (int item : new int[]{66441108, 66441155, 77258115}) {
+            menu = path(menu, command -> {
+                byte[] direct = path(command, swap, 1);
+                return path(direct, swap, 4, WATCH, 1);
+            }, 1, item, 3, 163162354, 1);
+        }
+        return menu;
     }
 
     private static byte[] utf8(String value) { return value.getBytes(StandardCharsets.UTF_8); }

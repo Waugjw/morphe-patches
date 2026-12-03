@@ -40,6 +40,7 @@ public final class PlaylistReplacement {
     private static final android.content.SharedPreferences.OnSharedPreferenceChangeListener toggleListener =
             (prefs, key) -> { if ("morphe_music_manual_replacement".equals(key)) {
                 session = null;
+                Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(null, null));
                 editRevision.incrementAndGet();
             } };
     private static boolean listening;
@@ -120,47 +121,47 @@ public final class PlaylistReplacement {
         var context = Utils.getActivity();
         if (context == null || entry == null) return;
         long revision = editRevision.incrementAndGet();
-            EditText input = CustomDialog.createEditText(context);
-            input.setSingleLine();
-            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-            input.setHint(str("morphe_music_replace_song_link"));
-            String saved;
-            synchronized (mappings) { saved = mappings.get(entry); }
-            if (saved != null) input.setText("https://youtu.be/" + saved);
-            var builder = new AlertDialog.Builder(context).setTitle(str("morphe_music_replace_song")).setView(input)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok, null);
-            if (saved != null) builder.setNeutralButton(str("morphe_music_replace_song_restore"), (d,w) -> {
-                editRevision.incrementAndGet();
+        EditText input = CustomDialog.createEditText(context);
+        input.setSingleLine();
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setHint(str("morphe_music_replace_song_link"));
+        String saved;
+        synchronized (mappings) { saved = mappings.get(entry); }
+        if (saved != null) input.setText("https://youtu.be/" + saved);
+        var builder = new AlertDialog.Builder(context).setTitle(str("morphe_music_replace_song")).setView(input)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, null);
+        if (saved != null) builder.setNeutralButton(str("morphe_music_replace_song_restore"), (d,w) -> {
+            editRevision.incrementAndGet();
+            mappings.remove(entry);
+        });
+        AlertDialog editor = builder.show();
+        editor.getButton(-1).setOnClickListener(ignore -> {
+            String id = ManualQueue.id(input.getText().toString());
+            if (id == null) {
+                input.setError(str("morphe_music_replace_song_invalid_link"));
+                return;
+            }
+            if (entry.video().equals(id)) {
                 mappings.remove(entry);
-            });
-            AlertDialog editor = builder.show();
-            editor.getButton(-1).setOnClickListener(ignore -> {
-                String id = ManualQueue.id(input.getText().toString());
-                if (id == null) {
-                    input.setError(str("morphe_music_replace_song_invalid_link"));
-                    return;
-                }
-                if (entry.video().equals(id)) {
-                    mappings.remove(entry);
-                    editor.dismiss();
-                    return;
-                }
-                new AlertDialog.Builder(context).setMessage(str("morphe_music_replace_song_preview"))
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .setPositiveButton(android.R.string.ok, (prompt, which) -> {
-                            var intent = new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse("https://music.youtube.com/watch?v=" + id))
-                                    .setPackage(context.getPackageName());
-                            try {
-                                context.startActivity(intent);
-                                ReplacementPreview.start(entry, id, revision);
-                                editor.dismiss();
-                            } catch (android.content.ActivityNotFoundException ex) {
-                                input.setError(str("morphe_music_replace_song_unavailable"));
-                            }
-                        }).show();
-            });
+                editor.dismiss();
+                return;
+            }
+            new AlertDialog.Builder(context).setMessage(str("morphe_music_replace_song_preview"))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(android.R.string.ok, (prompt, which) -> {
+                        var intent = new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://music.youtube.com/watch?v=" + id))
+                                .setPackage(context.getPackageName());
+                        try {
+                            context.startActivity(intent);
+                            ReplacementPreview.start(entry, id, revision);
+                            editor.dismiss();
+                        } catch (android.content.ActivityNotFoundException ex) {
+                            input.setError(str("morphe_music_replace_song_unavailable"));
+                        }
+                    }).show();
+        });
     }
 
     static boolean mapped(EnableAudioVideoSwitchPatch.QueueAccess queue, int index) {

@@ -1,5 +1,11 @@
 package app.morphe.patches.music.misc.audiovideoswitch
 
+import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.opcode
+import app.morphe.patcher.string
+import app.morphe.patches.shared.misc.fix.proto.GET_GENERATED_REGISTRY
+import app.morphe.patches.shared.misc.fix.proto.parseByteArrayWithRegistryMethodRef
+import com.android.tools.smali.dexlib2.Opcode
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.cloneParameters
 import app.morphe.patcher.util.getReference
@@ -35,6 +41,13 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.util.findFreeRegister
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
+
+private object PlaylistShelfBind : Fingerprint(
+    returnType = "V",
+    parameters = listOf("L", "Ljava/lang/Object;"),
+    filters = listOf(opcode(Opcode.CHECK_CAST), string("isDraggable"),
+        string("sectionControllerPosition"), string("carouselItemWidth"), string("backgroundColor")),
+)
 
 val manualSongReplacementPatch = patch(
     name = "Manual song replacement",
@@ -81,6 +94,39 @@ val manualSongReplacementPatch = patch(
                 "patch_playlistPayload",
                 "iget-object v0, p0, $field\nreturn-object v0",
             )
+        }
+        PlaylistShelfBind.let { fp ->
+            val bind = fp.method
+            val row = fp.instructionMatches.first().instruction.getReference<TypeReference>()!!.type
+            val context = bind.parameterTypes.first()
+            val holder = "Lapp/morphe/extension/music/patches/PlaylistShelfBinding\$Holder;"
+            fp.classDef.addPatchInterface(holder, "patch_rebindPlaylistRow", """
+                check-cast p1, $context
+                invoke-virtual { p0, p1, p2 }, $bind
+                return-void
+            """)
+            val transform = fp.classDef.addMethod(
+                name = "patch_preparePlaylistRow",
+                accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.STATIC),
+                parameters = listOf(fp.classDef.type, context.toString(), "Ljava/lang/Object;"),
+                returnType = "Ljava/lang/Object;",
+                smali = """
+                    invoke-static { p0, p1, p2 }, Lapp/morphe/extension/music/patches/PlaylistShelfBinding;->bind(${holder}Ljava/lang/Object;Ljava/lang/Object;)[B
+                    move-result-object v0
+                    if-eqz v0, :original
+                    sget-object v1, ${protoDefaultInstance(row)}
+                    invoke-static { }, $GET_GENERATED_REGISTRY
+                    move-result-object v2
+                    invoke-static { v1, v0, v2 }, ${parseByteArrayWithRegistryMethodRef.get()!!}
+                    move-result-object p2
+                    :original
+                    return-object p2
+                """
+            )
+            bind.addInstructions(0, """
+                invoke-static/range { p0 .. p2 }, $transform
+                move-result-object p2
+            """)
         }
         val replacement = "Lapp/morphe/extension/music/patches/PlaylistReplacement;"
         MusicMenuBottomSheetItemsFingerprint.let { fp ->

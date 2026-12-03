@@ -50,15 +50,19 @@ final class PlaylistMappings {
         if (prefs == null) return;
         prefs.edit().putString(key(row), target).apply();
         cache.put(row, target);
+        Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(row, null));
     }
     synchronized void remove(PlaylistTagsProto.Entry row) {
         load();
         if (prefs != null) prefs.edit().remove(key(row)).apply();
         cache.remove(row);
+        Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(row, null));
     }
     synchronized void clear() {
         load();
         if (prefs != null) prefs.edit().clear().apply();
         cache.clear();
+        PlaylistReplacement.editRevision.incrementAndGet();
+        Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(null, null));
     }
 }
