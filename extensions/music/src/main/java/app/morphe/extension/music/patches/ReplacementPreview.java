@@ -23,6 +23,11 @@ public final class ReplacementPreview {
         if (state == null || state.getState() != PlaybackState.STATE_PLAYING) interruptions++;
     }
 
+    static boolean progressed(long before, long after, long elapsed) {
+        return before >= 0 && elapsed > 0 && elapsed <= 3500 && after > before
+                && after - before <= 2 * elapsed + 500;
+    }
+
     static void start(PlaylistTagsProto.Entry entry, String target, long revision) {
         long deadline = SystemClock.elapsedRealtime() + 60_000;
         Utils.runOnMainThreadDelayed(new Runnable() {
@@ -45,8 +50,7 @@ public final class ReplacementPreview {
                         && state != null && state.getState() == PlaybackState.STATE_PLAYING
                         && m != null && target.equals(m.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
                         && target.equals(VideoInformation.getVideoId()) && time >= 0) {
-                    if (previous == current && epoch == interruptions && time > position
-                            && time - position <= 2 * (now - sampledAt) + 500) {
+                    if (previous == current && epoch == interruptions && progressed(position, time, now - sampledAt)) {
                         String title = m.getString(MediaMetadata.METADATA_KEY_TITLE);
                         String artist = m.getString(MediaMetadata.METADATA_KEY_ARTIST);
                         long duration = m.getLong(MediaMetadata.METADATA_KEY_DURATION);

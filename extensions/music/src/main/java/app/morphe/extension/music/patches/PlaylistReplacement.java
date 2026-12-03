@@ -1,25 +1,15 @@
 package app.morphe.extension.music.patches;
 
 import android.app.AlertDialog;
-import android.app.Dialog;
 import android.text.InputType;
-import android.view.View;
-import android.view.ViewGroup;
-import android.graphics.drawable.Drawable;
-import android.widget.LinearLayout;
-import android.view.Gravity;
-import app.morphe.extension.shared.theme.ThemeUtils;
-import app.morphe.extension.shared.ui.Dim;
 import app.morphe.extension.shared.ui.CustomDialog;
 import static app.morphe.extension.shared.StringRef.str;
 import android.widget.EditText;
-import android.widget.Toast;
 import java.util.Map;
 import java.util.IdentityHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import app.morphe.extension.music.settings.Settings;
-import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
 import static app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.capturedQueue;
 
@@ -32,6 +22,7 @@ public final class PlaylistReplacement {
     static final AtomicLong editRevision = new AtomicLong();
     private static final class Session {
         final String playlist;
+        volatile boolean applied;
         final Map<Object,String> attempted = new IdentityHashMap<>();
         Session(String playlist) { this.playlist = playlist; }
     }
@@ -179,7 +170,7 @@ public final class PlaylistReplacement {
     static void queueChanged() {
         Session selected = session;
         if (!active(selected)) return;
-        synchronized (mappings) { if (mappings.isEmpty()) return; }
+        synchronized (mappings) { if (mappings.isEmpty() && !selected.applied) return; }
         changed.set(true);
         if (!running.compareAndSet(false, true)) return;
         Utils.runOnBackgroundThread(() -> {
@@ -205,18 +196,19 @@ public final class PlaylistReplacement {
         for (int i = current; i < rows.length && active(selected); i++) {
             Object row = rows[i];
             if (!(row instanceof Row r)) continue;
-            var key = PlaylistTagsProto.entry(PlaylistTagsPatch.serialize(r.patch_playlistPayload()));
-            if (key == null || !selected.playlist.equals(key.playlist())
-                    || !key.video().equals(queue.patch_atvVideoId(row))) continue;
-            String id;
-            synchronized (mappings) { id = mappings.get(key); }
-            if (id == null || id.equals(selected.attempted.put(row, id))) continue;
+            var previous = ManualSongReplacement.replacedEntry(queue, row);
+            var key = previous != null ? previous :
+                    PlaylistTagsProto.entry(PlaylistTagsPatch.serialize(r.patch_playlistPayload()));
+            if (key == null || !selected.playlist.equals(key.playlist())) continue;
+            String currentId = queue.patch_atvVideoId(row);
+            if (previous == null && !key.video().equals(currentId)) continue;
+            String choice = mappings.get(key);
+            String id = choice == null ? key.video() : choice;
+            if (id.equals(currentId) || id.equals(selected.attempted.put(row, id))) continue;
             try {
-                ManualSongReplacement.replace(Utils.getContext(), queue, row, id, () -> {
-                    synchronized (mappings) {
-                        return active(selected) && id.equals(mappings.get(key));
-                    }
-                });
+                selected.applied = true;
+                ManualSongReplacement.replace(Utils.getContext(), queue, row, id,
+                        () -> active(selected) && java.util.Objects.equals(choice, mappings.get(key)));
             } catch (Exception ignored) { /* Keep the source when validation fails. */ }
         }
     }

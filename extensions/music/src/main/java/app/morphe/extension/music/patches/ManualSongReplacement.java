@@ -17,7 +17,7 @@ import static app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.*;
 
 final class ManualSongReplacement {
     // Access only under AutoSongVersionPatch.queueEditLock. Native row identity scopes choices to this queue.
-    private record Choice(WeakReference<Object> row, String original) {}
+    private record Choice(WeakReference<Object> row, String original, PlaylistTagsProto.Entry entry) {}
     private static final ArrayList<Choice> originals = new ArrayList<>();
     private static final IdentityHashMap<Object, Object> pending = new IdentityHashMap<>();
     private static WeakReference<Object> lane = new WeakReference<>(null);
@@ -30,6 +30,14 @@ final class ManualSongReplacement {
     static String original(QueueAccess queue, Object row) {
         synchronized (AutoSongVersionPatch.queueEditLock) {
             return queue.patch_atvPrimaryLane() == lane.get() ? lookup(row) : null;
+        }
+    }
+
+    static PlaylistTagsProto.Entry replacedEntry(QueueAccess queue, Object row) {
+        synchronized (AutoSongVersionPatch.queueEditLock) {
+            if (lane.get() == queue.patch_atvPrimaryLane())
+                for (var choice : originals) if (choice.row.get() == row) return choice.entry;
+            return null;
         }
     }
 
@@ -138,8 +146,11 @@ final class ManualSongReplacement {
                     lane = new WeakReference<>(owner);
                 }
                 String first = lookup(selected);
+                var entry = replacedEntry(queue, selected);
+                if (entry == null && selected instanceof PlaylistReplacement.Row r)
+                    entry = PlaylistTagsProto.entry(PlaylistTagsPatch.serialize(r.patch_playlistPayload()));
                 originals.removeIf(choice -> choice.row.get() == null || choice.row.get() == selected);
-                originals.add(new Choice(new WeakReference<>(inserted), first == null ? sourceId : first));
+                originals.add(new Choice(new WeakReference<>(inserted), first == null ? sourceId : first, entry));
                 if (!await(() -> ManualQueue.replaced(before, queue.patch_atvItems(), position, inserted), 1500))
                     return "Queue removal could not be confirmed";
                 return "Song replaced";

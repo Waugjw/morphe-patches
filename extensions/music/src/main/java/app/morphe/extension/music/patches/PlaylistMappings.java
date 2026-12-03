@@ -56,6 +56,7 @@ final class PlaylistMappings {
         load();
         if (prefs != null) prefs.edit().remove(key(row)).apply();
         cache.remove(row);
+        PlaylistReplacement.queueChanged();
         Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(row, null));
     }
     synchronized void clear() {

@@ -11,15 +11,9 @@ import java.util.HashMap;
 import java.util.function.UnaryOperator;
 import java.util.LinkedHashMap;
 import java.util.UUID;
-import org.json.JSONObject;
-import org.json.JSONArray;
-import java.net.SocketTimeoutException;
-import app.morphe.extension.shared.Logger;
-import app.morphe.extension.music.shared.WebRequests;
 import app.morphe.extension.shared.Utils;
 
 import static app.morphe.extension.music.patches.AndroidAutoBrowseResponseParser.*;
-import static app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.*;
 
 public final class PlaylistDisplay {
     record Track(String title, String artist, String artwork, long seconds) {}

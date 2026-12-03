@@ -3,7 +3,7 @@ package app.morphe.extension.music.patches;
 import java.io.ByteArrayOutputStream;
 import com.google.protobuf.CodedOutputStream;
 import org.junit.Test;
-import org.json.JSONObject;
+import app.morphe.extension.music.patches.jam.QueueCommand;
 import static org.junit.Assert.*;
 
 public class PlaylistDisplayTest {
@@ -14,6 +14,24 @@ public class PlaylistDisplayTest {
         out.flush();
         return bytes.toByteArray();
     }
+    @Test public void previewNeedsForwardPlaybackWithoutASeekJump() {
+        assertFalse(ReplacementPreview.progressed(-1, 1000, 1000));
+        assertFalse(ReplacementPreview.progressed(1000, 1000, 1000));
+        assertFalse(ReplacementPreview.progressed(1000, 20000, 1000));
+        assertFalse(ReplacementPreview.progressed(3000, 1000, 1000));
+        assertTrue(ReplacementPreview.progressed(1000, 2000, 1000));
+    }
+
+    @Test public void queueCommandsUseMappedIdWithColdMetadata() throws Exception {
+        String from = "UTOZWO1rGzE", to = "BQqf7AuZpYM";
+        for (boolean next : new boolean[]{true, false}) {
+            byte[] before = field(1, field(66441108, field(3, QueueCommand.encode(from, next))));
+            byte[] after = PlaylistDisplay.queueMenu(before, from, to);
+            byte[] command = new ProtoMessage(after).messagePath(1, 66441108, 3).serializedBytes();
+            assertArrayEquals(QueueCommand.decode(QueueCommand.encode(to, next)), QueueCommand.decode(command));
+        }
+    }
+
     @Test public void collaboratorMenusKeepSeparateOccurrenceIDs() {
         byte[] menu = new byte[0];
         var first = new PlaylistTagsProto.Entry("PL1", "itemA", "UTOZWO1rGzE");
