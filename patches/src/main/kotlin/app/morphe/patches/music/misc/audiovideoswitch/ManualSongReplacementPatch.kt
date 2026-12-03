@@ -1,6 +1,8 @@
 package app.morphe.patches.music.misc.audiovideoswitch
 
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.checkCast
+import app.morphe.patcher.literal
 import app.morphe.patcher.opcode
 import app.morphe.patcher.string
 import app.morphe.patches.shared.misc.fix.proto.GET_GENERATED_REGISTRY
@@ -42,10 +44,17 @@ import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.util.findFreeRegister
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
+// Resolve the native renderer class from its registered protobuf extension.
+private object PlaylistShelfExtension : Fingerprint(
+    name = "<clinit>",
+    filters = listOf(opcode(Opcode.CONST_CLASS), literal(161_429_595)),
+)
+
 private object PlaylistShelfBind : Fingerprint(
     returnType = "V",
     parameters = listOf("L", "Ljava/lang/Object;"),
-    filters = listOf(opcode(Opcode.CHECK_CAST), string("isDraggable"),
+    filters = listOf(checkCast({ PlaylistShelfExtension.instructionMatches.first().instruction
+        .getReference<TypeReference>()!!.type }), string("isDraggable"),
         string("sectionControllerPosition"), string("carouselItemWidth"), string("backgroundColor")),
 )
 
