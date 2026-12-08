@@ -211,7 +211,7 @@ final class PlaylistTagsProto {
         return isPlaylistId(id) ? id : null;
     }
 
-    private static boolean isPlaylistId(String id) {
+    static boolean isPlaylistId(String id) {
         return !id.startsWith(RADIO_PLAYLIST_PREFIX)
                 && !id.startsWith(ALBUM_PLAYLIST_PREFIX)
                 && PLAYLIST_ID_PATTERN.matcher(id).matches();
