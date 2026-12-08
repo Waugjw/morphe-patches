@@ -17,23 +17,14 @@ import static app.morphe.extension.shared.innertube.IconOuterClass.YTIconType.SP
 import static app.morphe.extension.shared.innertube.IconOuterClass.YTIconType.YT_FILL_DOWNLOAD_24_VALUE;
 
 import android.app.Activity;
-import android.view.View;
-import android.view.ViewGroup;
-import android.view.ViewParent;
-import android.widget.AdapterView;
-import android.widget.ListAdapter;
 import android.widget.ImageView;
 
 import androidx.annotation.Nullable;
 
-import com.google.protobuf.CodedInputStream;
 import com.google.protobuf.InvalidProtocolBufferException;
-import com.google.protobuf.WireFormat;
 import com.google.protobuf.MessageLite;
 
-import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 
 import app.morphe.extension.music.settings.Settings;
@@ -96,39 +87,46 @@ public final class PlaybackSpeedMenuPatch {
 
     /** Injection point. Adds our row only when a native download row is present. */
     public static List<?> addPlaybackSpeedMenuItem(List<?> items, Object item) {
-        return placeSpeedItem(items, item, "build");
+        return placeSpeedItem(items, item);
     }
 
     /** Injection point. Checks the final renderer list before the app starts binding rows. */
-    public static List<?> positionPlaybackSpeedItem(List<?> items, String route) {
+    public static List<?> positionPlaybackSpeedItem(List<?> items) {
         if (!Settings.PLAYBACK_SPEED_ACTIVE) return items;
-        return placeSpeedItem(items, null, route);
+        return placeSpeedItem(items, null);
     }
 
-    private static List<?> placeSpeedItem(List<?> items, @Nullable Object candidate, String route) {
+    static List<?> placeSpeedItem(List<?> items, @Nullable Object candidate) {
+        int speedCount = 0;
         int oldSpeed = -1;
         int anchor = -1;
-        ArrayList<Object> updated = new ArrayList<>(items.size());
         Object speed = candidate;
         for (int i = 0; i < items.size(); i++) {
             Object row = items.get(i);
             MenuItem item = readItem(row);
-            if (item != null && item.getMenuNavigationItemRenderer().getMorphePlaybackSpeed()) {
-                if (oldSpeed < 0) {
+            if (item == null) continue;
+            if (item.getMenuNavigationItemRenderer().getMorphePlaybackSpeed()) {
+                if (speedCount++ == 0) {
                     oldSpeed = i;
                     speed = row;
                 }
-                continue;
+            } else if (anchor < 0 && downloadKind(item) != null) {
+                anchor = i;
             }
-            if (anchor < 0 && item != null && downloadKind(item) != null) anchor = updated.size();
-            updated.add(row);
         }
-        if (speed == null) return items;
+        if (speed == null || (anchor < 0 && speedCount == 0)
+                || (anchor >= 0 && speedCount == 1 && oldSpeed == anchor + 1)) return items;
 
-        int target = anchor < 0 ? -1 : anchor + 1;
-        if (target >= 0) updated.add(target, speed);
-        logOrder(route + "/input", items, anchor, oldSpeed, target, -1);
-        logOrder(route + "/output", updated, anchor, oldSpeed, target, target);
+        ArrayList<Object> updated = new ArrayList<>(items.size() + 1 - speedCount);
+        for (int i = 0; i < items.size(); i++) {
+            Object row = items.get(i);
+            // Singleton removal uses its known index. Parse again only for anomalous duplicates.
+            MenuItem item = speedCount > 1 ? readItem(row) : null;
+            if (i != oldSpeed && (item == null || !item.getMenuNavigationItemRenderer().getMorphePlaybackSpeed())) {
+                updated.add(row);
+            }
+            if (i == anchor) updated.add(speed);
+        }
         return updated;
     }
 
@@ -137,7 +135,7 @@ public final class PlaybackSpeedMenuPatch {
         try {
             return item instanceof MessageLite message ? MenuItem.parseFrom(message.toByteArray()) : null;
         } catch (InvalidProtocolBufferException ex) {
-            Logger.printDebug(() -> "Playback speed menu: unreadable row " + rowId(item));
+            Logger.printDebug(() -> "Playback speed menu: unreadable row", ex);
             return null;
         }
     }
@@ -211,106 +209,6 @@ public final class PlaybackSpeedMenuPatch {
         };
     }
 
-    private static String rowId(Object row) {
-        return row == null ? "null" : row.getClass().getSimpleName()
-                + '@' + Integer.toHexString(System.identityHashCode(row));
-    }
-
-    private static String fields(Object row) {
-        if (!(row instanceof MessageLite message)) return "-";
-        var fields = new ArrayList<Integer>();
-        CodedInputStream input = CodedInputStream.newInstance(message.toByteArray());
-        try {
-            for (int tag = input.readTag(); tag != 0; tag = input.readTag()) {
-                fields.add(WireFormat.getTagFieldNumber(tag));
-                if (!input.skipField(tag)) break;
-            }
-        } catch (IOException ex) {
-            return fields + "?";
-        }
-        return fields.toString();
-    }
-
-    private static String describeRow(Object row) {
-        MenuItem item = readItem(row);
-        if (item == null) return rowId(row) + "/fields=" + fields(row);
-        var nav = item.getMenuNavigationItemRenderer();
-        var service = item.getMenuServiceItemRenderer();
-        var toggle = item.getToggleMenuServiceItemRenderer();
-        var conditionalNav = item.getConditionalNavigationItemRenderer();
-        var conditionalService = item.getConditionalServiceItemRenderer();
-        String kind = nav.getMorphePlaybackSpeed() ? "speed" : nav.getMorpheSmartLoudness() ? "loudness"
-                : downloadKind(item);
-        return rowId(row) + "/kind=" + (kind == null ? "other" : kind) + "/fields=" + fields(row)
-                + "/icons=" + nav.getIcon().getIconType() + "," + service.getIcon().getIconType() + ","
-                + toggle.getDefaultIcon().getIconType() + "," + toggle.getToggledIcon().getIconType() + ","
-                + conditionalNav.getIcon().getIconType() + "," + conditionalService.getIcon().getIconType()
-                + "/commands=" + fields(nav.getNavigationEndpoint()) + fields(service.getServiceEndpoint())
-                + fields(toggle.getDefaultServiceEndpoint()) + fields(toggle.getToggledServiceEndpoint())
-                + fields(conditionalNav.getNavigationEndpoint()) + fields(conditionalService.getServiceEndpoint());
-    }
-
-    private static void logOrder(String route, List<?> rows, int download, int before, int expected, int actual) {
-        if (!Logger.isDebugEnabled()) return;
-        Logger.printDebug(() -> "Playback speed menu: " + route + " count=" + rows.size() + " download=" + download
-                + " before=" + before + " expected=" + expected + " actual=" + actual);
-        for (int index = 0; index < rows.size(); index++) {
-            final int position = index;
-            Logger.printDebug(() -> "Playback speed menu: " + route + '[' + position + "] "
-                    + describeRow(rows.get(position)));
-        }
-    }
-
-    /** Injection point. Records the item accepted by the renderer and the adapter row it produced. */
-    public static void traceRenderedPlaybackSpeedRow(Object rows, Object source, Object bound) {
-        if (!Settings.PLAYBACK_SPEED_ACTIVE || !Logger.isDebugEnabled()) return;
-        int index = rows instanceof Collection<?> collection ? collection.size() : -1;
-        Logger.printDebug(() -> "Playback speed menu: render[" + index + "] " + describeRow(source)
-                + " bound=" + rowId(bound) + " list=" + rowId(rows));
-    }
-
-    /** Injection point. Records order at the ListView adapter boundary using the rendered row IDs. */
-    public static void tracePlaybackSpeedAdapter(ListAdapter adapter) {
-        if (!Settings.PLAYBACK_SPEED_ACTIVE || !Logger.isDebugEnabled() || adapter == null) return;
-        try {
-            for (int index = 0; index < adapter.getCount(); index++) {
-                final int position = index;
-                Logger.printDebug(() -> "Playback speed menu: adapter[" + position + "] bound="
-                        + rowId(adapter.getItem(position)));
-            }
-        } catch (RuntimeException ex) {
-            Logger.printDebug(() -> "Playback speed menu: adapter trace unavailable");
-        }
-    }
-
-    private static void traceVisibleSpeedRow(Object item, View icon) {
-        if (!Logger.isDebugEnabled()) return;
-        icon.post(() -> {
-            View child = icon;
-            for (ViewParent parent = child.getParent(); parent instanceof View view; parent = view.getParent()) {
-                if (view instanceof AdapterView<?> adapter) {
-                    final int position = adapter.getPositionForView(icon);
-                    Logger.printDebug(() -> "Playback speed menu: visible speed=" + position + " source=" + rowId(item));
-                    return;
-                }
-                // Adapter positions in RecyclerView are obfuscated. Log the actual
-                // child index and its screen position separately from the model index.
-                if (view instanceof ViewGroup group
-                        && view.getClass().getName().equals("android.support.v7.widget.RecyclerView")) {
-                    final int visibleChild = group.indexOfChild(child);
-                    final int[] xy = new int[2];
-                    child.getLocationOnScreen(xy);
-                    Logger.printDebug(() -> "Playback speed menu: visible recycler child=" + visibleChild
-                            + " y=" + xy[1] + " source=" + rowId(item));
-                    return;
-                }
-                child = view;
-            }
-            Logger.printDebug(() -> "Playback speed menu: speed bound source=" + rowId(item)
-                    + " view=" + rowId(icon) + " attached=" + icon.isAttachedToWindow());
-        });
-    }
-
     private static boolean isPlaybackSpeedItem(@Nullable Object item) throws InvalidProtocolBufferException {
         return item instanceof MessageLite message && MenuItem.parseFrom(message.toByteArray())
                 .getMenuNavigationItemRenderer().getMorphePlaybackSpeed();
@@ -323,7 +221,6 @@ public final class PlaybackSpeedMenuPatch {
             if (isPlaybackSpeedItem(item)) {
                 int speedIcon = ResourceUtils.getDrawableIdentifier("morphe_ic_sc_speed");
                 if (speedIcon != 0) view.setImageResource(speedIcon);
-                traceVisibleSpeedRow(item, view);
             }
         } catch (InvalidProtocolBufferException ex) {
             Logger.printException(() -> "Could not read the playback speed icon marker", ex);

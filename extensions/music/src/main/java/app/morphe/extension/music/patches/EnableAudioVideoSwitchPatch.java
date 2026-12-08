@@ -526,12 +526,15 @@ public final class EnableAudioVideoSwitchPatch {
             AudioVideoModeAccess mode = lastMode.get();
             if (!keepVideo || busy || crossfadeBlocksSwitch() || !Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
                     || access == null || !access.patch_atvLocal() || mode == null) return;
-            Object item = queueItem(access, access.patch_atvCurrentIndex());
-            if (item == null || !id.equals(VideoInformation.getVideoId())
+            int index = access.patch_atvCurrentIndex();
+            Object item = queueItem(access, index);
+            if (item == null || PlaylistReplacement.mapped(access, index)
+                    || !id.equals(VideoInformation.getVideoId())
                     || !id.equals(access.patch_atvVideoId(item))) return;
             Condition current = () -> keepVideo && Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
                     && queue.get() == access && id.equals(VideoInformation.getVideoId())
-                    && queueItem(access, access.patch_atvCurrentIndex()) == item;
+                    && queueItem(access, access.patch_atvCurrentIndex()) == item
+                    && !PlaylistReplacement.mapped(access, access.patch_atvCurrentIndex());
             busy = true;
             Utils.runOnBackgroundThread(() -> {
                 try {
@@ -846,6 +849,13 @@ public final class EnableAudioVideoSwitchPatch {
 
     private static boolean switchInQueue(Context context, @Nullable QueueAccess access, String currentId,
                                          String targetId, Condition current, Runnable prepare) {
+        synchronized (AutoSongVersionPatch.queueEditLock) {
+            return switchLocked(context, access, currentId, targetId, current, prepare);
+        }
+    }
+
+    private static boolean switchLocked(Context context, QueueAccess access, String currentId,
+                                        String targetId, Condition current, Runnable prepare) {
         if (access == null || !access.patch_atvLocal()) return false;
         Executor executor = access.patch_atvExecutor();
         if (executor == null) return false;
@@ -982,7 +992,7 @@ public final class EnableAudioVideoSwitchPatch {
      * headsets and does not require any special permissions. Both ACTION_DOWN and ACTION_UP are
      * sent, as some players ignore events without a matching up event.
      */
-    private static void dispatchMediaKeyEvent(Context context) {
+    static void dispatchMediaKeyEvent(Context context) {
         if (context.getSystemService(Context.AUDIO_SERVICE) instanceof AudioManager audioManager) {
             try {
                 long now = SystemClock.uptimeMillis();

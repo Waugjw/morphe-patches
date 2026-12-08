@@ -14,6 +14,7 @@ import com.google.protobuf.WireFormat;
 import app.morphe.extension.shared.Logger;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -38,6 +39,9 @@ final class PlaylistTagsProto {
     // Command extensions. Same numbers as AndroidAutoBrowseResponseParser.
     private static final int BROWSE_ENDPOINT = 48_687_626;
     private static final int BROWSE_ID = 2;
+    private static final int WATCH_ENDPOINT = 48_687_757;
+    private static final int PLAYLIST_EDIT_ENDPOINT = 60_666_189;
+    private static final int REMOVE_VIDEO = 2;
     private static final int WATCH_PLAYLIST_ENDPOINT = 52_666_186;
     private static final int WATCH_PLAYLIST_ID = 1;
 
@@ -134,14 +138,93 @@ final class PlaylistTagsProto {
         return null;
     }
 
-    @Nullable
+    record Entry(String playlist, String occurrence, String video) {}
+
+    static Entry entry(byte[] data) {
+        return entry(data, false);
+    }
+
+    // The menu's watch actions may omit the occurrence. Its exact removal action carries it.
+    static Entry menuEntry(byte[] data) {
+        return entry(data, true);
+    }
+
+    private static Entry entry(byte[] data, boolean readRemoval) {
+        Set<Entry> entries = entries(data, readRemoval);
+        return entries.size() == 1 ? entries.iterator().next() : null;
+    }
+
+    static boolean menuAgreesWith(byte[] data, Entry source) {
+        return entries(data, true).stream().allMatch(source::equals);
+    }
+
+    static boolean isRemoveAction(ProtoMessage item, Entry source) {
+        for (int renderer : new int[]{66_441_108, 66_441_155, 77_258_115, 77_262_503}) {
+            var edit = item.messagePath(renderer, 3, PLAYLIST_EDIT_ENDPOINT);
+            if (!source.playlist().equals(edit.stringField(1))) continue;
+            var actions = edit.repeatedMessageField(2);
+            if (actions.size() != 1) continue;
+            var action = actions.get(0);
+            if (action.varintField(6) == REMOVE_VIDEO && source.occurrence().equals(action.stringField(3))
+                    && source.video().equals(action.stringField(17))) return true;
+        }
+        return false;
+    }
+
+    private static Set<Entry> entries(byte[] data, boolean readRemoval) {
+        Set<Entry> entries = new LinkedHashSet<>();
+        if (data != null && data.length <= 512 * 1024)
+            scanEntries(data, 0, data.length, 0, entries, readRemoval);
+        return entries;
+    }
+
+    private static void scanEntries(byte[] data, int start, int end, int depth, Set<Entry> entries, boolean readRemoval) {
+        if (depth > MAX_SCAN_DEPTH || entries.size() > 1) return;
+        WireReader reader = new WireReader(data, start, end);
+        while (reader.position < end) {
+            long key = reader.readTag();
+            if (key < 0) return;
+            int wire = (int) key & 7;
+            if (wire != 2) {
+                if (!reader.skipValue(wire)) return;
+                continue;
+            }
+            int from = reader.readLengthDelimited();
+            if (from < 0) return;
+            int to = reader.position;
+            if ((key >>> 3) == WATCH_ENDPOINT) {
+                String video = readStringField(data, from, to, 1);
+                String playlist = readStringField(data, from, to, 2);
+                String occurrence = readStringField(data, from, to, 13);
+                if (GlobalSongMappings.validId(video) && playlist != null
+                        && isPlaylistId(playlist) && occurrence != null && !occurrence.isEmpty())
+                    entries.add(new Entry(playlist, occurrence, video));
+            } else if (readRemoval && (key >>> 3) == PLAYLIST_EDIT_ENDPOINT) {
+                try {
+                    var edit = new ProtoMessage(Arrays.copyOfRange(data, from, to));
+                    var actions = edit.repeatedMessageField(2);
+                    if (actions.size() != 1) continue;
+                    var action = actions.get(0);
+                    if (action.varintField(6) != REMOVE_VIDEO) continue;
+                    String playlist = edit.stringField(1);
+                    String occurrence = action.stringField(3);
+                    String video = action.stringField(17);
+                    if (isPlaylistId(playlist) && !occurrence.isEmpty() && GlobalSongMappings.validId(video))
+                        entries.add(new Entry(playlist, occurrence, video));
+                } catch (IllegalArgumentException malformed) {
+                    // A malformed edit cannot provide an identity.
+                }
+            } else scanEntries(data, from, to, depth + 1, entries, readRemoval);
+        }
+    }
+
     private static String playlistIdFromBrowseId(@Nullable String browseId) {
         if (browseId == null || !browseId.startsWith(PLAYLIST_BROWSE_PREFIX)) return null;
         String id = browseId.substring(PLAYLIST_BROWSE_PREFIX.length());
         return isPlaylistId(id) ? id : null;
     }
 
-    private static boolean isPlaylistId(String id) {
+    static boolean isPlaylistId(String id) {
         return !id.startsWith(RADIO_PLAYLIST_PREFIX)
                 && !id.startsWith(ALBUM_PLAYLIST_PREFIX)
                 && PLAYLIST_ID_PATTERN.matcher(id).matches();

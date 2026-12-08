@@ -25,10 +25,7 @@ import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.youtube.video.information.addExoPlayerHooks
 import app.morphe.util.ResourceGroup
 import app.morphe.util.copyResources
-import app.morphe.util.indexOfFirstInstructionOrThrow
-import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
-import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 
@@ -92,38 +89,10 @@ val playbackSpeedPatch = patch(
             val method = match.method
             val firstParameter = method.implementation!!.registerCount - method.parameterTypes.size - 1
             val register = if (listRegister >= firstParameter) "p${listRegister - firstParameter}" else "v$listRegister"
-            val route = if (match == renderedMenu) "modern" else "legacy"
-            val instructions = method.implementation!!.instructions
-            val castIndex = method.indexOfFirstInstructionOrThrow(iterator.index) { opcode == Opcode.CHECK_CAST }
-            val source = (instructions[castIndex] as OneRegisterInstruction).registerA
-            val addIndex = method.indexOfFirstInstructionOrThrow(castIndex) {
-                getReference<MethodReference>()?.let { ref ->
-                    ref.name == "add" && ref.parameterTypes == listOf("Ljava/lang/Object;") && ref.returnType == "Z"
-                } == true
-            }
-
-            val add = instructions[addIndex] as FiveRegisterInstruction
-            if (match == renderedMenu) {
-                val adapter = match.instructionMatches.last()
-                val adapterRegister = (adapter.instruction as FiveRegisterInstruction).registerD
-                method.addInstructions(
-                    adapter.index + 1,
-                    "invoke-static/range { v$adapterRegister .. v$adapterRegister }, $MENU_EXTENSION_CLASS->tracePlaybackSpeedAdapter(Landroid/widget/ListAdapter;)V",
-                )
-            }
-
-            method.addInstructionsAtControlFlowLabel(
-                addIndex,
-                """
-                    invoke-static { v${add.registerC}, v$source, v${add.registerD} }, $MENU_EXTENSION_CLASS->traceRenderedPlaybackSpeedRow(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V
-                """,
-            )
-
             method.addInstructionsAtControlFlowLabel(
                 iterator.index,
                 """
-                    const-string t0, "$route"
-                    invoke-static { $register, t0 }, $MENU_EXTENSION_CLASS->positionPlaybackSpeedItem(Ljava/util/List;Ljava/lang/String;)Ljava/util/List;
+                    invoke-static/range { $register .. $register }, $MENU_EXTENSION_CLASS->positionPlaybackSpeedItem(Ljava/util/List;)Ljava/util/List;
                     move-result-object $register
                 """,
             )

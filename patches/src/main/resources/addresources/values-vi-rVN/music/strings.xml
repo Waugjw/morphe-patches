@@ -1430,4 +1430,15 @@ Bộ nhớ
   <string name="morphe_music_builtin_history_title">Nhật ký xem và tìm kiếm</string>
   <string name="morphe_music_builtin_history_path">Cài đặt &gt; Quyền riêng tư &amp; dữ liệu &gt; Tạm dừng nhật ký xem / Tạm dừng nhật ký tìm kiếm</string>
   <string name="morphe_music_builtin_history_does">Tạm dừng lịch sử xem hoặc tìm kiếm của bạn.</string>
+
+    <string name="morphe_music_replace_song">Thay bài hát</string>
+    <string name="morphe_music_replace_song_link">Đường liên kết YouTube hoặc YouTube Music</string>
+    <string name="morphe_music_replace_song_restore">Khôi phục bài gốc</string>
+    <string name="morphe_music_replace_song_invalid_link">Đường liên kết YouTube không hợp lệ</string>
+    <string name="morphe_music_replace_song_preview">Phát thử trong YouTube Music? Bài thay thế sẽ được lưu khi đúng bài bắt đầu phát.</string>
+    <string name="morphe_music_replace_song_unavailable">Không xác minh được khả năng phát</string>
+    <string name="morphe_music_replace_song_saved">Đã lưu bản thay thế cho danh sách phát</string>
+    <string name="morphe_music_manual_replacement_title">Thay bài hát thủ công</string>
+    <string name="morphe_music_clear_replacements_title">Xóa tất cả bản thay thế</string>
+    <string name="morphe_music_clear_replacements_message">Xóa tất cả bản thay thế đã lưu trên thiết bị này?</string>
 </resources>

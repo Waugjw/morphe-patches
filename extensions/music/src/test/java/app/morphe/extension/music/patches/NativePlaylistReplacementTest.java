@@ -1,0 +1,91 @@
+package app.morphe.extension.music.patches;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
+
+import com.google.protobuf.CodedOutputStream;
+
+import org.junit.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+
+public class NativePlaylistReplacementTest {
+    private static final String A = "UTOZWO1rGzE";
+    private static final String B = "bXJl5HbHfI0";
+    private static final String C = "yfgu1ZJEDR4";
+    private static final String PLAYLIST = "PL123";
+    private static final int WATCH = 48_687_757;
+    private static final int VIDEO = 51_779_701;
+    private static final int[] PANEL = {7, 125_354_411, 7, 91_700_600, 1, 58_174_010, 4,
+            278_751_218, 1, 50_631_000};
+
+    @Test
+    public void rewriteKeepsDuplicatesInPlaceAndUsesOriginalIdentityOnTheNextPass() throws Exception {
+        byte[] selected = row(A, 2, "first", true);
+        byte[] duplicate = row(A, 2, "second", false);
+        byte[] originalB = row(B, 2, "third", false);
+        byte[] targetB = row(B, 1, "", false);
+        byte[] targetC = row(C, 2, "", false);
+        byte[] response = response(selected, duplicate, originalB);
+
+        var rewritten = NativePlaylistReplacement.rewriteResponse(response, entry ->
+                selection(A.equals(entry.video()) ? B : C, A.equals(entry.video()) ? targetB : targetC));
+        var rows = new ProtoMessage(rewritten).messagePath(PANEL).repeatedMessageField(2);
+        assertEquals(3, rows.size());
+        assertEquals(A, rows.get(0).messageField(VIDEO).stringField(10));
+        var second = rows.get(1).messageField(VIDEO);
+        assertEquals(B, second.stringField(10));
+        assertEquals(1, PlaylistVideoType.fromRow(second.serializedBytes(), B));
+        assertEquals(new PlaylistTagsProto.Entry(PLAYLIST, "second", A),
+                NativePlaylistReplacement.sourceOf(second.serializedBytes()));
+        assertEquals(C, rows.get(2).messageField(VIDEO).stringField(10));
+        assertSame(rewritten, NativePlaylistReplacement.rewriteResponse(rewritten, entry ->
+                selection(A.equals(entry.video()) ? B : C, A.equals(entry.video()) ? targetB : targetC)));
+    }
+
+    @Test
+    public void audioAndMismatchedOccurrencesArePassedThrough() throws Exception {
+        byte[] audio = row(A, 1, "second", false);
+        byte[] response = response(row(A, 2, "first", true), audio);
+        byte[] target = row(B, 1, "", false);
+        assertSame(response, NativePlaylistReplacement.rewriteResponse(response, key -> selection(B, target)));
+        assertSame(audio, NativePlaylistReplacement.replaceRow(audio, target,
+                new PlaylistTagsProto.Entry(PLAYLIST, "other", A)));
+    }
+
+    private static PlaylistMappings.Selection selection(String id, byte[] row) {
+        return new PlaylistMappings.Selection(id, new PlaylistDisplay.Track("title", "artist", "artwork", 60), row);
+    }
+
+    private static byte[] response(byte[]... rows) {
+        byte[] panel = text(new byte[0], 5, PLAYLIST);
+        for (byte[] row : rows) panel = field(panel, 2, field(new byte[0], VIDEO, row));
+        for (int i = PANEL.length - 1; i >= 0; i--) panel = field(new byte[0], PANEL[i], panel);
+        byte[] playing = text(text(new byte[0], 1, A), 13, "first");
+        return field(panel, 9, field(new byte[0], WATCH, playing));
+    }
+
+    private static byte[] row(String id, int type, String occurrence, boolean selected) throws Exception {
+        byte[] configs = field(new byte[0], 136_657_325, new byte[]{16, (byte) type});
+        byte[] watch = field(text(new byte[0], 1, id), 136_656_028, configs);
+        if (!occurrence.isEmpty()) watch = text(text(watch, 2, PLAYLIST), 13, occurrence);
+        byte[] row = field(text(new byte[0], 10, id), 7, field(new byte[0], WATCH, watch));
+        if (!occurrence.isEmpty()) row = text(row, 26, occurrence);
+        if (!selected) return row;
+        var buffer = new ByteArrayOutputStream();
+        buffer.write(row);
+        var output = CodedOutputStream.newInstance(buffer);
+        output.writeBool(6, true);
+        output.flush();
+        return buffer.toByteArray();
+    }
+
+    private static byte[] text(byte[] data, int field, String value) {
+        return field(data, field, value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static byte[] field(byte[] data, int field, byte[] value) {
+        return NativePlaylistReplacement.appendBytes(data, field, value);
+    }
+}
