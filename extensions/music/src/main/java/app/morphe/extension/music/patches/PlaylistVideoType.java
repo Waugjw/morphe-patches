@@ -27,9 +27,15 @@ final class PlaylistVideoType {
     }
 
     private static long watchType(ProtoMessage command, String source) {
-        ProtoMessage watch = command.messageField(WATCH);
-        if (!source.equals(watch.stringField(1))) return UNKNOWN;
-        return watch.messagePath(SUPPORTED_CONFIGS, MUSIC_CONFIG).varintField(MUSIC_VIDEO_TYPE);
+        return fromWatch(command.messageField(WATCH), source);
+    }
+
+    static long fromWatch(ProtoMessage watch, String source) {
+        if (!GlobalSongMappings.validId(source)) return UNKNOWN;
+        try {
+            if (!source.equals(watch.stringField(1))) return UNKNOWN;
+            return watch.messagePath(SUPPORTED_CONFIGS, MUSIC_CONFIG).varintField(MUSIC_VIDEO_TYPE);
+        } catch (IllegalArgumentException malformed) { return CONFLICT; }
     }
 
     static long fromTap(ProtoMessage command, String source) {
