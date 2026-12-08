@@ -24,10 +24,24 @@ final class PlaylistMappings {
     String get(PlaylistTagsProto.Entry row) { return get(row.video()); }
     boolean containsKey(PlaylistTagsProto.Entry row) { return get(row) != null; }
 
-    synchronized PlaylistDisplay.Track metadata(PlaylistTagsProto.Entry row, String target) {
+    /** A choice is usable only with metadata for the exact same target. */
+    record Selection(String target, PlaylistDisplay.Track track) {}
+
+    synchronized Selection selection(PlaylistTagsProto.Entry row) {
         load();
-        if (prefs == null || !target.equals(cache.get(row.video()))) return null;
-        return ReplacementMetadata.decode(target, prefs.getString("meta." + row.video(), null));
+        String target = cache.get(row.video());
+        if (prefs == null || target == null) return null;
+        try {
+            var track = ReplacementMetadata.decode(target, prefs.getString("meta." + row.video(), null));
+            return track == null ? null : new Selection(target, track);
+        } catch (ClassCastException malformed) {
+            return null;
+        }
+    }
+
+    String activeTarget(PlaylistTagsProto.Entry row) {
+        var selection = selection(row);
+        return selection == null ? null : selection.target();
     }
 
     synchronized boolean put(PlaylistTagsProto.Entry row, String target) {
@@ -38,10 +52,9 @@ final class PlaylistMappings {
         load();
         if (prefs == null || !GlobalSongMappings.validPair(row.video(), target)) return false;
         String metadata = ReplacementMetadata.encode(target, track);
-        var edit = prefs.edit().putString(row.video(), target);
-        if (metadata != null) edit.putString("meta." + row.video(), metadata);
-        else edit.remove("meta." + row.video());
-        edit.apply();
+        if (metadata == null) return false;
+        prefs.edit().putString(row.video(), target)
+                .putString("meta." + row.video(), metadata).apply();
         cache.put(row.video(), target);
         Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(row, null));
         return true;
