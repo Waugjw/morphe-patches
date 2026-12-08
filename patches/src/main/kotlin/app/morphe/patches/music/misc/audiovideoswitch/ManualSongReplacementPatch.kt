@@ -21,6 +21,7 @@ import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import app.morphe.patches.music.misc.mediasession.addSetMetadataWithSessionHook
 import app.morphe.patches.music.misc.mediasession.addSetPlaybackStateHook
 import app.morphe.patches.music.misc.mediasession.mediaSessionHookPatch
+import app.morphe.patches.music.misc.album.WatchNextResponseModelConstructorFingerprint
 import app.morphe.patcher.patch.patch
 import app.morphe.util.ResourceGroup
 import app.morphe.util.copyResources
@@ -82,7 +83,36 @@ val manualSongReplacementPatch = patch(
             NonInteractivePreference("morphe_music_clear_replacements", titleKey = null, summaryKey = null,
                 tag = "app.morphe.extension.music.patches.ClearPlaylistMappingsPreference", selectable = true),
         )
-        // Jam may have wrapped enqueue by this point. P3 only needs the native row message.
+        // Reuse the watch-next model constructor already fingerprinted by Play album songs.
+        WatchNextResponseModelConstructorFingerprint.let { fp ->
+            val model = fp.method
+            val response = model.parameterTypes.single().toString()
+            val prepare = fp.classDef.addMethod(
+                name = "patch_prepareManualReplacementResponse",
+                accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.STATIC),
+                parameters = listOf(response),
+                returnType = response,
+                smali = """
+                    invoke-static { p0 }, Lapp/morphe/extension/music/patches/NativePlaylistReplacement;->rewrite(Ljava/lang/Object;)[B
+                    move-result-object v0
+                    if-eqz v0, :original
+                    sget-object v1, ${protoDefaultInstance(response)}
+                    invoke-static { }, $GET_GENERATED_REGISTRY
+                    move-result-object v2
+                    invoke-static { v1, v0, v2 }, ${parseByteArrayWithRegistryMethodRef.get()!!}
+                    move-result-object v0
+                    check-cast v0, $response
+                    return-object v0
+                    :original
+                    return-object p0
+                """
+            )
+            model.addInstructions(0, """
+                invoke-static { p1 }, $prepare
+                move-result-object p1
+            """)
+        }
+        // Keep native row identity available to the existing local-queue fallback.
         val queue = audioVideoQueueAbi
         val implementations = concreteImplementationsOf(queue.itemType)
         val constructor = queueItemConstructorFingerprint(
