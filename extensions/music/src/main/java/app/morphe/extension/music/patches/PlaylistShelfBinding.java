@@ -59,7 +59,7 @@ public final class PlaylistShelfBinding {
         for (var holder : new ArrayList<>(bound.keySet())) {
             var b = bound.get(holder);
             if (holder == null || b == null) continue;
-            if (entry != null && !entry.equals(b.key)) continue;
+            if (entry != null && !entry.video().equals(b.key.video())) continue;
             if (target != null && !target.equals(PlaylistReplacement.mappings.get(b.key))) continue;
             var context = b.context.get();
             if (context != null) holder.patch_rebindPlaylistRow(context, b.row);
