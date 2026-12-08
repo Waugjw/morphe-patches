@@ -86,6 +86,7 @@ final class ManualSongReplacement {
         synchronized (AutoSongVersionPatch.queueEditLock) {
             if (!stillSelected.getAsBoolean() || !sameQueue(queue, scope)) return "Queue selection changed";
             Executor executor = queue.patch_atvExecutor();
+            if (executor == null) return "Queue unavailable";
             Object owner = queue.patch_atvPrimaryLane();
             Object[] before = queue.patch_atvItems();
             int current = queue.patch_atvCurrentIndex();
@@ -102,11 +103,22 @@ final class ManualSongReplacement {
             if (!sent) return "Queue selection changed";
             Object[] added = new Object[1];
             if (!await(() -> {
+                if (!sameQueue(queue, owner)) return false;
                 Object[] rows = queue.patch_atvItems();
                 if (!ManualQueue.inserted(before, rows, next) || !target.equals(queue.patch_atvVideoId(rows[next]))) return false;
                 added[0] = rows[next];
                 return true;
-            }, 4000)) return "Native insertion could not be confirmed";
+            }, 4000)) {
+                // Only remove an exact, otherwise unchanged insertion; never guess by video ID.
+                read(executor, () -> {
+                    if (!sameQueue(queue, owner) || current != queue.patch_atvCurrentIndex()) return null;
+                    Object[] rows = queue.patch_atvItems();
+                    if (ManualQueue.inserted(before, rows, next)
+                            && target.equals(queue.patch_atvVideoId(rows[next]))) queue.patch_atvRemove(rows[next]);
+                    return null;
+                });
+                return "Native insertion could not be confirmed";
+            }
             Object inserted = added[0];
             boolean committed = false;
             try {
@@ -156,8 +168,12 @@ final class ManualSongReplacement {
                 return "Song replaced";
             } finally {
                 if (!committed) read(executor, () -> {
-                    if (sameQueue(queue, owner) && ManualQueue.index(queue.patch_atvItems(), inserted) >= 0)
-                        queue.patch_atvRemove(inserted);
+                    if (sameQueue(queue, owner)) {
+                        Object[] rows = queue.patch_atvItems();
+                        int at = ManualQueue.index(rows, inserted);
+                        if (at >= 0 && at != queue.patch_atvCurrentIndex()
+                                && ManualQueue.index(rows, selected) >= 0) queue.patch_atvRemove(inserted);
+                    }
                     return null;
                 });
             }
