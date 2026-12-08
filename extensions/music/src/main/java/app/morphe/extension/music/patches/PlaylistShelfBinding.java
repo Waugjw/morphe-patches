@@ -37,10 +37,9 @@ public final class PlaylistShelfBinding {
             byte[] result = path(bytes, m -> PlaylistDisplay.markMenu(m, entry,
                     type == PlaylistVideoType.UNKNOWN ? PlaylistVideoType.fromMenu(m, entry.video()) : type), SHELF_ITEM_MENU, MENU);
             String id = PlaylistReplacement.mappings.get(entry);
-            if (id != null) {
-                PlaylistDisplay.prepare(id);
+            if (id != null && (type == PlaylistVideoType.UNKNOWN || PlaylistVideoType.eligible(type))) {
                 result = path(result, m -> PlaylistDisplay.queueMenu(m, entry.video(), id), SHELF_ITEM_MENU, MENU);
-                var track = PlaylistDisplay.track(id);
+                var track = PlaylistReplacement.mappings.metadata(entry, id);
                 if (track != null) {
                     result = path(result, old -> text(track.title()), SHELF_ITEM_TITLE);
                     result = path(result, old -> text(track.artist() + " • " + String.format(java.util.Locale.ROOT,
