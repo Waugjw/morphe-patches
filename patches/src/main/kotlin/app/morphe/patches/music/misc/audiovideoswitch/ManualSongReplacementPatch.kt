@@ -50,7 +50,7 @@ private object PlaylistShelfBind : Fingerprint(
     parameters = listOf("L", "Ljava/lang/Object;"),
     filters = listOf(checkCast({ PlaylistShelfExtension.instructionMatches.first().instruction
         .getReference<TypeReference>()!!.type }), string("isDraggable"),
-        string("sectionControllerPosition"), string("carouselItemWidth"), string("backgroundColor")),
+        string("sectionControllerPosition"), string("backgroundColor")),
 )
 
 val manualSongReplacementPatch = patch(
