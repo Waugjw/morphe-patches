@@ -58,6 +58,7 @@ public final class PlaylistReplacement {
 
     private static String menuToken;
     private static PlaylistTagsProto.Entry menuSource;
+    private static boolean menuRestoreOnly;
 
     public static byte[] menuItem(Object menu) {
         menuToken = null;
@@ -70,8 +71,10 @@ public final class PlaylistReplacement {
             observe("menu without verified occurrence");
             return null;
         }
-        // An existing local choice must remain editable/restorable even when its type is unavailable.
-        if (mappings.get(entry) == null && !PlaylistDisplay.videoMenu(payload, entry)) return null;
+        long type = PlaylistDisplay.menuType(payload, entry);
+        menuRestoreOnly = !PlaylistVideoType.eligible(type);
+        // An unknown type can recover an existing choice, but never create one.
+        if (menuRestoreOnly && (type != PlaylistVideoType.UNKNOWN || mappings.get(entry) == null)) return null;
         menuToken = java.util.UUID.randomUUID().toString();
         menuSource = entry;
         var nav = app.morphe.extension.shared.innertube.Menu.MenuNavigationItemRenderer.newBuilder()
@@ -111,10 +114,19 @@ public final class PlaylistReplacement {
             if (!menuToken.equals(new ProtoMessage(bytes).messageField(66441155).stringField(536870907))) return;
         } catch (IllegalArgumentException malformed) { return; }
         var entry = menuSource;
+        boolean restoreOnly = menuRestoreOnly;
         menuToken = null;
         var context = Utils.getActivity();
         if (context == null || entry == null) return;
         long revision = editRevision.incrementAndGet();
+        if (restoreOnly) {
+            new AlertDialog.Builder(context).setTitle(str("morphe_music_replace_song_restore"))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                        if (enabled() && revision == editRevision.get()) mappings.remove(entry);
+                    }).show();
+            return;
+        }
         EditText input = CustomDialog.createEditText(context);
         input.setSingleLine();
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -164,10 +176,12 @@ public final class PlaylistReplacement {
         synchronized (mappings) { if (mappings.isEmpty()) return false; }
         Object[] rows = queue.patch_atvItems();
         if (index < 0 || index >= rows.length || !(rows[index] instanceof Row row)) return false;
-        var key = PlaylistTagsProto.entry(PlaylistTagsPatch.serialize(row.patch_playlistPayload()));
+        byte[] payload = PlaylistTagsPatch.serialize(row.patch_playlistPayload());
+        var key = PlaylistTagsProto.entry(payload);
         if (key == null || !selected.playlist.equals(key.playlist())
                 || !key.video().equals(queue.patch_atvVideoId(row))) return false;
-        synchronized (mappings) { return mappings.containsKey(key); }
+        return PlaylistVideoType.eligible(PlaylistVideoType.fromRow(payload, key.video()))
+                && mappings.activeTarget(key) != null;
     }
 
     static void queueChanged() {
@@ -200,18 +214,19 @@ public final class PlaylistReplacement {
             Object row = rows[i];
             if (!(row instanceof Row r)) continue;
             var previous = ManualSongReplacement.replacedEntry(queue, row);
-            var key = previous != null ? previous :
-                    PlaylistTagsProto.entry(PlaylistTagsPatch.serialize(r.patch_playlistPayload()));
+            byte[] payload = PlaylistTagsPatch.serialize(r.patch_playlistPayload());
+            var key = previous != null ? previous : PlaylistTagsProto.entry(payload);
             if (key == null || !selected.playlist.equals(key.playlist())) continue;
             String currentId = queue.patch_atvVideoId(row);
             if (previous == null && !key.video().equals(currentId)) continue;
-            String choice = mappings.get(key);
+            if (previous == null && !PlaylistVideoType.eligible(PlaylistVideoType.fromRow(payload, key.video()))) continue;
+            String choice = mappings.activeTarget(key);
             String id = choice == null ? key.video() : choice;
             if (id.equals(currentId) || id.equals(selected.attempted.put(row, id))) continue;
             try {
                 selected.applied = true;
                 ManualSongReplacement.replace(Utils.getContext(), queue, row, id,
-                        () -> active(selected) && java.util.Objects.equals(choice, mappings.get(key)));
+                        () -> active(selected) && java.util.Objects.equals(choice, mappings.activeTarget(key)));
             } catch (Exception ignored) { /* Keep the source when validation fails. */ }
         }
     }
