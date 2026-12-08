@@ -42,6 +42,19 @@ final class PlaylistVideoType {
         }
     }
 
+    /** Queue payloads can be a command or a playlist-panel row with a navigation endpoint. */
+    static long fromRow(byte[] bytes, String source) {
+        if (bytes == null || bytes.length > 512 * 1024) return UNKNOWN;
+        try {
+            var row = new ProtoMessage(bytes);
+            long type = fromTap(row, source);
+            // The shared playlist queue schema defines Video.navigation_endpoint as field 7.
+            return merge(type, fromTap(row.messageField(7), source));
+        } catch (IllegalArgumentException malformed) {
+            return CONFLICT;
+        }
+    }
+
     /** Only inspect known native action locations, not arbitrary strings or another video's ID. */
     static long fromMenu(byte[] bytes, String source) {
         if (bytes == null || bytes.length > 512 * 1024 || !GlobalSongMappings.validId(source))
