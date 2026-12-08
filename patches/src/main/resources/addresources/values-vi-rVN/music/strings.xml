@@ -256,9 +256,18 @@ Tạm dừng crossfade để xem video ca nhạc có thể khiến một số vi
   <string name="morphe_music_sonos_cast_google_cast_summary">Các thiết bị Chromecast, Nest và Google TV</string>
   <string name="morphe_music_sonos_cast_connection_failed">Không thể kết nối với %s</string>
   <!-- video.speed.playbackSpeedPatch -->
-  <string name="morphe_music_playback_speed_title">Tốc độ phát</string>
-  <string name="morphe_music_playback_speed_summary">Tốc độ dùng cho tất cả các bản nhạc. Ở mức 100%, tốc độ của ứng dụng sẽ được dùng, chẳng hạn như tốc độ phát podcast</string>
-  <string name="morphe_music_playback_speed_change_pitch_title">Thay đổi cao độ theo tốc độ</string>
+  <string name="morphe_music_playback_speed_enabled_title">Bật điều chỉnh tốc độ phát và cao độ</string>
+  <string name="morphe_music_playback_speed_enabled_summary">Cho phép chỉnh tốc độ phát và cao độ. Cần khởi động lại ứng dụng</string>
+  <string name="morphe_music_playback_speed_factor_title">Tốc độ phát</string>
+  <string name="morphe_music_playback_speed_change_pitch_title">Liên kết tốc độ và cao độ</string>
+  <string name="morphe_music_playback_pitch_factor_title">Cao độ</string>
+  <string name="morphe_music_playback_speed_sheet_title">Tốc độ phát và cao độ</string>
+  <string name="morphe_music_playback_speed_apply">Áp dụng</string>
+  <string name="morphe_music_playback_factor_error">Nhập hệ số từ 0,25× đến 3,00×</string>
+  <string name="morphe_music_playback_factor_default">Ở mức 1,00×, YouTube Music tự điều chỉnh thông số phát</string>
+  <string name="morphe_music_playback_step_down">Giảm %s đi 0,01×</string>
+  <string name="morphe_music_playback_step_up">Tăng %s thêm 0,01×</string>
+
   <!-- video.effects.videoEffectsPatch -->
   <string name="morphe_music_video_effect_menu_summary">Thêm hiệu ứng Video vào menu trình phát khi đang phát video</string>
   <string name="morphe_music_video_effect_next_video">Hiệu ứng sẽ hiển thị từ video tiếp theo</string>

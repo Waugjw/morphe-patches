@@ -47,6 +47,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.function.BooleanSupplier;
 
 import app.morphe.extension.music.patches.sonos.SonosCastPatch;
+import app.morphe.extension.shared.patches.ExoPlayerInterface;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.music.shared.AudioVideoModeAccess;
 import app.morphe.extension.shared.Logger;
@@ -1652,7 +1653,7 @@ public class CrossfadePatch {
         long maxFadeMs = Long.MAX_VALUE;
         long duration = player.patch_getDuration();
         if (duration > 0) {
-            long remaining = duration - player.patch_getCurrentPosition();
+            long remaining = toPlaybackTimeMs(player, duration - player.patch_getCurrentPosition());
             maxFadeMs = remaining - PAUSE_FADE_END_MARGIN_MS;
             if (maxFadeMs < MIN_PAUSE_FADE_MS) {
                 logDebug(() -> "Pause fade: only " + remaining + "ms of the song left, pausing at once");
@@ -2459,10 +2460,17 @@ public class CrossfadePatch {
         resetCrossfade();
     }
 
+    private static long toPlaybackTimeMs(ExoPlayerAccess player, long mediaTimeMs) {
+        return player instanceof ExoPlayerInterface exoPlayer
+                ? PlaybackSpeedPatch.toPlaybackTimeMs(exoPlayer, mediaTimeMs)
+                : mediaTimeMs;
+    }
+
     private static void releaseWhenEnded(ExoPlayerAccess player) {
         long remaining = 0;
         try {
-            remaining = Math.max(0, player.patch_getDuration() - player.patch_getCurrentPosition());
+            remaining = Math.max(0, toPlaybackTimeMs(player,
+                    player.patch_getDuration() - player.patch_getCurrentPosition()));
         } catch (Exception ignored) {}
         final long deadline = System.currentTimeMillis() + Math.min(remaining, READY_TIMEOUT_MS) + 1000;
         logInfo(() -> "Next track did not load, letting @" + System.identityHashCode(player) + " play out");
@@ -2538,7 +2546,7 @@ public class CrossfadePatch {
                     long pos = outgoing.patch_getCurrentPosition();
                     long dur = outgoing.patch_getDuration();
                     if (dur > 0 && pos >= 0) {
-                        long actualRemaining = dur - pos;
+                        long actualRemaining = toPlaybackTimeMs(outgoing, dur - pos);
                         logDebug(() -> "onPendingPlayerReady: outgoing remaining=" + actualRemaining
                                                 + "ms fadeDuration=" + fadeDuration + "ms");
                         if (actualRemaining <= 0) {
@@ -2672,7 +2680,9 @@ public class CrossfadePatch {
                         return;
                     }
 
-                    long remaining = dur - pos;
+                    // Player positions are media time. Fade durations and the next-track
+                    // load buffer are measured in elapsed time.
+                    long remaining = toPlaybackTimeMs(exo, dur - pos);
                     long fadeDuration = getCrossfadeDurationMs();
 
                     if (remaining % 5000 < MONITOR_POLL_MS) {
@@ -2681,7 +2691,7 @@ public class CrossfadePatch {
                                                 + "ms trigger@" + (fadeDuration + AUTO_ADVANCE_TRIGGER_BUFFER_MS) + "ms");
                     }
 
-                    if (dur <= fadeDuration + AUTO_ADVANCE_TRIGGER_BUFFER_MS) {
+                    if (toPlaybackTimeMs(exo, dur) <= fadeDuration + AUTO_ADVANCE_TRIGGER_BUFFER_MS) {
                         mainHandler.postDelayed(this, MONITOR_POLL_MS);
                         return;
                     }
