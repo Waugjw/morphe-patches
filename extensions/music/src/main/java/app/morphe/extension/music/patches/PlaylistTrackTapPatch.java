@@ -50,6 +50,9 @@ public final class PlaylistTrackTapPatch {
          */
         Object patch_createSingleTrackCommand(Object watchEndpoint);
 
+        /** Fresh watch endpoint, without the original playlist, occurrence, or tracking params. */
+        Object patch_createReplacementTrackCommand(byte[] watchEndpoint);
+
         /**
          * @param queueAddEndpoint Serialized QueueAddEndpoint.
          * @return New command holding the queue add endpoint.
@@ -133,20 +136,36 @@ public final class PlaylistTrackTapPatch {
                 return command;
             }
 
-            WatchEndpointFields fields = parseWatchEndpoint(command.patch_serializeWatchEndpoint(watchEndpoint));
+            byte[] watchBytes = command.patch_serializeWatchEndpoint(watchEndpoint);
+            WatchEndpointFields fields = parseWatchEndpoint(watchBytes);
             if (PlaylistReplacement.enabled() && (fields.playlistSetVideoId.isEmpty() || fields.params.isEmpty())) {
                 PlaylistReplacement.begin(action == TapAction.DEFAULT || !isPlaylistTrackTap(fields) ? fields.playlistId : "");
             }
             if (action == TapAction.DEFAULT) return command;
             if (!isPlaylistTrackTap(fields)) return command;
 
+            String target = fields.videoId;
+            if (PlaylistReplacement.enabled()) {
+                var entry = new PlaylistTagsProto.Entry(fields.playlistId, fields.playlistSetVideoId, fields.videoId);
+                long type = PlaylistVideoType.fromWatch(new ProtoMessage(watchBytes), fields.videoId);
+                if (PlaylistVideoType.eligible(type)) {
+                    String mapped = PlaylistReplacement.mappings.activeTarget(entry);
+                    if (mapped != null) target = mapped;
+                }
+            }
+
             if (action == TapAction.PLAY_SINGLE_TRACK) {
+                if (!target.equals(fields.videoId)) {
+                    ByteArrayOutputStream endpoint = new ByteArrayOutputStream();
+                    writeLengthDelimited(endpoint, WATCH_ENDPOINT_VIDEO_ID_FIELD, target.getBytes(StandardCharsets.UTF_8));
+                    return command.patch_createReplacementTrackCommand(endpoint.toByteArray());
+                }
                 Logger.printDebug(() -> "Playing only video: " + fields.videoId + " of playlist: " + fields.playlistId);
                 return command.patch_createSingleTrackCommand(watchEndpoint);
             }
 
             Logger.printDebug(() -> "Adding to queue video: " + fields.videoId + " of playlist: " + fields.playlistId);
-            Object queueAddCommand = command.patch_createQueueAddCommand(buildQueueAddEndpoint(fields.videoId));
+            Object queueAddCommand = command.patch_createQueueAddCommand(buildQueueAddEndpoint(target));
             Utils.showToastShort(str("morphe_music_playlist_track_tap_added_to_queue"));
             return queueAddCommand;
         } catch (Exception ex) {
