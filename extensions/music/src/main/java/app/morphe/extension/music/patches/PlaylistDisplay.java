@@ -23,7 +23,8 @@ public final class PlaylistDisplay {
     // Only tokens created on this device can recover an identity from a converted row menu.
     private static final int MENU_OCCURRENCE = 500_000_012;
     private static final int MAX_OPENABLE_MENU_TOKENS = 2048;
-    private static final LinkedHashMap<String, PlaylistTagsProto.Entry> menuEntries = new LinkedHashMap<>();
+    private record MenuSource(PlaylistTagsProto.Entry entry, long type) {}
+    private static final LinkedHashMap<String, MenuSource> menuEntries = new LinkedHashMap<>();
 
     static PlaylistTagsProto.Entry menuEntry(byte[] payload) {
         var nativeEntry = PlaylistTagsProto.menuEntry(payload);
@@ -35,7 +36,8 @@ public final class PlaylistDisplay {
                 return nativeEntry;
             }
             synchronized (menuEntries) {
-                var entry = menuEntries.get(token);
+                var source = menuEntries.get(token);
+                var entry = source == null ? null : source.entry();
                 boolean agrees = entry != null && PlaylistTagsProto.menuAgreesWith(payload, entry);
                 PlaylistReplacement.observe(entry == null ? "menu row marker expired" :
                         agrees ? "menu row marker matched" : "menu row marker conflict");
@@ -46,9 +48,29 @@ public final class PlaylistDisplay {
         }
     }
 
+    static boolean videoMenu(byte[] payload, PlaylistTagsProto.Entry entry) {
+        if (payload == null || payload.length > 512 * 1024) return false;
+        try {
+            String token = new ProtoMessage(payload).stringField(MENU_OCCURRENCE);
+            if (!token.isEmpty()) {
+                synchronized (menuEntries) {
+                    var source = menuEntries.get(token);
+                    return source != null && source.entry().equals(entry)
+                            && PlaylistVideoType.eligible(source.type());
+                }
+            }
+            return PlaylistVideoType.eligible(PlaylistVideoType.fromMenu(payload, entry.video()));
+        } catch (IllegalArgumentException malformed) { return false; }
+    }
+
     static byte[] markMenu(byte[] menu, PlaylistTagsProto.Entry entry) {
+        return markMenu(menu, entry, PlaylistVideoType.fromMenu(menu, entry.video()));
+    }
+
+    static byte[] markMenu(byte[] menu, PlaylistTagsProto.Entry entry, long type) {
         if (!PlaylistTagsProto.menuAgreesWith(menu, entry)) return menu;
-        if (PlaylistTagsProto.menuEntry(menu) != null) return menu;
+        if (PlaylistTagsProto.menuEntry(menu) != null && type == PlaylistVideoType.UNKNOWN) return menu;
+        if (!new ProtoMessage(menu).stringField(MENU_OCCURRENCE).isEmpty()) return menu;
         String token = UUID.randomUUID().toString();
         try {
             var out = new ByteArrayOutputStream(menu.length + 48);
@@ -57,7 +79,7 @@ public final class PlaylistDisplay {
             coded.writeString(MENU_OCCURRENCE, token);
             coded.flush();
             synchronized (menuEntries) {
-                menuEntries.put(token, entry);
+                menuEntries.put(token, new MenuSource(entry, type));
                 if (menuEntries.size() > MAX_OPENABLE_MENU_TOKENS)
                     menuEntries.remove(menuEntries.keySet().iterator().next());
             }
@@ -103,10 +125,13 @@ public final class PlaylistDisplay {
     }
 
     private static byte[] elementRow(byte[] row) {
-        var entry = PlaylistTagsProto.entry(new ProtoMessage(row).messageField(RESULT_TAP).serializedBytes());
+        var tap = new ProtoMessage(row).messageField(RESULT_TAP);
+        var entry = PlaylistTagsProto.entry(tap.serializedBytes());
         PlaylistReplacement.observe(entry == null ? "playlist row missing identity" : "playlist row identity verified");
         if (entry == null) return row;
-        byte[] identified = path(row, menu -> markMenu(menu, entry),
+        long type = PlaylistVideoType.fromTap(tap, entry.video());
+        byte[] identified = path(row, menu -> markMenu(menu, entry,
+                        type == PlaylistVideoType.UNKNOWN ? PlaylistVideoType.fromMenu(menu, entry.video()) : type),
                 RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
         String id = PlaylistReplacement.mappings.get(entry);
         if (id == null) return identified;
