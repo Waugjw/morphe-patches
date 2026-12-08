@@ -19,7 +19,7 @@ final class PlaylistVideoType {
         return type == OMV || type == UGC;
     }
 
-    private static long merge(long a, long b) {
+    static long merge(long a, long b) {
         if (a == CONFLICT || b == CONFLICT) return CONFLICT;
         if (a == UNKNOWN) return b;
         if (b == UNKNOWN) return a;
