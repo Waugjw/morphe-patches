@@ -56,17 +56,28 @@ public final class ReplacementPreview {
                         long duration = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
                         var track = new PlaylistDisplay.Track(title, artist,
                                 "https://i.ytimg.com/vi/" + target + "/default.jpg", duration / 1000);
-                        if (!ReplacementMetadata.valid(track)) {
-                            Utils.showToastShort(str("morphe_music_replace_song_unavailable"));
+                        if (ReplacementMetadata.valid(track)) {
+                            // Only fetch a native renderer for an explicit, verified user preview.
+                            Utils.runOnBackgroundThread(() -> {
+                                byte[] renderer = null;
+                                try {
+                                    renderer = app.morphe.extension.music.patches.album.AlbumRequests
+                                            .getSongs(java.util.List.of(target), 12_000).get(target);
+                                } catch (RuntimeException ignored) { }
+                                final byte[] ready = renderer;
+                                Utils.runOnMainThread(() -> {
+                                    if (!PlaylistReplacement.enabled()
+                                            || revision != PlaylistReplacement.editRevision.get()) return;
+                                    if (!PlaylistReplacement.mappings.put(entry, target, track, ready)) {
+                                        Utils.showToastShort(str("morphe_music_replace_song_unavailable"));
+                                        return;
+                                    }
+                                    PlaylistReplacement.queueChanged();
+                                    Utils.showToastShort(str("morphe_music_replace_song_saved"));
+                                });
+                            });
                             return;
                         }
-                        if (!PlaylistReplacement.mappings.put(entry, target, track)) {
-                            Utils.showToastShort(str("morphe_music_replace_song_unavailable"));
-                            return;
-                        }
-                        PlaylistReplacement.queueChanged();
-                        Utils.showToastShort(str("morphe_music_replace_song_saved"));
-                        return;
                     }
                     previous = current;
                     position = time;
