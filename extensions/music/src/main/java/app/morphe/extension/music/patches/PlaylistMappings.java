@@ -26,7 +26,15 @@ final class PlaylistMappings {
     boolean containsKey(PlaylistTagsProto.Entry row) { return get(row) != null; }
 
     /** A choice is usable only with metadata for the exact same target. */
-    record Selection(String target, PlaylistDisplay.Track track) {}
+    record Selection(String target, PlaylistDisplay.Track track, byte[] renderer) {
+        @Override public boolean equals(Object other) {
+            return this == other || other instanceof Selection s && target.equals(s.target)
+                    && track.equals(s.track) && java.util.Arrays.equals(renderer, s.renderer);
+        }
+        @Override public int hashCode() {
+            return 31 * java.util.Objects.hash(target, track) + java.util.Arrays.hashCode(renderer);
+        }
+    }
 
     synchronized Selection selection(PlaylistTagsProto.Entry row) {
         load();
@@ -36,10 +44,11 @@ final class PlaylistMappings {
         if (cached != null && target.equals(cached.target())) return cached;
         try {
             var track = ReplacementMetadata.decode(target, prefs.getString("meta." + row.video(), null));
-            if (track == null) return null;
-            var choice = new Selection(target, track);
+            byte[] renderer = NativePlaylistReplacement.decode(target, prefs.getString("native." + row.video(), null));
+            if (track == null || renderer == null) return null;
+            var choice = new Selection(target, track, renderer);
             decoded.put(row.video(), choice);
-            if (decoded.size() > 64) decoded.remove(decoded.keySet().iterator().next());
+            if (decoded.size() > 8) decoded.remove(decoded.keySet().iterator().next());
             return choice;
         } catch (ClassCastException malformed) {
             return null;
@@ -52,16 +61,18 @@ final class PlaylistMappings {
     }
 
     synchronized boolean put(PlaylistTagsProto.Entry row, String target) {
-        return put(row, target, null);
+        return put(row, target, null, null);
     }
 
-    synchronized boolean put(PlaylistTagsProto.Entry row, String target, PlaylistDisplay.Track track) {
+    synchronized boolean put(PlaylistTagsProto.Entry row, String target, PlaylistDisplay.Track track, byte[] renderer) {
         load();
         if (prefs == null || !GlobalSongMappings.validPair(row.video(), target)) return false;
         String metadata = ReplacementMetadata.encode(target, track);
-        if (metadata == null) return false;
+        String nativeData = NativePlaylistReplacement.encode(target, renderer);
+        if (metadata == null || nativeData == null) return false;
         prefs.edit().putString(row.video(), target)
-                .putString("meta." + row.video(), metadata).apply();
+                .putString("meta." + row.video(), metadata)
+                .putString("native." + row.video(), nativeData).apply();
         cache.put(row.video(), target);
         decoded.remove(row.video());
         Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(row, null));
@@ -70,7 +81,7 @@ final class PlaylistMappings {
 
     synchronized void remove(PlaylistTagsProto.Entry row) {
         load();
-        if (prefs != null) prefs.edit().remove(row.video()).remove("meta." + row.video()).apply();
+        if (prefs != null) prefs.edit().remove(row.video()).remove("meta." + row.video()).remove("native." + row.video()).apply();
         cache.remove(row.video());
         decoded.remove(row.video());
         PlaylistReplacement.queueChanged();
