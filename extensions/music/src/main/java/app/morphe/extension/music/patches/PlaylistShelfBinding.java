@@ -33,20 +33,21 @@ public final class PlaylistShelfBinding {
             if (menuKey != null && !key.equals(menuKey)) return null;
             final var entry = key;
             bound.put(holder, new Binding(new WeakReference<>(context), source, entry));
-            long type = PlaylistVideoType.fromTap(tap, entry.video());
-            byte[] result = path(bytes, m -> PlaylistDisplay.markMenu(m, entry,
-                    type == PlaylistVideoType.UNKNOWN ? PlaylistVideoType.fromMenu(m, entry.video()) : type), SHELF_ITEM_MENU, MENU);
-            String id = PlaylistReplacement.mappings.get(entry);
-            if (id != null && (type == PlaylistVideoType.UNKNOWN || PlaylistVideoType.eligible(type))) {
-                result = path(result, m -> PlaylistDisplay.queueMenu(m, entry.video(), id), SHELF_ITEM_MENU, MENU);
-                var track = PlaylistReplacement.mappings.metadata(entry, id);
-                if (track != null) {
-                    result = path(result, old -> text(track.title()), SHELF_ITEM_TITLE);
-                    result = path(result, old -> text(track.artist() + " • " + String.format(java.util.Locale.ROOT,
-                            "%d:%02d", track.seconds() / 60, track.seconds() % 60)), SHELF_ITEM_SUBTITLE);
-                    result = path(result, old -> track.artwork().getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                            SHELF_ITEM_IMAGE, THUMBNAIL, THUMBNAIL_CONTENTS, 1, 1);
-                }
+            long type = PlaylistVideoType.merge(PlaylistVideoType.fromTap(tap, entry.video()),
+                    PlaylistVideoType.fromMenu(menu.serializedBytes(), entry.video()));
+            byte[] identified = path(bytes, m -> PlaylistDisplay.markMenu(m, entry, type), SHELF_ITEM_MENU, MENU);
+            byte[] result = identified;
+            var selection = PlaylistReplacement.mappings.selection(entry);
+            if (selection != null && PlaylistVideoType.eligible(type)) {
+                var track = selection.track();
+                result = path(result, m -> PlaylistDisplay.queueMenu(m, entry.video(), selection.target()), SHELF_ITEM_MENU, MENU);
+                result = path(result, old -> text(track.title()), SHELF_ITEM_TITLE);
+                result = path(result, old -> text(track.artist() + " • " + String.format(java.util.Locale.ROOT,
+                        "%d:%02d", track.seconds() / 60, track.seconds() % 60)), SHELF_ITEM_SUBTITLE);
+                result = path(result, old -> track.artwork().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        SHELF_ITEM_IMAGE, THUMBNAIL, THUMBNAIL_CONTENTS, 1, 1);
+                if (!PlaylistReplacement.enabled() || !selection.equals(PlaylistReplacement.mappings.selection(entry)))
+                    result = identified;
             }
             return bytes == result ? null : result;
         } catch (IllegalArgumentException malformed) { return null; }
