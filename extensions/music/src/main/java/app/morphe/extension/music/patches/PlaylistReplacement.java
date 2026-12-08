@@ -19,6 +19,7 @@ public final class PlaylistReplacement {
     private static final AtomicBoolean running = new AtomicBoolean();
     private static final AtomicBoolean changed = new AtomicBoolean();
     private static volatile Session session;
+    private static final int LOOK_AHEAD = 4;
     static final AtomicLong editRevision = new AtomicLong();
     private static final class Session {
         final String playlist;
@@ -38,7 +39,7 @@ public final class PlaylistReplacement {
 
     static synchronized void begin(String playlist) {
         listenForToggle();
-        session = enabled() && !playlist.isEmpty() ? new Session(playlist) : null;
+        session = enabled() && PlaylistTagsProto.isPlaylistId(playlist) ? new Session(playlist) : null;
     }
     static boolean active(Object token) { return token == session && token != null && enabled(); }
 
@@ -138,11 +139,11 @@ public final class PlaylistReplacement {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, null);
         if (saved != null) builder.setNeutralButton(str("morphe_music_replace_song_restore"), (d,w) -> {
-            editRevision.incrementAndGet();
-            mappings.remove(entry);
+            if (enabled() && editRevision.compareAndSet(revision, revision + 1)) mappings.remove(entry);
         });
         AlertDialog editor = builder.show();
         editor.getButton(-1).setOnClickListener(ignore -> {
+            if (!enabled() || revision != editRevision.get()) { editor.dismiss(); return; }
             String id = ManualQueue.id(input.getText().toString());
             if (id == null) {
                 input.setError(str("morphe_music_replace_song_invalid_link"));
@@ -156,6 +157,7 @@ public final class PlaylistReplacement {
             new AlertDialog.Builder(context).setMessage(str("morphe_music_replace_song_preview"))
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(android.R.string.ok, (prompt, which) -> {
+                        if (!enabled() || revision != editRevision.get()) return;
                         var intent = new android.content.Intent(android.content.Intent.ACTION_VIEW,
                                 android.net.Uri.parse("https://music.youtube.com/watch?v=" + id))
                                 .setPackage(context.getPackageName());
@@ -170,13 +172,16 @@ public final class PlaylistReplacement {
         });
     }
 
+    /** A native replacement is protected even before the fallback session sees it. */
     static boolean mapped(EnableAudioVideoSwitchPatch.QueueAccess queue, int index) {
-        Session selected = session;
-        if (!active(selected)) return false;
-        synchronized (mappings) { if (mappings.isEmpty()) return false; }
+        if (!enabled() || !queue.patch_atvLocal()) return false;
         Object[] rows = queue.patch_atvItems();
         if (index < 0 || index >= rows.length || !(rows[index] instanceof Row row)) return false;
         byte[] payload = PlaylistTagsPatch.serialize(row.patch_playlistPayload());
+        var original = NativePlaylistReplacement.sourceOf(payload);
+        if (original != null) return true;
+        Session selected = session;
+        if (!active(selected) || mappings.isEmpty()) return false;
         var key = PlaylistTagsProto.entry(payload);
         if (key == null || !selected.playlist.equals(key.playlist())
                 || !key.video().equals(queue.patch_atvVideoId(row))) return false;
@@ -210,23 +215,33 @@ public final class PlaylistReplacement {
         Object[] rows = queue.patch_atvItems();
         int current = queue.patch_atvCurrentIndex();
         if (current < 0 || current >= rows.length) return;
-        for (int i = current; i < rows.length && active(selected); i++) {
+        // Native rendering handles the full loaded panel. Only repair the playing and next few rows.
+        var live = java.util.Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+        java.util.Collections.addAll(live, rows);
+        selected.attempted.keySet().removeIf(row -> !live.contains(row));
+        for (int i = current; i < Math.min(rows.length, current + LOOK_AHEAD + 1) && active(selected); i++) {
             Object row = rows[i];
             if (!(row instanceof Row r)) continue;
             var previous = ManualSongReplacement.replacedEntry(queue, row);
             byte[] payload = PlaylistTagsPatch.serialize(r.patch_playlistPayload());
-            var key = previous != null ? previous : PlaylistTagsProto.entry(payload);
+            if (previous == null) previous = NativePlaylistReplacement.sourceOf(payload);
+            final var key = previous != null ? previous : PlaylistTagsProto.entry(payload);
             if (key == null || !selected.playlist.equals(key.playlist())) continue;
             String currentId = queue.patch_atvVideoId(row);
             if (previous == null && !key.video().equals(currentId)) continue;
             if (previous == null && !PlaylistVideoType.eligible(PlaylistVideoType.fromRow(payload, key.video()))) continue;
+            if (previous != null) selected.applied = true;
             String choice = mappings.activeTarget(key);
             String id = choice == null ? key.video() : choice;
-            if (id.equals(currentId) || id.equals(selected.attempted.put(row, id))) continue;
+            if (id.equals(currentId)) { selected.attempted.remove(row); continue; }
+            if (id.equals(selected.attempted.put(row, id))) continue;
             try {
                 selected.applied = true;
-                ManualSongReplacement.replace(Utils.getContext(), queue, row, id,
+                String result = ManualSongReplacement.replace(Utils.getContext(), queue, row, id,
                         () -> active(selected) && java.util.Objects.equals(choice, mappings.activeTarget(key)));
+                // Re-read after a mutation instead of operating on a stale queue snapshot.
+                if ("Song replaced".equals(result)) changed.set(true);
+                return;
             } catch (Exception ignored) { /* Keep the source when validation fails. */ }
         }
     }
