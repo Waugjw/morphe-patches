@@ -57,7 +57,10 @@ public final class ReplacementPreview {
                         if (title != null && artist != null && duration > 0)
                             PlaylistDisplay.remember(target, new PlaylistDisplay.Track(title, artist,
                                     "https://i.ytimg.com/vi/" + target + "/default.jpg", duration / 1000));
-                        PlaylistReplacement.mappings.put(entry, target);
+                        if (!PlaylistReplacement.mappings.put(entry, target)) {
+                            Utils.showToastShort(str("morphe_music_replace_song_unavailable"));
+                            return;
+                        }
                         PlaylistReplacement.queueChanged();
                         Utils.showToastShort(str("morphe_music_replace_song_saved"));
                         return;
