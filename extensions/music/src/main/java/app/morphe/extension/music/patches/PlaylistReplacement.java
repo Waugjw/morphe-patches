@@ -111,7 +111,7 @@ public final class PlaylistReplacement {
         byte[] bytes = PlaylistTagsPatch.serialize(item);
         if (bytes == null) return;
         try {
-            if (!menuToken.equals(new ProtoMessage(bytes).messageField(66441155).stringField(536870907))) return;
+            if (!menuToken.equals(new ProtoMessage(bytes).messageField(66441155).stringField(536870880))) return;
         } catch (IllegalArgumentException malformed) { return; }
         var entry = menuSource;
         boolean restoreOnly = menuRestoreOnly;
