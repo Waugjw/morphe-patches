@@ -24,10 +24,24 @@ final class PlaylistMappings {
     String get(PlaylistTagsProto.Entry row) { return get(row.video()); }
     boolean containsKey(PlaylistTagsProto.Entry row) { return get(row) != null; }
 
+    synchronized PlaylistDisplay.Track metadata(PlaylistTagsProto.Entry row, String target) {
+        load();
+        if (prefs == null || !target.equals(cache.get(row.video()))) return null;
+        return ReplacementMetadata.decode(target, prefs.getString("meta." + row.video(), null));
+    }
+
     synchronized boolean put(PlaylistTagsProto.Entry row, String target) {
+        return put(row, target, null);
+    }
+
+    synchronized boolean put(PlaylistTagsProto.Entry row, String target, PlaylistDisplay.Track track) {
         load();
         if (prefs == null || !GlobalSongMappings.validPair(row.video(), target)) return false;
-        prefs.edit().putString(row.video(), target).apply();
+        String metadata = ReplacementMetadata.encode(target, track);
+        var edit = prefs.edit().putString(row.video(), target);
+        if (metadata != null) edit.putString("meta." + row.video(), metadata);
+        else edit.remove("meta." + row.video());
+        edit.apply();
         cache.put(row.video(), target);
         Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(row, null));
         return true;
@@ -35,7 +49,7 @@ final class PlaylistMappings {
 
     synchronized void remove(PlaylistTagsProto.Entry row) {
         load();
-        if (prefs != null) prefs.edit().remove(row.video()).apply();
+        if (prefs != null) prefs.edit().remove(row.video()).remove("meta." + row.video()).apply();
         cache.remove(row.video());
         PlaylistReplacement.queueChanged();
         Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(row, null));
