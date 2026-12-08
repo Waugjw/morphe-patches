@@ -54,10 +54,13 @@ public final class ReplacementPreview {
                         String title = m.getString(MediaMetadata.METADATA_KEY_TITLE);
                         String artist = m.getString(MediaMetadata.METADATA_KEY_ARTIST);
                         long duration = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
-                        if (title != null && artist != null && duration > 0)
-                            PlaylistDisplay.remember(target, new PlaylistDisplay.Track(title, artist,
-                                    "https://i.ytimg.com/vi/" + target + "/default.jpg", duration / 1000));
-                        if (!PlaylistReplacement.mappings.put(entry, target)) {
+                        var track = new PlaylistDisplay.Track(title, artist,
+                                "https://i.ytimg.com/vi/" + target + "/default.jpg", duration / 1000);
+                        if (!ReplacementMetadata.valid(track)) {
+                            Utils.showToastShort(str("morphe_music_replace_song_unavailable"));
+                            return;
+                        }
+                        if (!PlaylistReplacement.mappings.put(entry, target, track)) {
                             Utils.showToastShort(str("morphe_music_replace_song_unavailable"));
                             return;
                         }
