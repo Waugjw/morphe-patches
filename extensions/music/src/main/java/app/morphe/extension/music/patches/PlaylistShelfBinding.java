@@ -33,7 +33,9 @@ public final class PlaylistShelfBinding {
             if (menuKey != null && !key.equals(menuKey)) return null;
             final var entry = key;
             bound.put(holder, new Binding(new WeakReference<>(context), source, entry));
-            byte[] result = path(bytes, m -> PlaylistDisplay.markMenu(m, entry), SHELF_ITEM_MENU, MENU);
+            long type = PlaylistVideoType.fromTap(tap, entry.video());
+            byte[] result = path(bytes, m -> PlaylistDisplay.markMenu(m, entry,
+                    type == PlaylistVideoType.UNKNOWN ? PlaylistVideoType.fromMenu(m, entry.video()) : type), SHELF_ITEM_MENU, MENU);
             String id = PlaylistReplacement.mappings.get(entry);
             if (id != null) {
                 PlaylistDisplay.prepare(id);
