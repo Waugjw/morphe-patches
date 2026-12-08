@@ -36,26 +36,28 @@ public final class PlaylistDisplay {
                 boolean agrees = entry != null && PlaylistTagsProto.menuAgreesWith(payload, entry);
                 PlaylistReplacement.observe(entry == null ? "menu row marker expired" :
                         agrees ? "menu row marker matched" : "menu row marker conflict");
-                return agrees ? entry : null;
+                return agrees ? entry : source == null ? nativeEntry : null;
             }
         } catch (IllegalArgumentException malformed) {
             return null;
         }
     }
 
-    static boolean videoMenu(byte[] payload, PlaylistTagsProto.Entry entry) {
-        if (payload == null || payload.length > 512 * 1024) return false;
+    static long menuType(byte[] payload, PlaylistTagsProto.Entry entry) {
+        if (payload == null || payload.length > 512 * 1024) return PlaylistVideoType.CONFLICT;
         try {
             String token = new ProtoMessage(payload).stringField(MENU_OCCURRENCE);
             if (!token.isEmpty()) {
                 synchronized (menuEntries) {
                     var source = menuEntries.get(token);
-                    return source != null && source.entry().equals(entry)
-                            && PlaylistVideoType.eligible(source.type());
+                    if (source != null) return source.entry().equals(entry)
+                            ? PlaylistVideoType.merge(source.type(), PlaylistVideoType.fromMenu(payload, entry.video()))
+                            : PlaylistVideoType.CONFLICT;
+                    if (!entry.equals(PlaylistTagsProto.menuEntry(payload))) return PlaylistVideoType.CONFLICT;
                 }
             }
-            return PlaylistVideoType.eligible(PlaylistVideoType.fromMenu(payload, entry.video()));
-        } catch (IllegalArgumentException malformed) { return false; }
+            return PlaylistVideoType.fromMenu(payload, entry.video());
+        } catch (IllegalArgumentException malformed) { return PlaylistVideoType.CONFLICT; }
     }
 
     static byte[] markMenu(byte[] menu, PlaylistTagsProto.Entry entry) {
@@ -100,18 +102,15 @@ public final class PlaylistDisplay {
         var entry = PlaylistTagsProto.entry(tap.serializedBytes());
         PlaylistReplacement.observe(entry == null ? "playlist row missing identity" : "playlist row identity verified");
         if (entry == null) return row;
-        long type = PlaylistVideoType.fromTap(tap, entry.video());
-        byte[] identified = path(row, menu -> markMenu(menu, entry,
-                        type == PlaylistVideoType.UNKNOWN ? PlaylistVideoType.fromMenu(menu, entry.video()) : type),
+        long type = PlaylistVideoType.merge(PlaylistVideoType.fromTap(tap, entry.video()),
+                PlaylistVideoType.fromMenu(new ProtoMessage(row).messagePath(RESULT_MENU, INNERTUBE_COMMAND,
+                        MENU_ENDPOINT, MENU_CONTENT, MENU).serializedBytes(), entry.video()));
+        byte[] identified = path(row, menu -> markMenu(menu, entry, type),
                 RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
-        String id = PlaylistReplacement.mappings.get(entry);
-        if (id == null) return identified;
-        if (type != PlaylistVideoType.UNKNOWN && !PlaylistVideoType.eligible(type)) return identified;
-        Track track = PlaylistReplacement.mappings.metadata(entry, id);
-        // P3 changes the presentation only when verified metadata is available.
-        // Existing queue action routing is retained for P4 verification.
-        byte[] result = replaceQueueActions(track == null ? identified : render(identified, track), entry.video(), id);
-        return PlaylistReplacement.enabled() && id.equals(PlaylistReplacement.mappings.get(entry))
+        var selection = PlaylistReplacement.mappings.selection(entry);
+        if (selection == null || !PlaylistVideoType.eligible(type)) return identified;
+        byte[] result = replaceQueueActions(render(identified, selection.track()), entry.video(), selection.target());
+        return PlaylistReplacement.enabled() && selection.equals(PlaylistReplacement.mappings.selection(entry))
                 ? result : identified;
     }
 
