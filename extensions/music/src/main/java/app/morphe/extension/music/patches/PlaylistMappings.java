@@ -8,6 +8,7 @@ import app.morphe.extension.shared.Utils;
 final class PlaylistMappings {
     private final GlobalSongMappings cache = new GlobalSongMappings();
     private SharedPreferences prefs;
+    private final java.util.LinkedHashMap<String, Selection> decoded = new java.util.LinkedHashMap<>(32, .75f, true);
 
     private void load() {
         if (prefs != null) return;
@@ -31,9 +32,15 @@ final class PlaylistMappings {
         load();
         String target = cache.get(row.video());
         if (prefs == null || target == null) return null;
+        var cached = decoded.get(row.video());
+        if (cached != null && target.equals(cached.target())) return cached;
         try {
             var track = ReplacementMetadata.decode(target, prefs.getString("meta." + row.video(), null));
-            return track == null ? null : new Selection(target, track);
+            if (track == null) return null;
+            var choice = new Selection(target, track);
+            decoded.put(row.video(), choice);
+            if (decoded.size() > 64) decoded.remove(decoded.keySet().iterator().next());
+            return choice;
         } catch (ClassCastException malformed) {
             return null;
         }
@@ -56,6 +63,7 @@ final class PlaylistMappings {
         prefs.edit().putString(row.video(), target)
                 .putString("meta." + row.video(), metadata).apply();
         cache.put(row.video(), target);
+        decoded.remove(row.video());
         Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(row, null));
         return true;
     }
@@ -64,6 +72,7 @@ final class PlaylistMappings {
         load();
         if (prefs != null) prefs.edit().remove(row.video()).remove("meta." + row.video()).apply();
         cache.remove(row.video());
+        decoded.remove(row.video());
         PlaylistReplacement.queueChanged();
         Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(row, null));
     }
@@ -73,6 +82,7 @@ final class PlaylistMappings {
         PlaylistReplacement.editRevision.incrementAndGet();
         if (prefs != null) prefs.edit().clear().apply();
         cache.clear();
+        decoded.clear();
         PlaylistReplacement.queueChanged();
         Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(null, null));
     }
