@@ -64,11 +64,14 @@ public final class PlaylistReplacement {
         menuSource = null;
         if (!enabled()) return null;
         listenForToggle();
-        var entry = PlaylistDisplay.menuEntry(PlaylistTagsPatch.serialize(menu));
+        byte[] payload = PlaylistTagsPatch.serialize(menu);
+        var entry = PlaylistDisplay.menuEntry(payload);
         if (entry == null) {
             observe("menu without verified occurrence");
             return null;
         }
+        // An existing local choice must remain editable/restorable even when its type is unavailable.
+        if (mappings.get(entry) == null && !PlaylistDisplay.videoMenu(payload, entry)) return null;
         menuToken = java.util.UUID.randomUUID().toString();
         menuSource = entry;
         var nav = app.morphe.extension.shared.innertube.Menu.MenuNavigationItemRenderer.newBuilder()
