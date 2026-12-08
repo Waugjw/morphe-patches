@@ -37,7 +37,7 @@ message MenuNavigationItemRenderer {
     optional string morpheExportPlaylistId = 536870909;
     // Not a field of the app. Marks the video effect item of the player menu added by Morphe.
     optional bool morpheVideoEffect = 536870908;
-    optional string morpheReplacementToken = 536870907;
+    optional string morpheReplacementToken = 536870880;
 }
 
 message MenuText {
