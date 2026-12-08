@@ -6,19 +6,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.HashSet;
-import java.util.HashMap;
 import java.util.function.UnaryOperator;
 import java.util.LinkedHashMap;
 import java.util.UUID;
-import app.morphe.extension.shared.Utils;
 
 import static app.morphe.extension.music.patches.AndroidAutoBrowseResponseParser.*;
 
 public final class PlaylistDisplay {
     record Track(String title, String artist, String artwork, long seconds) {}
-    private static final HashMap<String,Track> tracks = new HashMap<>();
-    private static final HashSet<String> requested = new HashSet<>();
 
     // Only tokens created on this device can recover an identity from a converted row menu.
     private static final int MENU_OCCURRENCE = 500_000_012;
@@ -89,30 +84,6 @@ public final class PlaylistDisplay {
         }
     }
 
-    static synchronized void remember(String id, Track track) {
-        tracks.put(id, track);
-        Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(null, id));
-    }
-
-    static synchronized Track track(String id) { return tracks.get(id); }
-
-    static synchronized void prepare(String id) {
-        if (!PlaylistReplacement.enabled() || tracks.containsKey(id) || !requested.add(id)) return;
-        Utils.runOnBackgroundThread(() -> {
-            try {
-                if (!PlaylistReplacement.enabled()) return;
-                var row = EnableAudioVideoSwitchPatch.loadTrack(id);
-                if (row == null || !id.equals(row.videoId()) || row.artist().isBlank() || row.title().isBlank()
-                        || !row.duration().matches("[0-9]{1,3}(:[0-5][0-9]){1,2}")) return;
-                long seconds = 0;
-                for (String part : row.duration().split(":")) seconds = 60 * seconds + Integer.parseInt(part);
-                remember(id, new Track(row.title(), row.artist(), "https://i.ytimg.com/vi/" + id + "/default.jpg", seconds));
-            } catch (Exception ex) {
-                PlaylistReplacement.observe("playlist metadata unavailable");
-            }
-        });
-    }
-
     /** Runs before native binding. No view reference survives row recycling. */
     public static byte[] element(byte[] bytes) {
         if (bytes == null || bytes.length > 512 * 1024 || !PlaylistReplacement.enabled()) return bytes;
@@ -135,9 +106,10 @@ public final class PlaylistDisplay {
                 RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
         String id = PlaylistReplacement.mappings.get(entry);
         if (id == null) return identified;
-        prepare(id);
-        Track track;
-        synchronized (PlaylistDisplay.class) { track = tracks.get(id); }
+        if (type != PlaylistVideoType.UNKNOWN && !PlaylistVideoType.eligible(type)) return identified;
+        Track track = PlaylistReplacement.mappings.metadata(entry, id);
+        // P3 changes the presentation only when verified metadata is available.
+        // Existing queue action routing is retained for P4 verification.
         byte[] result = replaceQueueActions(track == null ? identified : render(identified, track), entry.video(), id);
         return PlaylistReplacement.enabled() && id.equals(PlaylistReplacement.mappings.get(entry))
                 ? result : identified;
@@ -145,7 +117,7 @@ public final class PlaylistDisplay {
 
     static byte[] render(byte[] row, Track t) {
         // Keep the native row intact unless all replacement metadata is available.
-        if (t.title.isBlank() || t.artist.isBlank() || t.artwork.isBlank() || t.seconds < 0) return row;
+        if (!ReplacementMetadata.valid(t)) return row;
         String duration = String.format(java.util.Locale.ROOT, "%d:%02d", t.seconds / 60, t.seconds % 60);
         byte[] result = path(row, old -> utf8(t.title), RESULT_TITLE);
         result = path(result, old -> utf8(t.artist + " • " + duration), RESULT_SUBTITLE);
