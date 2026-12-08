@@ -1,0 +1,63 @@
+package app.morphe.extension.music.patches;
+
+/** Reads the source item's native MusicVideoType, never the title or current player mode. */
+final class PlaylistVideoType {
+    private static final int WATCH = 48_687_757;
+    private static final int INNERTUBE_COMMAND = 169_495_254;
+    private static final int SUPPORTED_CONFIGS = 136_656_028;
+    private static final int MUSIC_CONFIG = 136_657_325;
+    private static final int MUSIC_VIDEO_TYPE = 2;
+    static final long UNKNOWN = 0;
+    static final long CONFLICT = -1;
+    private static final long OMV = 2;
+    private static final long UGC = 3;
+    private static final int[] MENU_RENDERERS = {66_441_108, 66_441_155, 77_258_115, 77_262_503};
+
+    private PlaylistVideoType() {}
+
+    static boolean eligible(long type) {
+        return type == OMV || type == UGC;
+    }
+
+    private static long merge(long a, long b) {
+        if (a == CONFLICT || b == CONFLICT) return CONFLICT;
+        if (a == UNKNOWN) return b;
+        if (b == UNKNOWN) return a;
+        return a == b ? a : CONFLICT;
+    }
+
+    private static long watchType(ProtoMessage command, String source) {
+        ProtoMessage watch = command.messageField(WATCH);
+        if (!source.equals(watch.stringField(1))) return UNKNOWN;
+        return watch.messagePath(SUPPORTED_CONFIGS, MUSIC_CONFIG).varintField(MUSIC_VIDEO_TYPE);
+    }
+
+    static long fromTap(ProtoMessage command, String source) {
+        if (!GlobalSongMappings.validId(source)) return UNKNOWN;
+        try {
+            return merge(watchType(command, source),
+                    watchType(command.messageField(INNERTUBE_COMMAND), source));
+        } catch (IllegalArgumentException malformed) {
+            return CONFLICT;
+        }
+    }
+
+    /** Only inspect known native action locations, not arbitrary strings or another video's ID. */
+    static long fromMenu(byte[] bytes, String source) {
+        if (bytes == null || bytes.length > 512 * 1024 || !GlobalSongMappings.validId(source))
+            return UNKNOWN;
+        try {
+            long type = UNKNOWN;
+            for (var item : new ProtoMessage(bytes).repeatedMessageField(1)) {
+                for (int renderer : MENU_RENDERERS) {
+                    var action = item.messagePath(renderer, 3);
+                    type = merge(type, fromTap(action, source));
+                    if (type == CONFLICT) return type;
+                }
+            }
+            return type;
+        } catch (IllegalArgumentException malformed) {
+            return CONFLICT;
+        }
+    }
+}
