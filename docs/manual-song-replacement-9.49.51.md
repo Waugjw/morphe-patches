@@ -59,3 +59,32 @@ The phone must confirm actual menu hook invocation/optional server payloads,
 each native media action on B, removal of the selected A duplicate, immediate
 native/Litho refresh after save/restore/toggle, persisted state on relaunch,
 shuffle/repeat and concurrent Keep Video/Auto Song Version during preview.
+
+## Header identity follow-up after 8184b3cd4
+
+The device log establishes that the menu hook ran and failed to identify an entry;
+SongMenuFilter subsequently identified U2do6ndKTDs. It does not expose the complete
+menu payload or establish which optional endpoint fields were absent.
+
+Reuse SongMenuFilter.findLikeButtonVideoId as a public stateless reader on the
+bytes of the exact supplied menu. Do not use getMenuVideoId, page/last-menu state,
+VideoInformation.getVideoId or a new cache. For a menu without the local source
+marker, combine this ID with the same menu's native playlist/remove occurrence
+when a remove action omits videoId (field 17). Preserve conflict rejection. The
+original strict queue reader is unchanged. A local A→B marker still supplies A's
+identity/type, with the header checked against its displayed B.
+
+Stock 9.49.51 schema: playlist edit endpoint 60666189 is Lapik, with playlist ID
+field 1 and repeated Lapij actions field 2. The action has string fields 3 and 17
+and enum field 6; these fields are optional. Occurrence-only remove actions are
+recognized by exact playlist/occurrence when preserving the original removal.
+Video eligibility still comes from the existing matching native WatchEndpoint
+MusicVideoType reader, never from the like button or text.
+
+Five isolated JVM cases passed before building: the old entry-null shape, stale
+last-menu/current-player IDs, missing context and Official Audio, conflicting
+IDs/occurrences, and an A→B audio source marker. These are synthetic native-field
+fixtures, not a captured payload from this device. No new native hook or other
+feature change was introduced. The menu log now also reports headerId. If it is
+null while the later SongMenuFilter log has an ID, the header is unavailable at
+this hook stage; this fallback must not guess an ID or playlist/type in that case.

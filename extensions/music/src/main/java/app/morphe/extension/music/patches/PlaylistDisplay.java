@@ -38,14 +38,17 @@ public final class PlaylistDisplay {
         if (payload == null || payload.length > 512 * 1024) return null;
         try {
             var source = source(payload);
-            if (source == null) return PlaylistTagsProto.menuEntry(payload);
+            String headerId = app.morphe.extension.music.patches.components.SongMenuFilter.findLikeButtonVideoId(payload);
+            if (source == null) return PlaylistTagsProto.menuEntry(payload, headerId);
+            if (headerId != null && !source.displayed().equals(headerId)) return null;
             return PlaylistTagsProto.menuAgreesWith(payload, source.entry(), source.displayed()) ? source.entry() : null;
         } catch (IllegalArgumentException malformed) { return null; }
     }
 
     static String menuDiagnostic(byte[] payload) {
         if (payload == null || payload.length > 512 * 1024) return "token=unavailable";
-        try { return "token=" + (source(payload) == null ? "absent" : "local-source"); }
+        try { return "token=" + (source(payload) == null ? "absent" : "local-source")
+                + " headerId=" + app.morphe.extension.music.patches.components.SongMenuFilter.findLikeButtonVideoId(payload); }
         catch (IllegalArgumentException malformed) { return "token=malformed"; }
     }
 

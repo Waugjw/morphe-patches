@@ -140,6 +140,8 @@ final class PlaylistTagsProto {
 
     record Entry(String playlist, String occurrence, String video) {}
 
+    private static final int[] MENU_RENDERERS = {66_441_108, 66_441_155, 77_258_115, 77_262_503};
+
     /** Queue mutations still require the exact occurrence. */
     static Entry entry(byte[] data) {
         Set<Entry> entries = entries(data, false);
@@ -149,6 +151,30 @@ final class PlaylistTagsProto {
     /** A playlist menu can identify its source before the server supplies an occurrence. */
     static Entry menuEntry(byte[] data) {
         return menuEntry(entries(data, true));
+    }
+
+    /** The header and the exact removal action must belong to this same supplied menu. */
+    static Entry menuEntry(byte[] data, String headerVideoId) {
+        if (!GlobalSongMappings.validId(headerVideoId)) return menuEntry(data);
+        if (data == null || data.length > 512 * 1024) return null;
+        Set<Entry> candidates = entries(data, true);
+        try {
+            for (var item : new ProtoMessage(data).repeatedMessageField(1)) {
+                for (int renderer : MENU_RENDERERS) {
+                    var edit = item.messagePath(renderer, 3, PLAYLIST_EDIT_ENDPOINT);
+                    var actions = edit.repeatedMessageField(2);
+                    if (actions.size() != 1 || !isPlaylistId(edit.stringField(1))) continue;
+                    var action = actions.get(0);
+                    // A native remove action may contain only setVideoId, not videoId.
+                    if (action.varintField(6) != REMOVE_VIDEO || action.stringField(3).isEmpty()) continue;
+                    String explicitVideo = action.stringField(17);
+                    if (!explicitVideo.isEmpty() && !headerVideoId.equals(explicitVideo)) return null;
+                    candidates.add(new Entry(edit.stringField(1), action.stringField(3), headerVideoId));
+                }
+            }
+            Entry entry = menuEntry(candidates);
+            return entry != null && headerVideoId.equals(entry.video()) ? entry : null;
+        } catch (IllegalArgumentException malformed) { return null; }
     }
 
     private static Entry menuEntry(Set<Entry> entries) {
@@ -196,14 +222,15 @@ final class PlaylistTagsProto {
     }
 
     static boolean isRemoveAction(ProtoMessage item, Entry source) {
-        for (int renderer : new int[]{66_441_108, 66_441_155, 77_258_115, 77_262_503}) {
+        for (int renderer : MENU_RENDERERS) {
             var edit = item.messagePath(renderer, 3, PLAYLIST_EDIT_ENDPOINT);
             if (!source.playlist().equals(edit.stringField(1))) continue;
             var actions = edit.repeatedMessageField(2);
             if (actions.size() != 1) continue;
             var action = actions.get(0);
             if (action.varintField(6) == REMOVE_VIDEO && source.occurrence().equals(action.stringField(3))
-                    && source.video().equals(action.stringField(17))) return true;
+                    && (source.video().equals(action.stringField(17))
+                        || !source.occurrence().isEmpty() && action.stringField(17).isEmpty())) return true;
         }
         return false;
     }
