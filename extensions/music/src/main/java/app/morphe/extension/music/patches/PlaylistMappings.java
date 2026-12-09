@@ -45,7 +45,7 @@ final class PlaylistMappings {
         try {
             var track = ReplacementMetadata.decode(target, prefs.getString("meta." + row.video(), null));
             byte[] renderer = NativePlaylistReplacement.decode(target, prefs.getString("native." + row.video(), null));
-            if (track == null || renderer == null) return null;
+            if (track == null || !NativePlaylistReplacement.hasMenu(renderer)) return null;
             var choice = new Selection(target, track, renderer);
             decoded.put(row.video(), choice);
             if (decoded.size() > 8) decoded.remove(decoded.keySet().iterator().next());
@@ -65,7 +65,7 @@ final class PlaylistMappings {
         if (prefs == null || !GlobalSongMappings.validPair(row.video(), target)) return false;
         String metadata = ReplacementMetadata.encode(target, track);
         String nativeData = NativePlaylistReplacement.encode(target, renderer);
-        if (metadata == null || nativeData == null) return false;
+        if (metadata == null || nativeData == null || !NativePlaylistReplacement.hasMenu(renderer)) return false;
         prefs.edit().putString(row.video(), target)
                 .putString("meta." + row.video(), metadata)
                 .putString("native." + row.video(), nativeData).apply();
@@ -78,6 +78,7 @@ final class PlaylistMappings {
 
     synchronized void remove(PlaylistTagsProto.Entry row) {
         load();
+        app.morphe.extension.shared.Logger.printInfo(() -> "Manual replacement restore: source=" + row.video());
         if (prefs != null) prefs.edit().remove(row.video()).remove("meta." + row.video()).remove("native." + row.video()).apply();
         cache.remove(row.video());
         decoded.remove(row.video());

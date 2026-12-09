@@ -7,8 +7,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.function.UnaryOperator;
-import java.util.LinkedHashMap;
-import java.util.UUID;
 
 import static app.morphe.extension.music.patches.AndroidAutoBrowseResponseParser.*;
 
@@ -20,43 +18,44 @@ public final class PlaylistDisplay {
         }
     }
 
-    // Only tokens created on this device can recover an identity from a converted row menu.
+    // Local unknown proto field travels with this exact native menu, including model copies.
     private static final int MENU_OCCURRENCE = 500_000_012;
-    private static final int MAX_OPENABLE_MENU_TOKENS = 2048;
     private static final int[] MENU_COMMAND_RENDERERS = {66_441_108, 66_441_155, 77_258_115, 77_262_503};
-    private record MenuSource(PlaylistTagsProto.Entry entry, long type) {}
-    private static final LinkedHashMap<String, MenuSource> menuEntries = new LinkedHashMap<>();
+    private record MenuSource(PlaylistTagsProto.Entry entry, long type, String displayed) {}
+
+    private static MenuSource source(byte[] payload) {
+        var marker = new ProtoMessage(payload).messageField(MENU_OCCURRENCE);
+        if (marker.isEmpty()) return null;
+        var entry = new PlaylistTagsProto.Entry(marker.stringField(1), marker.stringField(2), marker.stringField(3));
+        String displayed = marker.stringField(4);
+        long type = marker.varintField(5);
+        if (!PlaylistTagsProto.isPlaylistId(entry.playlist()) || !GlobalSongMappings.validId(entry.video())
+                || !GlobalSongMappings.validId(displayed) || !PlaylistVideoType.eligible(type)) return null;
+        return new MenuSource(entry, type, displayed);
+    }
 
     static PlaylistTagsProto.Entry menuEntry(byte[] payload) {
-        var nativeEntry = PlaylistTagsProto.menuEntry(payload);
-        if (payload == null || payload.length > 512 * 1024) return nativeEntry;
+        if (payload == null || payload.length > 512 * 1024) return null;
         try {
-            var token = new ProtoMessage(payload).stringField(MENU_OCCURRENCE);
-            if (token.isEmpty()) return nativeEntry;
-            synchronized (menuEntries) {
-                var source = menuEntries.get(token);
-                var entry = source == null ? null : source.entry();
-                boolean agrees = entry != null && PlaylistTagsProto.menuAgreesWith(payload, entry);
-                return agrees ? entry : source == null ? nativeEntry : null;
-            }
-        } catch (IllegalArgumentException malformed) {
-            return null;
-        }
+            var source = source(payload);
+            if (source == null) return PlaylistTagsProto.menuEntry(payload);
+            return PlaylistTagsProto.menuAgreesWith(payload, source.entry(), source.displayed()) ? source.entry() : null;
+        } catch (IllegalArgumentException malformed) { return null; }
+    }
+
+    static String menuDiagnostic(byte[] payload) {
+        if (payload == null || payload.length > 512 * 1024) return "token=unavailable";
+        try { return "token=" + (source(payload) == null ? "absent" : "local-source"); }
+        catch (IllegalArgumentException malformed) { return "token=malformed"; }
     }
 
     static long menuType(byte[] payload, PlaylistTagsProto.Entry entry) {
         if (payload == null || payload.length > 512 * 1024) return PlaylistVideoType.CONFLICT;
         try {
-            String token = new ProtoMessage(payload).stringField(MENU_OCCURRENCE);
-            if (!token.isEmpty()) {
-                synchronized (menuEntries) {
-                    var source = menuEntries.get(token);
-                    if (source != null) return source.entry().equals(entry)
-                            ? PlaylistVideoType.merge(source.type(), PlaylistVideoType.fromMenu(payload, entry.video()))
-                            : PlaylistVideoType.CONFLICT;
-                    if (!entry.equals(PlaylistTagsProto.menuEntry(payload))) return PlaylistVideoType.CONFLICT;
-                }
-            }
+            var source = source(payload);
+            if (source != null) return source.entry().equals(entry)
+                    && PlaylistTagsProto.menuAgreesWith(payload, entry, source.displayed())
+                    ? source.type() : PlaylistVideoType.CONFLICT;
             return PlaylistVideoType.fromMenu(payload, entry.video());
         } catch (IllegalArgumentException malformed) { return PlaylistVideoType.CONFLICT; }
     }
@@ -66,25 +65,27 @@ public final class PlaylistDisplay {
     }
 
     static byte[] markMenu(byte[] menu, PlaylistTagsProto.Entry entry, long type) {
-        if (!PlaylistTagsProto.menuAgreesWith(menu, entry)) return menu;
-        if (PlaylistTagsProto.menuEntry(menu) != null && type == PlaylistVideoType.UNKNOWN) return menu;
-        if (!new ProtoMessage(menu).stringField(MENU_OCCURRENCE).isEmpty()) return menu;
-        String token = UUID.randomUUID().toString();
+        return markMenu(menu, entry, type, entry.video());
+    }
+
+    static byte[] markMenu(byte[] menu, PlaylistTagsProto.Entry entry, long type, String displayed) {
+        if (!PlaylistVideoType.eligible(type) || !PlaylistTagsProto.menuAgreesWith(menu, entry, displayed)) return menu;
+        var wanted = new MenuSource(entry, type, displayed);
+        try { if (wanted.equals(source(menu))) return menu; }
+        catch (IllegalArgumentException oldToken) { /* Replace a legacy ephemeral token. */ }
+        byte[] marker = NativePlaylistReplacement.appendBytes(new byte[0], 1, utf8(entry.playlist()));
+        marker = NativePlaylistReplacement.appendBytes(marker, 2, utf8(entry.occurrence()));
+        marker = NativePlaylistReplacement.appendBytes(marker, 3, utf8(entry.video()));
+        marker = NativePlaylistReplacement.appendBytes(marker, 4, utf8(displayed));
         try {
-            var out = new ByteArrayOutputStream(menu.length + 48);
-            out.write(menu);
+            var out = new ByteArrayOutputStream();
+            out.write(marker);
             var coded = CodedOutputStream.newInstance(out);
-            coded.writeString(MENU_OCCURRENCE, token);
+            coded.writeUInt64(5, type);
             coded.flush();
-            synchronized (menuEntries) {
-                menuEntries.put(token, new MenuSource(entry, type));
-                if (menuEntries.size() > MAX_OPENABLE_MENU_TOKENS)
-                    menuEntries.remove(menuEntries.keySet().iterator().next());
-            }
-            return out.toByteArray();
-        } catch (IOException ex) {
-            return menu;
-        }
+            return NativePlaylistReplacement.appendBytes(NativePlaylistReplacement.without(menu, MENU_OCCURRENCE),
+                    MENU_OCCURRENCE, out.toByteArray());
+        } catch (IOException impossible) { return menu; }
     }
 
     /** Runs before native binding. No view reference survives row recycling. */
@@ -128,19 +129,33 @@ public final class PlaylistDisplay {
 
     static byte[] replacementMenu(byte[] original, PlaylistTagsProto.Entry entry, long type,
                                   PlaylistMappings.Selection selection) {
-        byte[] nativeMenu = new ProtoMessage(selection.renderer()).messagePath(19, 66_439_850).serializedBytes();
-        if (!new ProtoMessage(nativeMenu).repeatedMessageField(1).isEmpty()
-                && PlaylistTagsProto.menuAgreesWith(nativeMenu, entry)) {
-            // The native destination menu supplies media actions. A playlist removal still
-            // belongs to the original occurrence on the server.
-            for (var item : new ProtoMessage(original).repeatedMessageField(1)) {
-                if (PlaylistTagsProto.isRemoveAction(item, entry)) {
-                    nativeMenu = NativePlaylistReplacement.appendBytes(nativeMenu, 1, item.serializedBytes());
-                }
-            }
-            return markMenu(nativeMenu, entry, type);
+        return replacementMenu(original, entry, type, selection.target(), selection.renderer());
+    }
+
+    static byte[] replacementMenu(byte[] original, PlaylistTagsProto.Entry entry, long type,
+                                  String target, byte[] renderer) {
+        byte[] nativeMenu = new ProtoMessage(renderer).messagePath(19, 66_439_850).serializedBytes();
+        // All media actions come intact from B, including opaque Share/Like/Download params.
+        // Never fall back to A's media menu with only its queue commands rewritten.
+        byte[] result = NativePlaylistReplacement.without(nativeMenu, 1, MENU_OCCURRENCE);
+        for (var item : new ProtoMessage(nativeMenu).repeatedMessageField(1)) {
+            if (!isPlaylistRemoval(item))
+                result = NativePlaylistReplacement.appendBytes(result, 1, item.serializedBytes());
         }
-        return queueMenu(original, entry.video(), selection.target());
+        for (var item : new ProtoMessage(original).repeatedMessageField(1)) {
+            if (!entry.occurrence().isEmpty() && PlaylistTagsProto.isRemoveAction(item, entry))
+                result = NativePlaylistReplacement.appendBytes(result, 1, item.serializedBytes());
+        }
+        return markMenu(result, entry, type, target);
+    }
+
+    private static boolean isPlaylistRemoval(ProtoMessage item) {
+        for (int renderer : MENU_COMMAND_RENDERERS) {
+            for (var action : item.messagePath(renderer, 3, 60_666_189).repeatedMessageField(2)) {
+                if (action.varintField(6) == 2) return true;
+            }
+        }
+        return false;
     }
 
     static boolean isAddToQueue(ProtoMessage row) {
@@ -148,19 +163,6 @@ public final class PlaylistDisplay {
             if (row.messagePath(renderer, 3, 163_162_354).varintField(2) == 2) return true;
         }
         return false;
-    }
-
-    static byte[] queueMenu(byte[] menu, String originalId, String targetId) {
-        byte[] original = utf8(originalId);
-        byte[] target = utf8(targetId);
-        UnaryOperator<byte[]> swap = id -> Arrays.equals(original, id) ? target : id;
-        for (int item : MENU_COMMAND_RENDERERS) {
-            menu = path(menu, command -> {
-                byte[] direct = path(command, swap, 1);
-                return path(direct, swap, 4, WATCH, 1);
-            }, 1, item, 3, 163162354, 1);
-        }
-        return menu;
     }
 
     private static byte[] utf8(String value) { return value.getBytes(StandardCharsets.UTF_8); }

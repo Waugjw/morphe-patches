@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.Logger;
 import static app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.capturedQueue;
 
 public final class PlaylistReplacement {
@@ -25,16 +26,25 @@ public final class PlaylistReplacement {
         final String playlist;
         volatile boolean applied;
         final Map<Object, String> attempted = new IdentityHashMap<>();
-        long attemptVersion = -1;
-        Session(String playlist) { this.playlist = playlist; }
+        volatile long attemptVersion = -1;
+        Session(String playlist) {
+            this.playlist = playlist;
+            // Native WatchNext may already contain B before the fallback scanner sees it.
+            applied = !mappings.isEmpty();
+        }
     }
 
     static boolean enabled() { return Settings.MANUAL_MUSIC_REPLACEMENT.get(); }
     private static final android.content.SharedPreferences.OnSharedPreferenceChangeListener toggleListener =
             (prefs, key) -> { if ("morphe_music_manual_replacement".equals(key)) {
-                session = null;
-                Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(null, null));
                 editRevision.incrementAndGet();
+                ReplacementPreview.cancel();
+                Session selected = session;
+                if (selected != null) selected.attemptVersion = -1;
+                Utils.runOnMainThread(() -> {
+                    PlaylistShelfBinding.refresh(null, null);
+                    queueChanged();
+                });
             } };
     private static boolean listening;
 
@@ -42,7 +52,10 @@ public final class PlaylistReplacement {
         listenForToggle();
         session = enabled() && PlaylistTagsProto.isPlaylistId(playlist) ? new Session(playlist) : null;
     }
-    static boolean active(Object token) { return token == session && token != null && enabled(); }
+    static boolean active(Object token) {
+        Session selected = session;
+        return token != null && token == selected && (enabled() || selected.applied);
+    }
 
     static synchronized void listenForToggle() {
         if (!listening) {
@@ -60,7 +73,10 @@ public final class PlaylistReplacement {
         listenForToggle();
         byte[] payload = PlaylistTagsPatch.serialize(menu);
         var entry = PlaylistDisplay.menuEntry(payload);
-        if (entry == null || !PlaylistVideoType.eligible(PlaylistDisplay.menuType(payload, entry))) return null;
+        long type = entry == null ? PlaylistVideoType.UNKNOWN : PlaylistDisplay.menuType(payload, entry);
+        Logger.printInfo(() -> "Manual replacement menu: entry=" + entry + " type=" + type
+                + " " + PlaylistDisplay.menuDiagnostic(payload) + " eligible=" + PlaylistVideoType.eligible(type));
+        if (entry == null || !PlaylistVideoType.eligible(type)) return null;
 
         String menuToken = java.util.UUID.randomUUID().toString();
         synchronized (menuActions) {
@@ -84,13 +100,19 @@ public final class PlaylistReplacement {
                 byte[] bytes = PlaylistTagsPatch.serialize(items.get(i));
                 if (bytes == null) continue;
                 var row = new ProtoMessage(bytes);
-                if (!row.messageField(66_441_155).stringField(MENU_ACTION_TOKEN).isEmpty()) return items;
+                if (!row.messageField(66_441_155).stringField(MENU_ACTION_TOKEN).isEmpty()) {
+                    Logger.printInfo(() -> "Manual replacement menu: insert=already-present");
+                    return items;
+                }
                 if (anchor == items.size() && PlaylistDisplay.isAddToQueue(row)) anchor = i + 1;
             }
             var result = new java.util.ArrayList<Object>(items);
             result.add(anchor, newItem);
+            final int index = anchor;
+            Logger.printInfo(() -> "Manual replacement menu: inserted=" + index);
             return result;
         } catch (IllegalArgumentException malformed) {
+            Logger.printInfo(() -> "Manual replacement menu: insert=malformed");
             return items;
         }
     }
@@ -119,6 +141,18 @@ public final class PlaylistReplacement {
         input.setSingleLine();
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setHint(str("morphe_music_replace_song_link"));
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            private String last;
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            public void onTextChanged(CharSequence text, int start, int before, int count) {}
+            public void afterTextChanged(android.text.Editable text) {
+                String target = ManualQueue.id(text.toString());
+                if (target != null && !target.equals(last)) {
+                    last = target;
+                    Logger.printInfo(() -> "Manual replacement paste: source=" + entry.video() + " target=" + target);
+                }
+            }
+        });
         String saved = mappings.get(entry);
         if (saved != null) input.setText("https://youtu.be/" + saved);
         var builder = new AlertDialog.Builder(context).setTitle(str("morphe_music_replace_song")).setView(input)
@@ -131,6 +165,7 @@ public final class PlaylistReplacement {
         editor.getButton(-1).setOnClickListener(ignore -> {
             if (!enabled() || revision != editRevision.get()) { editor.dismiss(); return; }
             String id = ManualQueue.id(input.getText().toString());
+            Logger.printInfo(() -> "Manual replacement link: source=" + entry.video() + " target=" + id);
             if (id == null) {
                 input.setError(str("morphe_music_replace_song_invalid_link"));
                 return;
@@ -148,10 +183,11 @@ public final class PlaylistReplacement {
                                 android.net.Uri.parse("https://music.youtube.com/watch?v=" + id))
                                 .setPackage(context.getPackageName());
                         try {
-                            context.startActivity(intent);
                             ReplacementPreview.start(entry, id, revision);
+                            context.startActivity(intent);
                             editor.dismiss();
                         } catch (android.content.ActivityNotFoundException ex) {
+                            ReplacementPreview.cancel();
                             input.setError(str("morphe_music_replace_song_unavailable"));
                         }
                     }).show();
@@ -160,6 +196,7 @@ public final class PlaylistReplacement {
 
     /** A native replacement is protected even before the fallback session sees it. */
     static boolean mapped(EnableAudioVideoSwitchPatch.QueueAccess queue, int index) {
+        if (ReplacementPreview.verifying()) return true;
         if (!enabled() || !queue.patch_atvLocal()) return false;
         Object[] rows = queue.patch_atvItems();
         if (rows == null || index < 0 || index >= rows.length || !(rows[index] instanceof Row row)) return false;
@@ -196,7 +233,7 @@ public final class PlaylistReplacement {
 
     private static void scan(Session selected) {
         var queue = capturedQueue();
-        if (!active(selected) || queue == null || !queue.patch_atvLocal()) return;
+        if (!active(selected) || queue == null || !queue.patch_atvLocal() || ReplacementPreview.verifying()) return;
         AutoSongVersionPatch.listenToQueue(queue);
         Object[] rows = queue.patch_atvItems();
         int current = queue.patch_atvCurrentIndex();
@@ -214,12 +251,12 @@ public final class PlaylistReplacement {
                     ? PlaylistTagsPatch.serialize(nativeRow.patch_playlistPayload()) : null;
             if (previous == null) previous = NativePlaylistReplacement.sourceOf(payload);
             final var key = previous != null ? previous : PlaylistTagsProto.entry(payload);
-            if (key == null || !selected.playlist.equals(key.playlist())) continue;
+            if (key == null || !selected.playlist.equals(key.playlist()) || !enabled() && previous == null) continue;
             String currentId = queue.patch_atvVideoId(row);
             if (previous == null && !key.video().equals(currentId)) continue;
             if (previous == null && !PlaylistVideoType.eligible(PlaylistVideoType.fromRow(payload, key.video()))) continue;
             if (previous != null) selected.applied = true;
-            String choice = mappings.activeTarget(key);
+            String choice = enabled() ? mappings.activeTarget(key) : null;
             String id = choice == null ? key.video() : choice;
             if (id.equals(currentId)) { selected.attempted.remove(row); continue; }
             if (id.equals(selected.attempted.get(row))) continue;
@@ -228,7 +265,7 @@ public final class PlaylistReplacement {
             try {
                 selected.applied = true;
                 String result = ManualSongReplacement.replace(Utils.getContext(), queue, row, id,
-                        () -> active(selected) && java.util.Objects.equals(choice, mappings.activeTarget(key)));
+                        () -> active(selected) && java.util.Objects.equals(choice, enabled() ? mappings.activeTarget(key) : null));
                 // Re-read after a mutation instead of operating on a stale queue snapshot.
                 if ("Song replaced".equals(result)) changed.set(true);
                 return;

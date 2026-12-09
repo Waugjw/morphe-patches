@@ -16,7 +16,7 @@ public final class PlaylistShelfBinding {
 
     public static byte[] bind(Holder holder, Object context, Object source) {
         bound.remove(holder);
-        if (!PlaylistReplacement.enabled()) return null;
+        PlaylistReplacement.listenForToggle();
         byte[] bytes = PlaylistTagsPatch.serialize(source);
         if (bytes == null) return null;
         try {
@@ -29,6 +29,7 @@ public final class PlaylistShelfBinding {
                     PlaylistVideoType.fromMenu(menu.serializedBytes(), entry.video()));
             if (!PlaylistVideoType.eligible(type)) return null;
             bound.put(holder, new Binding(new WeakReference<>(context), source, entry));
+            if (!PlaylistReplacement.enabled()) return null;
             byte[] identified = path(bytes, m -> PlaylistDisplay.markMenu(m, entry, type), SHELF_ITEM_MENU, MENU);
             byte[] result = identified;
             var selection = PlaylistReplacement.mappings.selection(entry);

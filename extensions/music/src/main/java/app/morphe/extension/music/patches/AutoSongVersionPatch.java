@@ -368,7 +368,7 @@ public final class AutoSongVersionPatch {
     /** Only while the stock 'Don't play music videos' is on, that's when Premium does it. */
     @SuppressWarnings("BooleanMethodIsAlwaysInverted")
     private static boolean shouldPlaySongVersions() {
-        if (!Settings.AUTO_SONG_VERSION.get()) return false;
+        if (ReplacementPreview.verifying() || !Settings.AUTO_SONG_VERSION.get()) return false;
 
         SharedPreferences preferences = accountPreferences;
         return preferences != null && preferences.getBoolean(DONT_PLAY_VIDEO_SETTING_KEY, false);
@@ -438,7 +438,7 @@ public final class AutoSongVersionPatch {
 
         boolean[] sent = {false};
         runOnQueueExecutor(executor, () -> {
-            if (access.patch_atvCurrentIndex() != index
+            if (ReplacementPreview.verifying() || access.patch_atvCurrentIndex() != index
                     || !currentId.equals(videoAt(access, index))
                     || !videoId.equals(videoAt(access, songTarget))) {
                 return;
@@ -461,7 +461,7 @@ public final class AutoSongVersionPatch {
         if (songInserted != songTarget) {
             boolean[] moved = {false};
             runOnQueueExecutor(executor, () -> {
-                if (access.patch_atvCurrentIndex() != index
+                if (ReplacementPreview.verifying() || access.patch_atvCurrentIndex() != index
                         || !songId.equals(videoAt(access, songInserted))
                         || !videoId.equals(videoAt(access, videoAfterInsert))) {
                     return;
@@ -479,7 +479,10 @@ public final class AutoSongVersionPatch {
             }
         }
 
-        runOnQueueExecutor(executor, () -> removeTrackAt(access, videoAfterInsert, videoId));
+        runOnQueueExecutor(executor, () -> {
+            if (ReplacementPreview.verifying()) removeTrackAt(access, songTarget, songId);
+            else removeTrackAt(access, videoAfterInsert, videoId);
+        });
         Logger.printDebug(() -> "song version: upcoming " + videoId + " -> " + songId);
         return true;
     }

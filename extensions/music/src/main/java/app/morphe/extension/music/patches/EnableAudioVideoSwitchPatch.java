@@ -524,14 +524,14 @@ public final class EnableAudioVideoSwitchPatch {
         Utils.runOnMainThread(() -> {
             QueueAccess access = queue.get();
             AudioVideoModeAccess mode = lastMode.get();
-            if (!keepVideo || busy || crossfadeBlocksSwitch() || !Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
+            if (ReplacementPreview.verifying() || !keepVideo || busy || crossfadeBlocksSwitch() || !Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
                     || access == null || !access.patch_atvLocal() || mode == null) return;
             int index = access.patch_atvCurrentIndex();
             Object item = queueItem(access, index);
             if (item == null || PlaylistReplacement.mapped(access, index)
                     || !id.equals(VideoInformation.getVideoId())
                     || !id.equals(access.patch_atvVideoId(item))) return;
-            Condition current = () -> keepVideo && Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
+            Condition current = () -> !ReplacementPreview.verifying() && keepVideo && Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
                     && queue.get() == access && id.equals(VideoInformation.getVideoId())
                     && queueItem(access, access.patch_atvCurrentIndex()) == item
                     && !PlaylistReplacement.mapped(access, access.patch_atvCurrentIndex());

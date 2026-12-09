@@ -86,4 +86,60 @@ public final class PlaylistMenuIdentityTest {
         menu.write(menu(OTHER, OTHER, 2, ""));
         assertNull(PlaylistTagsProto.menuEntry(menu.toByteArray()));
     }
+    @Test public void missingMenuPlaylistUsesOnlyTheOpenedRowsContext() throws Exception {
+        byte[] menu = menu(SOURCE, SOURCE, 2, "");
+        menu = PlaylistDisplay.path(menu, target -> NativePlaylistReplacement.without(target, 2),
+                1, 66_441_108, 3, 163_162_354, 1);
+        assertNull(PlaylistTagsProto.menuEntry(menu));
+        var tap = new ByteArrayOutputStream();
+        tap.write(watch(SOURCE, 2));
+        byte[] rowTap = PlaylistDisplay.path(tap.toByteArray(), body ->
+                NativePlaylistReplacement.appendBytes(body, 2, "PL1".getBytes()), 48_687_757);
+        var entry = PlaylistTagsProto.menuEntry(rowTap, menu);
+        assertEquals(new PlaylistTagsProto.Entry("PL1", "", SOURCE), entry);
+        byte[] marked = PlaylistDisplay.markMenu(menu, entry, 2);
+        assertEquals(entry, PlaylistDisplay.menuEntry(marked));
+        assertFalse(PlaylistTagsProto.menuAgreesWith(menu,
+                new PlaylistTagsProto.Entry("PL1", "", OTHER)));
+    }
+
+    @Test public void destinationAudioRetainsOriginalVideoIdentityWithoutAnyTokenCache() throws Exception {
+        var source = new PlaylistTagsProto.Entry("PL1", "occA", SOURCE);
+        byte[] nativeAudioMenu = menu(OTHER, OTHER, 1, "Play song next");
+        byte[] marked = PlaylistDisplay.markMenu(nativeAudioMenu, source, 2, OTHER);
+        assertEquals(source, PlaylistDisplay.menuEntry(marked.clone()));
+        assertEquals(2, PlaylistDisplay.menuType(marked.clone(), source));
+        assertEquals(1, PlaylistVideoType.fromMenu(marked, OTHER));
+        assertSame(marked, PlaylistDisplay.markMenu(marked, source, 2, OTHER));
+        byte[] wrongMenu = PlaylistDisplay.path(marked, target ->
+                NativePlaylistReplacement.appendBytes(NativePlaylistReplacement.without(target, 1), 1,
+                        "yfgu1ZJEDR4".getBytes()), 1, 66_441_108, 3, 163_162_354, 1);
+        assertNull(PlaylistDisplay.menuEntry(wrongMenu));
+    }
+
+    @Test public void everyNativeDestinationActionKeepsItsOpaqueParameters() throws Exception {
+        var original = new PlaylistTagsProto.Entry("PL1", "occA", SOURCE);
+        byte[] targetMenu = new byte[0];
+        String[] actions = {"Play Next", "Share", "Download", "Like", "Add to Queue", "Save to playlist"};
+        for (String action : actions) {
+            byte[] opaque = (action + ":" + OTHER).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            targetMenu = NativePlaylistReplacement.appendBytes(targetMenu, 1,
+                    message(66_441_108, message(3, message(1234, opaque))));
+        }
+        byte[] targetRenderer = message(19, message(66_439_850, targetMenu));
+        byte[] rewritten = PlaylistDisplay.replacementMenu(menu(SOURCE, SOURCE, 2, ""),
+                original, 2, OTHER, targetRenderer);
+        var actual = new ProtoMessage(rewritten).repeatedMessageField(1);
+        var expected = new ProtoMessage(targetMenu).repeatedMessageField(1);
+        assertEquals(6, actual.size());
+        for (int i = 0; i < 6; i++) assertArrayEquals(expected.get(i).serializedBytes(), actual.get(i).serializedBytes());
+        assertEquals(original, PlaylistDisplay.menuEntry(rewritten));
+        assertTrue(NativePlaylistReplacement.hasMenu(targetRenderer));
+        assertFalse(NativePlaylistReplacement.hasMenu(new byte[0]));
+        // An unavailable B menu must not expose any of A's media actions.
+        byte[] missing = PlaylistDisplay.replacementMenu(menu(SOURCE, SOURCE, 2, ""),
+                original, 2, OTHER, new byte[0]);
+        assertTrue(new ProtoMessage(missing).repeatedMessageField(1).isEmpty());
+    }
+
 }

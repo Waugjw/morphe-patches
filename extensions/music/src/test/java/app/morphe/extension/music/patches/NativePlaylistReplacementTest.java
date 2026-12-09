@@ -54,6 +54,20 @@ public class NativePlaylistReplacementTest {
                 new PlaylistTagsProto.Entry(PLAYLIST, "other", A)));
     }
 
+    @Test
+    public void nativeAudioRowKeepsSourceMenuIdentityAndTypeAcrossCopies() throws Exception {
+        byte[] targetMenu = field(new byte[0], 1, field(new byte[0], 66_441_108,
+                field(new byte[0], 3, app.morphe.extension.music.patches.jam.QueueCommand.encode(B, true))));
+        byte[] target = field(row(B, 1, "", false), 19, field(new byte[0], 66_439_850, targetMenu));
+        var source = new PlaylistTagsProto.Entry(PLAYLIST, "second", A);
+        byte[] replaced = NativePlaylistReplacement.replaceRow(row(A, 2, "second", false), target, source);
+        byte[] menu = new ProtoMessage(replaced.clone()).messagePath(19, 66_439_850).serializedBytes();
+        assertEquals(source, PlaylistDisplay.menuEntry(menu));
+        assertEquals(2, PlaylistDisplay.menuType(menu, source));
+        assertEquals(1, PlaylistVideoType.fromRow(replaced, B));
+        assertEquals(source, NativePlaylistReplacement.sourceOf(replaced));
+    }
+
     private static PlaylistMappings.Selection selection(String id, byte[] row) {
         return new PlaylistMappings.Selection(id, new PlaylistDisplay.Track("title", "artist", "artwork", 60), row);
     }

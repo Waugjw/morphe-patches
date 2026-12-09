@@ -31,6 +31,13 @@ public final class NativePlaylistReplacement {
         } catch (IllegalArgumentException malformed) { return false; }
     }
 
+    static boolean hasMenu(byte[] renderer) {
+        if (renderer == null) return false;
+        try {
+            return !new ProtoMessage(renderer).messagePath(19, 66_439_850).repeatedMessageField(1).isEmpty();
+        } catch (IllegalArgumentException malformed) { return false; }
+    }
+
     static String encode(String id, byte[] bytes) {
         return validRenderer(id, bytes) ? Base64.getEncoder().encodeToString(bytes) : null;
     }
@@ -97,7 +104,8 @@ public final class NativePlaylistReplacement {
             }
             if (PlaylistVideoType.eligible(sourceType)) {
                 long type = sourceType;
-                result = PlaylistDisplay.path(result, menu -> PlaylistDisplay.markMenu(menu, key, type),
+                result = PlaylistDisplay.path(result, menu -> PlaylistDisplay.replacementMenu(original.messagePath(19, 66_439_850).serializedBytes(),
+                                key, type, target, targetRow),
                         19, 66_439_850);
             }
             byte[] marker = appendBytes(new byte[0], 1, utf8(key.playlist()));
@@ -114,7 +122,8 @@ public final class NativePlaylistReplacement {
 
     /** Entry point used before the native model constructor. Null means unchanged. */
     public static byte[] rewrite(Object response) {
-        if (!PlaylistReplacement.enabled() || PlaylistReplacement.mappings.isEmpty()) return null;
+        if (ReplacementPreview.verifying() || !PlaylistReplacement.enabled()
+                || PlaylistReplacement.mappings.isEmpty()) return null;
         long version = PlaylistReplacement.mappings.version;
         try {
             byte[] bytes = PlaylistTagsPatch.serialize(response);

@@ -164,7 +164,7 @@ final class PlaylistTagsProto {
     static Entry menuEntry(byte[] tap, byte[] menu) {
         Entry row = menuEntry(tap);
         if (row == null || !menuAgreesWith(menu, row)) return null;
-        Entry action = menuEntry(menu);
+        Entry action = menuEntry(entries(menu, true, row.playlist()));
         return row.occurrence().isEmpty() && action != null ? action : row;
     }
 
@@ -175,9 +175,24 @@ final class PlaylistTagsProto {
     }
 
     static boolean menuAgreesWith(byte[] data, Entry source) {
-        Set<Entry> entries = entries(data, true);
-        Entry candidate = menuEntry(entries);
-        return entries.isEmpty() || candidate != null && sameMenuEntry(source, candidate);
+        return menuAgreesWith(data, source, source.video());
+    }
+
+    static boolean menuAgreesWith(byte[] data, Entry source, String displayed) {
+        Set<Entry> entries = entries(data, true, source.playlist());
+        var destination = new Entry(source.playlist(), source.occurrence(), displayed);
+        // Only the opened native row may supply a missing playlist ID.
+        Entry seenSource = source, seenTarget = destination;
+        for (Entry candidate : entries) {
+            if (candidate.video().equals(source.video())) {
+                if (!sameMenuEntry(seenSource, candidate)) return false;
+                if (seenSource.occurrence().isEmpty()) seenSource = candidate;
+            } else {
+                if (!sameMenuEntry(seenTarget, candidate)) return false;
+                if (seenTarget.occurrence().isEmpty()) seenTarget = candidate;
+            }
+        }
+        return entries.size() <= 4;
     }
 
     static boolean isRemoveAction(ProtoMessage item, Entry source) {
@@ -194,16 +209,20 @@ final class PlaylistTagsProto {
     }
 
     private static Set<Entry> entries(byte[] data, boolean menu) {
+        return entries(data, menu, "");
+    }
+
+    private static Set<Entry> entries(byte[] data, boolean menu, String playlistContext) {
         Set<Entry> entries = new LinkedHashSet<>();
         if (data != null && data.length <= 512 * 1024)
-            scanEntries(data, 0, data.length, 0, entries, menu);
+            scanEntries(data, 0, data.length, 0, entries, menu, playlistContext);
         return entries;
     }
 
-    private static void scanEntries(byte[] data, int start, int end, int depth, Set<Entry> entries, boolean menu) {
+    private static void scanEntries(byte[] data, int start, int end, int depth, Set<Entry> entries, boolean menu, String playlistContext) {
         // A menu may contain both an occurrence-free watch and its exact remove action.
-        // Keep scanning until a third candidate can expose an incompatible source.
-        int candidateLimit = menu ? 2 : 1;
+        // At most four compatible partial/exact source/destination candidates can exist.
+        int candidateLimit = menu ? 4 : 1;
         if (depth > MAX_SCAN_DEPTH || entries.size() > candidateLimit) return;
         WireReader reader = new WireReader(data, start, end);
         while (reader.position < end && entries.size() <= candidateLimit) {
@@ -221,6 +240,7 @@ final class PlaylistTagsProto {
                 String video = readStringField(data, from, to, 1);
                 String playlist = readStringField(data, from, to, 2);
                 String occurrence = readStringField(data, from, to, 13);
+                if (menu && (playlist == null || playlist.isEmpty())) playlist = playlistContext;
                 if (GlobalSongMappings.validId(video) && playlist != null
                         && isPlaylistId(playlist) && (menu || occurrence != null && !occurrence.isEmpty()))
                     entries.add(new Entry(playlist, occurrence == null ? "" : occurrence, video));
@@ -245,13 +265,14 @@ final class PlaylistTagsProto {
                         var target = new ProtoMessage(Arrays.copyOfRange(data, from, to)).messageField(1);
                         String video = target.stringField(1);
                         String playlist = target.stringField(2);
+                        if (playlist.isEmpty()) playlist = playlistContext;
                         if (GlobalSongMappings.validId(video) && isPlaylistId(playlist))
                             entries.add(new Entry(playlist, "", video));
                     } catch (IllegalArgumentException malformed) {
                         // A malformed queue target cannot provide an identity.
                     }
                 }
-                scanEntries(data, from, to, depth + 1, entries, menu);
+                scanEntries(data, from, to, depth + 1, entries, menu, playlistContext);
             }
         }
     }

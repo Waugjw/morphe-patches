@@ -28,6 +28,7 @@ public final class ReplacementPreview {
         MediaSession previous;
         long position;
         long sampledAt;
+        boolean resolving;
 
         Preview(PlaylistTagsProto.Entry entry, String target, long revision) {
             this.entry = entry;
@@ -39,6 +40,14 @@ public final class ReplacementPreview {
             return PlaylistReplacement.enabled() && revision == PlaylistReplacement.editRevision.get();
         }
     }
+
+    /** Active from before launching B through the final metadata save, never a player-ID guess. */
+    static boolean verifying() {
+        Preview preview = pending;
+        return preview != null && preview.valid();
+    }
+
+    static void cancel() { pending = null; }
 
     public static void metadata(MediaSession source, MediaMetadata data) {
         if (session.get() != source) session = new WeakReference<>(source);
@@ -55,6 +64,7 @@ public final class ReplacementPreview {
         Utils.runOnMainThreadDelayed(() -> {
             if (pending != preview) return;
             pending = null;
+            Logger.printInfo(() -> "Manual replacement save: target=" + preview.target + " result=timeout");
             if (preview.valid()) Utils.showToastShort(str("morphe_music_replace_song_unavailable"));
         }, 60_000);
     }
@@ -66,7 +76,7 @@ public final class ReplacementPreview {
     }
 
     private static void sample(Preview preview, long position) {
-        if (pending != preview) return;
+        if (pending != preview || preview.resolving) return;
         if (!preview.valid()) {
             pending = null;
             return;
@@ -95,7 +105,7 @@ public final class ReplacementPreview {
                 "https://i.ytimg.com/vi/" + preview.target + "/default.jpg",
                 metadata.getLong(MediaMetadata.METADATA_KEY_DURATION) / 1000);
         if (!ReplacementMetadata.valid(track)) return;
-        pending = null;
+        preview.resolving = true;
         Utils.runOnBackgroundThread(() -> {
             byte[] renderer = null;
             try {
@@ -106,8 +116,11 @@ public final class ReplacementPreview {
             byte[] result = renderer;
             var display = NativePlaylistReplacement.withNativeArtwork(track, result);
             Utils.runOnMainThread(() -> {
-                if (!preview.valid()) return;
+                if (pending != preview || !preview.valid()) return;
                 boolean saved = PlaylistReplacement.mappings.put(preview.entry, preview.target, display, result);
+                pending = null;
+                Logger.printInfo(() -> "Manual replacement save: source=" + preview.entry.video()
+                        + " target=" + preview.target + " result=" + saved);
                 if (saved) PlaylistReplacement.queueChanged();
                 Utils.showToastShort(str(saved ? "morphe_music_replace_song_saved"
                         : "morphe_music_replace_song_unavailable"));
