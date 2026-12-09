@@ -100,11 +100,12 @@ public final class PlaylistDisplay {
 
     private static byte[] elementRow(byte[] row) {
         var tap = new ProtoMessage(row).messageField(RESULT_TAP);
-        var entry = PlaylistTagsProto.entry(tap.serializedBytes());
+        var nativeMenu = new ProtoMessage(row).messagePath(RESULT_MENU, INNERTUBE_COMMAND,
+                MENU_ENDPOINT, MENU_CONTENT, MENU);
+        var entry = PlaylistTagsProto.menuEntry(tap.serializedBytes(), nativeMenu.serializedBytes());
         if (entry == null) return row;
         long type = PlaylistVideoType.merge(PlaylistVideoType.fromTap(tap, entry.video()),
-                PlaylistVideoType.fromMenu(new ProtoMessage(row).messagePath(RESULT_MENU, INNERTUBE_COMMAND,
-                        MENU_ENDPOINT, MENU_CONTENT, MENU).serializedBytes(), entry.video()));
+                PlaylistVideoType.fromMenu(nativeMenu.serializedBytes(), entry.video()));
         if (!PlaylistVideoType.eligible(type)) return row;
         byte[] identified = path(row, menu -> markMenu(menu, entry, type),
                 RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);

@@ -51,11 +51,16 @@ public final class PlaylistOccurrenceTest {
         assertNull(PlaylistTagsProto.entry(menu.toByteArray()));
         assertEquals(PlaylistTagsProto.entry(endpoint("PL1", "row1")),
                 PlaylistTagsProto.menuEntry(menu.toByteArray()));
-        assertNull(PlaylistTagsProto.menuEntry(edit("", "UTOZWO1rGzE", 2)));
+        assertEquals(PlaylistTagsProto.entry(endpoint("PL1", "row1")),
+                PlaylistTagsProto.menuEntry(endpoint("PL1", ""), menu.toByteArray()));
+        assertEquals(new PlaylistTagsProto.Entry("PL1", "", "UTOZWO1rGzE"),
+                PlaylistTagsProto.menuEntry(edit("", "UTOZWO1rGzE", 2)));
         assertNull(PlaylistTagsProto.menuEntry(edit("row1", "", 2)));
         assertNull(PlaylistTagsProto.menuEntry(edit("row1", "UTOZWO1rGzE", 18)));
         menu.write(message(1, edit("row2", "UTOZWO1rGzE", 2)));
         assertNull(PlaylistTagsProto.menuEntry(menu.toByteArray()));
+        assertNull(PlaylistTagsProto.menuEntry(endpoint("PL1", ""), menu.toByteArray()));
+        assertNull(PlaylistTagsProto.menuEntry(endpoint("PL2", ""), menu.toByteArray()));
     }
 
     @Test public void replacementMenuUsesTargetActionsAndRetainsTheSourceRemoval() throws Exception {
@@ -89,5 +94,17 @@ public final class PlaylistOccurrenceTest {
         ambiguous.write(endpoint("PL1", "row1"));
         ambiguous.write(endpoint("PL2", "row1"));
         assertNull(PlaylistTagsProto.entry(ambiguous.toByteArray()));
+    }
+
+    @Test public void menuDoesNotRequireOccurrenceButQueueStillDoes() throws Exception {
+        byte[] tap = endpoint("PL1", "");
+        var source = new PlaylistTagsProto.Entry("PL1", "", "UTOZWO1rGzE");
+        assertEquals(source, PlaylistTagsProto.menuEntry(tap));
+        assertNull(PlaylistTagsProto.entry(tap));
+        byte[] marked = PlaylistDisplay.markMenu(new byte[0], source, 2);
+        assertEquals(source, PlaylistDisplay.menuEntry(marked));
+        assertTrue(PlaylistVideoType.eligible(PlaylistDisplay.menuType(marked, source)));
+        assertNull(PlaylistTagsProto.menuEntry(endpoint("OLAK5uyAlbum", "")));
+        assertNull(PlaylistTagsProto.menuEntry(endpoint("RDAMVMRadio", "")));
     }
 }

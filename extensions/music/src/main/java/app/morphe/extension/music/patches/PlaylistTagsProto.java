@@ -140,22 +140,44 @@ final class PlaylistTagsProto {
 
     record Entry(String playlist, String occurrence, String video) {}
 
+    /** Queue mutations still require the exact occurrence. */
     static Entry entry(byte[] data) {
-        return entry(data, false);
-    }
-
-    // The menu's watch actions may omit the occurrence. Its exact removal action carries it.
-    static Entry menuEntry(byte[] data) {
-        return entry(data, true);
-    }
-
-    private static Entry entry(byte[] data, boolean readRemoval) {
-        Set<Entry> entries = entries(data, readRemoval);
+        Set<Entry> entries = entries(data, false);
         return entries.size() == 1 ? entries.iterator().next() : null;
     }
 
+    /** A playlist menu can identify its source before the server supplies an occurrence. */
+    static Entry menuEntry(byte[] data) {
+        return menuEntry(entries(data, true));
+    }
+
+    private static Entry menuEntry(Set<Entry> entries) {
+        Entry selected = null;
+        for (Entry candidate : entries) {
+            if (selected != null && !sameMenuEntry(selected, candidate)) return null;
+            if (selected == null || selected.occurrence().isEmpty()) selected = candidate;
+        }
+        return selected;
+    }
+
+    /** The opened row owns the source; its menu may supply a missing occurrence. */
+    static Entry menuEntry(byte[] tap, byte[] menu) {
+        Entry row = menuEntry(tap);
+        if (row == null || !menuAgreesWith(menu, row)) return null;
+        Entry action = menuEntry(menu);
+        return row.occurrence().isEmpty() && action != null ? action : row;
+    }
+
+    static boolean sameMenuEntry(Entry first, Entry second) {
+        return first.playlist().equals(second.playlist()) && first.video().equals(second.video())
+                && (first.occurrence().isEmpty() || second.occurrence().isEmpty()
+                    || first.occurrence().equals(second.occurrence()));
+    }
+
     static boolean menuAgreesWith(byte[] data, Entry source) {
-        return entries(data, true).stream().allMatch(source::equals);
+        Set<Entry> entries = entries(data, true);
+        Entry candidate = menuEntry(entries);
+        return entries.isEmpty() || candidate != null && sameMenuEntry(source, candidate);
     }
 
     static boolean isRemoveAction(ProtoMessage item, Entry source) {
@@ -171,17 +193,20 @@ final class PlaylistTagsProto {
         return false;
     }
 
-    private static Set<Entry> entries(byte[] data, boolean readRemoval) {
+    private static Set<Entry> entries(byte[] data, boolean menu) {
         Set<Entry> entries = new LinkedHashSet<>();
         if (data != null && data.length <= 512 * 1024)
-            scanEntries(data, 0, data.length, 0, entries, readRemoval);
+            scanEntries(data, 0, data.length, 0, entries, menu);
         return entries;
     }
 
-    private static void scanEntries(byte[] data, int start, int end, int depth, Set<Entry> entries, boolean readRemoval) {
-        if (depth > MAX_SCAN_DEPTH || entries.size() > 1) return;
+    private static void scanEntries(byte[] data, int start, int end, int depth, Set<Entry> entries, boolean menu) {
+        // A menu may contain both an occurrence-free watch and its exact remove action.
+        // Keep scanning until a third candidate can expose an incompatible source.
+        int candidateLimit = menu ? 2 : 1;
+        if (depth > MAX_SCAN_DEPTH || entries.size() > candidateLimit) return;
         WireReader reader = new WireReader(data, start, end);
-        while (reader.position < end) {
+        while (reader.position < end && entries.size() <= candidateLimit) {
             long key = reader.readTag();
             if (key < 0) return;
             int wire = (int) key & 7;
@@ -197,9 +222,9 @@ final class PlaylistTagsProto {
                 String playlist = readStringField(data, from, to, 2);
                 String occurrence = readStringField(data, from, to, 13);
                 if (GlobalSongMappings.validId(video) && playlist != null
-                        && isPlaylistId(playlist) && occurrence != null && !occurrence.isEmpty())
-                    entries.add(new Entry(playlist, occurrence, video));
-            } else if (readRemoval && (key >>> 3) == PLAYLIST_EDIT_ENDPOINT) {
+                        && isPlaylistId(playlist) && (menu || occurrence != null && !occurrence.isEmpty()))
+                    entries.add(new Entry(playlist, occurrence == null ? "" : occurrence, video));
+            } else if (menu && (key >>> 3) == PLAYLIST_EDIT_ENDPOINT) {
                 try {
                     var edit = new ProtoMessage(Arrays.copyOfRange(data, from, to));
                     var actions = edit.repeatedMessageField(2);
@@ -209,12 +234,25 @@ final class PlaylistTagsProto {
                     String playlist = edit.stringField(1);
                     String occurrence = action.stringField(3);
                     String video = action.stringField(17);
-                    if (isPlaylistId(playlist) && !occurrence.isEmpty() && GlobalSongMappings.validId(video))
+                    if (isPlaylistId(playlist) && GlobalSongMappings.validId(video))
                         entries.add(new Entry(playlist, occurrence, video));
                 } catch (IllegalArgumentException malformed) {
                     // A malformed edit cannot provide an identity.
                 }
-            } else scanEntries(data, from, to, depth + 1, entries, readRemoval);
+            } else {
+                if (menu && (key >>> 3) == 163_162_354) {
+                    try {
+                        var target = new ProtoMessage(Arrays.copyOfRange(data, from, to)).messageField(1);
+                        String video = target.stringField(1);
+                        String playlist = target.stringField(2);
+                        if (GlobalSongMappings.validId(video) && isPlaylistId(playlist))
+                            entries.add(new Entry(playlist, "", video));
+                    } catch (IllegalArgumentException malformed) {
+                        // A malformed queue target cannot provide an identity.
+                    }
+                }
+                scanEntries(data, from, to, depth + 1, entries, menu);
+            }
         }
     }
 

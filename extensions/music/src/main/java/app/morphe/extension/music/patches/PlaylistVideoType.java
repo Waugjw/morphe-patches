@@ -7,6 +7,7 @@ final class PlaylistVideoType {
     private static final int SUPPORTED_CONFIGS = 136_656_028;
     private static final int MUSIC_CONFIG = 136_657_325;
     private static final int MUSIC_VIDEO_TYPE = 2;
+    private static final int QUEUE_ADD = 163_162_354;
     static final long UNKNOWN = 0;
     static final long CONFLICT = -1;
     private static final long OMV = 2;
@@ -71,6 +72,12 @@ final class PlaylistVideoType {
                 for (int renderer : MENU_RENDERERS) {
                     var action = item.messagePath(renderer, 3);
                     type = merge(type, fromTap(action, source));
+                    // QueueTarget.onEmptyQueue carries the native WatchEndpoint of the queued item.
+                    var target = action.messagePath(QUEUE_ADD, 1);
+                    var fallback = target.messageField(4);
+                    long queueType = fromTap(fallback, source);
+                    if (queueType != UNKNOWN && !source.equals(target.stringField(1))) return CONFLICT;
+                    type = merge(type, queueType);
                     if (type == CONFLICT) return type;
                 }
             }

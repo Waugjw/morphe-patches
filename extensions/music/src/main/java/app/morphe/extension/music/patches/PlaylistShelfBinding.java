@@ -23,15 +23,8 @@ public final class PlaylistShelfBinding {
             var row = new ProtoMessage(bytes);
             var tap = row.messageField(SHELF_ITEM_TAP);
             var menu = row.messagePath(SHELF_ITEM_MENU, MENU);
-            var key = PlaylistTagsProto.entry(tap.serializedBytes());
-            var menuKey = PlaylistTagsProto.menuEntry(menu.serializedBytes());
-            if (key == null) {
-                if (menuKey == null || !menuKey.video().equals(tap.messageField(WATCH).stringField(1))
-                        || !menuKey.playlist().equals(tap.messageField(WATCH).stringField(2))) return null;
-                key = menuKey;
-            }
-            if (menuKey != null && !key.equals(menuKey)) return null;
-            final var entry = key;
+            var entry = PlaylistTagsProto.menuEntry(tap.serializedBytes(), menu.serializedBytes());
+            if (entry == null) return null;
             long type = PlaylistVideoType.merge(PlaylistVideoType.fromTap(tap, entry.video()),
                     PlaylistVideoType.fromMenu(menu.serializedBytes(), entry.video()));
             if (!PlaylistVideoType.eligible(type)) return null;
