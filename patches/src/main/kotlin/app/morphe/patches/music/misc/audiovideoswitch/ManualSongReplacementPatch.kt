@@ -22,6 +22,7 @@ import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import app.morphe.patches.music.misc.mediasession.addSetMetadataWithSessionHook
 import app.morphe.patches.music.misc.mediasession.mediaSessionHookPatch
 import app.morphe.patches.music.video.information.musicVideoTimeHook
+import app.morphe.patches.music.video.speed.RenderedPlayerMenuFingerprint
 import app.morphe.patches.music.misc.album.WatchNextResponseModelConstructorFingerprint
 import app.morphe.patcher.patch.patch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
@@ -169,14 +170,16 @@ val manualSongReplacementPatch = patch(
             fp.clearMatch()
             val menu = fp.instructionMatches.first().fieldReference
             val item = fp.instructionMatches[3].instruction.getReference<TypeReference>()!!.type
+            val menuType = fp.originalMethod.implementation!!.instructions.first {
+                it.opcode == Opcode.CHECK_CAST
+            }.getReference<TypeReference>()!!.type
             val insert = fp.classDef.addMethod(
                 name = "patch_manualReplacementItems",
-                accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.STATIC),
-                parameters = listOf("Ljava/util/List;", fp.classDef.type),
+                accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC),
+                parameters = listOf("Ljava/util/List;", "Ljava/lang/Object;"),
                 returnType = "Ljava/util/List;",
                 smali = """
-                    iget-object v0, p1, $menu
-                    invoke-static { v0 }, $replacement->menuItem(Ljava/lang/Object;)[B
+                    invoke-static { p1 }, $replacement->menuItem(Ljava/lang/Object;)[B
                     move-result-object v0
                     if-eqz v0, :original
                     sget-object v1, ${protoDefaultInstance(item)}
@@ -198,8 +201,26 @@ val manualSongReplacementPatch = patch(
                 addInstructionsAtControlFlowLabel(index, """
                     move-object/from16 t0, v$list
                     move-object/from16 t1, p0
+                    iget-object t1, t1, $menu
                     invoke-static { t0, t1 }, $insert
                     move-result-object v$list
+                """)
+            }
+            // The newer bottom sheet binds native and Litho rows without calling the legacy builder.
+            RenderedPlayerMenuFingerprint.clearMatch()
+            RenderedPlayerMenuFingerprint.matchOrNull()?.let { modern ->
+                val menuField = modern.classDef.fields.single { it.type == menuType }
+                val iteratorMatch = modern.instructionMatches.first {
+                    it.instruction.getReference<com.android.tools.smali.dexlib2.iface.reference.MethodReference>()
+                        ?.name == "iterator"
+                }
+                val rows = iteratorMatch.instruction.registersUsed.first()
+                modern.method.addInstructionsAtControlFlowLabel(iteratorMatch.index, """
+                    move-object/from16 t0, v$rows
+                    move-object/from16 t1, p0
+                    iget-object t1, t1, $menuField
+                    invoke-static { t0, t1 }, $insert
+                    move-result-object v$rows
                 """)
             }
         }

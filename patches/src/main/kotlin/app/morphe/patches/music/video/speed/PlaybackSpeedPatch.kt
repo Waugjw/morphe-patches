@@ -75,7 +75,10 @@ val playbackSpeedPatch = patch(
 
         // With the renderer iterator still untouched, check adjacency again:
         // YouTube Music can filter or transform the merged rows before this point.
+        // Menu hooks can clone parameters and insert instructions after the shared match was cached.
+        MusicMenuBottomSheetItemsFingerprint.clearMatch()
         val legacyMenu = MusicMenuBottomSheetItemsFingerprint.match()
+        RenderedPlayerMenuFingerprint.clearMatch()
         val renderedMenu = RenderedPlayerMenuFingerprint.matchOrNull()
         listOfNotNull(legacyMenu, renderedMenu).distinctBy { it.method }.forEach { match ->
             val iterator = match.instructionMatches.first {
