@@ -70,7 +70,11 @@ public final class PlaylistShelfBinding implements View.OnAttachStateChangeListe
         result = appendBytes(without(result, SHELF_ITEM_SUBTITLE),
                 SHELF_ITEM_SUBTITLE, subtitle);
         byte[] thumbnails = new ProtoMessage(selection.renderer()).messageField(3).serializedBytes();
-        if (thumbnails.length == 0) return null;
+        if (thumbnails.length == 0) {
+            // Older saved choices can carry the target cover only in their persisted metadata.
+            byte[] url = track.artwork().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            thumbnails = appendBytes(new byte[0], 1, appendBytes(new byte[0], 1, url));
+        }
         byte[] imageRenderer = row.messagePath(SHELF_ITEM_IMAGE, THUMBNAIL).serializedBytes();
         imageRenderer = appendBytes(without(imageRenderer, THUMBNAIL_CONTENTS), THUMBNAIL_CONTENTS, thumbnails);
         return appendBytes(without(result, SHELF_ITEM_IMAGE), SHELF_ITEM_IMAGE,
