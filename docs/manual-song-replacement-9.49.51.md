@@ -1,5 +1,34 @@
 # Manual replacement: native menu identity on 9.49.51
 
+## Replacement editor UI — based on 33c4bea16
+
+The editor and playback confirmation now use Morphe's existing themed
+CustomDialog, ThemeUtils colors and shared buttons/input. The immutable native
+row supplies the original title along with A's ID; a small local menu field
+carries the title to the existing bounded action records. No title is obtained
+from the currently playing song or from a network request.
+
+A's name and copyable ID stay above the replacement field. Pasted supported
+YouTube/YouTube Music URLs normalize immediately to an 11-character ID; direct
+IDs work too. One validation helper is used on input and confirmation to reject
+invalid IDs, A and the current B. The same menu action changes its label when a
+mapping exists; edit pre-fills B and exposes Restore original. Saving C still
+uses source A, and restoring only removes A's global mapping.
+
+The existing playback/metadata verification exposes completion through a weak
+UI callback. While pending, the editor shows progress and disables edit/save/
+restore, retaining Cancel and the existing timeout. Failure restores editable
+controls. Successful persistence and native row/queue updates occur before an
+optional 180 ms closing fade; system-disabled animations are respected. No
+additional hooks, polling, UI-only requests or Audio/Video integration are added.
+Speed/Pitch, Crossfade, PostGain and Spoof Streams code remains untouched.
+
+JVM coverage includes direct IDs, URL normalization, invalid/duplicate input,
+original-title provenance with B displayed, and A→B edited to A→C while B's own
+mapping remains independent. Device checks must still cover actual theme,
+keyboard/layout, clipboard, loading/cancellation and the success transition;
+this workspace cannot run Android/ART.
+
 ## Current behavior — native row/page context, after d31513c4
 
 The phone log confirmed that d31513c4 opened the editor with `entry=null` even

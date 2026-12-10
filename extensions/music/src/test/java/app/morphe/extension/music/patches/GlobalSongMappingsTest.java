@@ -31,4 +31,17 @@ public final class GlobalSongMappingsTest {
         assertFalse(mappings.put(null, B));
         assertEquals(B, mappings.get(A));
     }
+
+    @Test public void editingReplacementKeepsTheOriginalKeyAndIndependentMappings() {
+        var mappings = new GlobalSongMappings();
+        mappings.put(A, B);
+        mappings.put(B, A);
+        mappings.put(A, C);
+        assertEquals(C, mappings.get(A));
+        assertEquals(A, mappings.get(B));
+        assertNull(mappings.get(C));
+        mappings.remove(A);
+        assertNull(mappings.get(A));
+        assertEquals(A, mappings.get(B));
+    }
 }

@@ -10,6 +10,7 @@ import android.os.SystemClock;
 
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.function.Consumer;
 
 import app.morphe.extension.music.patches.album.AlbumRequests;
 import app.morphe.extension.music.shared.VideoInformation;
@@ -25,15 +26,17 @@ public final class ReplacementPreview {
         final PlaylistTagsProto.Entry entry;
         final String target;
         final long revision;
+        final WeakReference<Consumer<Boolean>> completion;
         MediaSession previous;
         long position;
         long sampledAt;
         boolean resolving;
 
-        Preview(PlaylistTagsProto.Entry entry, String target, long revision) {
+        Preview(PlaylistTagsProto.Entry entry, String target, long revision, Consumer<Boolean> completion) {
             this.entry = entry;
             this.target = target;
             this.revision = revision;
+            this.completion = new WeakReference<>(completion);
         }
 
         boolean valid() {
@@ -47,7 +50,16 @@ public final class ReplacementPreview {
         return preview != null && preview.valid();
     }
 
-    static void cancel() { pending = null; }
+    static void cancel() {
+        Preview preview = pending;
+        pending = null;
+        if (preview != null) complete(preview, false);
+    }
+
+    private static void complete(Preview preview, boolean success) {
+        var callback = preview.completion.get();
+        if (callback != null) Utils.runOnMainThread(() -> callback.accept(success));
+    }
 
     public static void metadata(MediaSession source, MediaMetadata data) {
         if (session.get() != source) session = new WeakReference<>(source);
@@ -58,14 +70,15 @@ public final class ReplacementPreview {
                 && after - before <= 2 * elapsed + 500;
     }
 
-    static void start(PlaylistTagsProto.Entry entry, String target, long revision) {
-        Preview preview = new Preview(entry, target, revision);
+    static void start(PlaylistTagsProto.Entry entry, String target, long revision, Consumer<Boolean> completion) {
+        Preview preview = new Preview(entry, target, revision, completion);
         pending = preview;
         Utils.runOnMainThreadDelayed(() -> {
             if (pending != preview) return;
             pending = null;
             Logger.printInfo(() -> "Manual replacement save: target=" + preview.target + " result=timeout");
             if (preview.valid()) Utils.showToastShort(str("morphe_music_replace_song_unavailable"));
+            complete(preview, false);
         }, 60_000);
     }
 
@@ -79,6 +92,7 @@ public final class ReplacementPreview {
         if (pending != preview || preview.resolving) return;
         if (!preview.valid()) {
             pending = null;
+            complete(preview, false);
             return;
         }
         MediaSession current = session.get();
@@ -116,12 +130,14 @@ public final class ReplacementPreview {
             byte[] result = renderer;
             var display = NativePlaylistReplacement.withNativeArtwork(track, result);
             Utils.runOnMainThread(() -> {
-                if (pending != preview || !preview.valid()) return;
+                if (pending != preview) return;
+                if (!preview.valid()) { pending = null; complete(preview, false); return; }
                 boolean saved = PlaylistReplacement.mappings.put(preview.entry, preview.target, display, result);
                 pending = null;
                 Logger.printInfo(() -> "Manual replacement save: source=" + preview.entry.video()
                         + " target=" + preview.target + " result=" + saved);
                 if (saved) PlaylistReplacement.queueChanged();
+                complete(preview, saved);
                 Utils.showToastShort(str(saved ? "morphe_music_replace_song_saved"
                         : "morphe_music_replace_song_unavailable"));
             });

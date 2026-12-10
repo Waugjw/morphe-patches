@@ -1431,10 +1431,10 @@ Bộ nhớ
   <string name="morphe_music_builtin_history_path">Cài đặt &gt; Quyền riêng tư &amp; dữ liệu &gt; Tạm dừng nhật ký xem / Tạm dừng nhật ký tìm kiếm</string>
   <string name="morphe_music_builtin_history_does">Tạm dừng lịch sử xem hoặc tìm kiếm của bạn.</string>
 
-    <string name="morphe_music_replace_song">Thay bài hát</string>
-    <string name="morphe_music_replace_song_link">Đường liên kết YouTube hoặc YouTube Music</string>
+    <string name="morphe_music_replace_song">Thay thế bài hát</string>
+    <string name="morphe_music_replace_song_link">Link YouTube / YouTube Music hoặc video ID</string>
     <string name="morphe_music_replace_song_restore">Khôi phục bài gốc</string>
-    <string name="morphe_music_replace_song_invalid_link">Đường liên kết YouTube không hợp lệ</string>
+    <string name="morphe_music_replace_song_invalid_link">Nhập link YouTube hợp lệ hoặc video ID gồm 11 ký tự</string>
     <string name="morphe_music_replace_song_preview">Phát thử trong YouTube Music? Bài thay thế sẽ được lưu khi đúng bài bắt đầu phát.</string>
     <string name="morphe_music_replace_song_unavailable">Không xác minh được khả năng phát</string>
     <string name="morphe_music_replace_song_saved">Đã lưu bản thay thế cho danh sách phát</string>
@@ -1442,4 +1442,11 @@ Bộ nhớ
     <string name="morphe_music_clear_replacements_title">Xóa tất cả bản thay thế</string>
     <string name="morphe_music_clear_replacements_message">Xóa tất cả bản thay thế đã lưu trên thiết bị này?</string>
     <string name="morphe_music_replace_song_source_unavailable">Không xác định được bài gốc trong playlist. Hãy mở lại menu và thử lại.</string>
+    <string name="morphe_music_replace_song_edit">Chỉnh sửa bài thay thế</string>
+    <string name="morphe_music_replace_song_original">Bài hát gốc</string>
+    <string name="morphe_music_replace_song_copy_id">Sao chép ID</string>
+    <string name="morphe_music_replace_song_same_original">ID trùng bài gốc</string>
+    <string name="morphe_music_replace_song_same_target">ID trùng bản thay thế hiện tại</string>
+    <string name="morphe_music_replace_song_loading">Đang xác minh phát nhạc và lưu…</string>
+    <string name="morphe_music_replace_song_restored">Đã khôi phục bài gốc</string>
 </resources>

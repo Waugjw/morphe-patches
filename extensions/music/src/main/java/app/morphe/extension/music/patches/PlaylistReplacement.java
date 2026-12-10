@@ -1,10 +1,6 @@
 package app.morphe.extension.music.patches;
 
-import android.app.AlertDialog;
-import android.text.InputType;
-import app.morphe.extension.shared.ui.CustomDialog;
 import static app.morphe.extension.shared.StringRef.str;
-import android.widget.EditText;
 import java.util.Map;
 import java.util.IdentityHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -65,14 +61,17 @@ public final class PlaylistReplacement {
         }
     }
 
-    private record MenuAction(PlaylistTagsProto.Entry entry) {}
+    private record MenuAction(PlaylistTagsProto.Entry entry, String originalTitle) {}
     private static final Map<String, MenuAction> menuActions = new java.util.LinkedHashMap<>();
     private static final int MENU_ACTION_TOKEN = 536_870_880;
 
     public static byte[] menuItem(Object menu) {
         if (!enabled()) return null;
         listenForToggle();
-        return menuItemForPayload(PlaylistTagsPatch.serialize(menu), str("morphe_music_replace_song"));
+        byte[] payload = PlaylistTagsPatch.serialize(menu);
+        var entry = PlaylistDisplay.playlistMenuEntry(payload);
+        return menuItemForPayload(payload, str(entry != null && mappings.get(entry) != null
+                ? "morphe_music_replace_song_edit" : "morphe_music_replace_song"));
     }
 
     /** Only a command originating from a native row on its own live playlist page may add this item. */
@@ -83,7 +82,7 @@ public final class PlaylistReplacement {
         if (entry == null) return null;
         String menuToken = java.util.UUID.randomUUID().toString();
         synchronized (menuActions) {
-            menuActions.put(menuToken, new MenuAction(entry));
+            menuActions.put(menuToken, new MenuAction(entry, PlaylistDisplay.originalTitle(payload)));
             if (menuActions.size() > 8) menuActions.remove(menuActions.keySet().iterator().next());
         }
         var nav = app.morphe.extension.shared.innertube.Menu.MenuNavigationItemRenderer.newBuilder()
@@ -139,68 +138,7 @@ public final class PlaylistReplacement {
         }
         var context = Utils.getActivity();
         if (context == null || action == null || context.isFinishing() || context.isDestroyed()) return;
-        var entry = action.entry();
-        long revision = editRevision.incrementAndGet();
-        EditText input = CustomDialog.createEditText(context);
-        input.setSingleLine();
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        input.setHint(str("morphe_music_replace_song_link"));
-        input.addTextChangedListener(new android.text.TextWatcher() {
-            private String last;
-            public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
-            public void onTextChanged(CharSequence text, int start, int before, int count) {}
-            public void afterTextChanged(android.text.Editable text) {
-                String target = ManualQueue.id(text.toString());
-                if (target != null && !target.equals(last)) {
-                    last = target;
-                    Logger.printInfo(() -> "Manual replacement paste: source=" + entry + " target=" + target);
-                }
-            }
-        });
-        String saved = entry == null ? null : mappings.get(entry);
-        if (saved != null) input.setText("https://youtu.be/" + saved);
-        var builder = new AlertDialog.Builder(context).setTitle(str("morphe_music_replace_song")).setView(input)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(android.R.string.ok, null);
-        if (saved != null) builder.setNeutralButton(str("morphe_music_replace_song_restore"), (d,w) -> {
-            if (enabled() && editRevision.compareAndSet(revision, revision + 1)) mappings.remove(entry);
-        });
-        AlertDialog editor = builder.show();
-        editor.getButton(-1).setOnClickListener(ignore -> {
-            if (!enabled() || revision != editRevision.get()) { editor.dismiss(); return; }
-            if (entry == null) {
-                input.setError(str("morphe_music_replace_song_source_unavailable"));
-                Logger.printInfo(() -> "Manual replacement confirm: result=unresolved-source");
-                return;
-            }
-            String id = ManualQueue.id(input.getText().toString());
-            Logger.printInfo(() -> "Manual replacement link: source=" + entry.video() + " target=" + id);
-            if (id == null) {
-                input.setError(str("morphe_music_replace_song_invalid_link"));
-                return;
-            }
-            if (entry.video().equals(id)) {
-                mappings.remove(entry);
-                editor.dismiss();
-                return;
-            }
-            new AlertDialog.Builder(context).setMessage(str("morphe_music_replace_song_preview"))
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok, (prompt, which) -> {
-                        if (!enabled() || revision != editRevision.get()) return;
-                        var intent = new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                                android.net.Uri.parse("https://music.youtube.com/watch?v=" + id))
-                                .setPackage(context.getPackageName());
-                        try {
-                            ReplacementPreview.start(entry, id, revision);
-                            context.startActivity(intent);
-                            editor.dismiss();
-                        } catch (android.content.ActivityNotFoundException ex) {
-                            ReplacementPreview.cancel();
-                            input.setError(str("morphe_music_replace_song_unavailable"));
-                        }
-                    }).show();
-        });
+        ManualReplacementDialog.show(context, action.entry(), action.originalTitle());
     }
 
     /** A native replacement is protected even before the fallback session sees it. */

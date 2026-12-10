@@ -10,7 +10,9 @@ final class ManualQueue {
 
     static String id(String input) {
         try {
-            URI uri = URI.create(input.trim());
+            String text = input.trim();
+            if (GlobalSongMappings.validId(text)) return text;
+            URI uri = URI.create(text);
             String host = uri.getHost().toLowerCase(Locale.ROOT);
             if (!HOSTS.contains(host) || uri.getUserInfo() != null || uri.getPort() != -1
                     || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) return null;
@@ -25,10 +27,18 @@ final class ManualQueue {
                     id = field.substring(2);
                 }
             }
-            return id != null && id.matches("[A-Za-z0-9_-]{11}") ? id : null;
+            return GlobalSongMappings.validId(id) ? id : null;
         } catch (RuntimeException malformed) {
             return null;
         }
+    }
+
+    /** Resource key shared by live validation and confirmation. Null means a new valid target. */
+    static String inputError(String id, String original, String saved) {
+        if (id == null) return "morphe_music_replace_song_invalid_link";
+        if (id.equals(original)) return "morphe_music_replace_song_same_original";
+        if (id.equals(saved)) return "morphe_music_replace_song_same_target";
+        return null;
     }
 
     static int index(Object[] items, Object item) {

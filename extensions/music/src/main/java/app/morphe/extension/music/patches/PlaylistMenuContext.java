@@ -101,7 +101,7 @@ public final class PlaylistMenuContext {
                 byte[] result = choice == null ? PlaylistDisplay.markMenu(menu, originalEntry, displayed)
                         : PlaylistDisplay.replacementMenu(menu, originalEntry, choice);
                 result = PlaylistDisplay.scopedMenu(result, originalEntry, displayed);
-                final byte[] scoped = result;
+                final byte[] scoped = PlaylistDisplay.withOriginalTitle(result, PlaylistDisplay.playlistRowTitle(original, entry));
                 Logger.printInfo(() -> "Manual replacement row: entry=" + entry + " headerId=" + id + " page=matched");
                 if (choice != null || painted != null && !entry.video().equals(painted.video()))
                     Utils.runOnMainThread(() -> refresh(entry));

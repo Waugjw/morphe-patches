@@ -23,4 +23,26 @@ public final class ManualQueueTest {
         assertTrue(ManualQueue.id("https://youtube.com.fake/watch?v=bXJl5HbHfI0") == null);
         assertTrue(ManualQueue.id("https://youtube.com/watch?v=bXJl5HbHfI0&v=UTOZWO1rGzE") == null);
     }
+
+    @Test public void rawIdsAndCommonLinksNormalizeWithoutNetwork() {
+        String id = "bXJl5HbHfI0";
+        for (String input : new String[]{id, "  " + id + "\n",
+                "https://www.youtube.com/watch?v=" + id + "&list=PL123#t=42",
+                "https://music.youtube.com/watch?v=" + id,
+                "https://m.youtube.com/shorts/" + id,
+                "https://youtu.be/" + id + "?si=test"}) assertEquals(id, ManualQueue.id(input));
+        for (String input : new String[]{"", "short", id + "a", "bXJl5HbHfI!",
+                "https://youtube.com@evil.test/watch?v=" + id,
+                "https://youtube.com:443/watch?v=" + id,
+                "https://youtu.be/" + id + "/extra", "javascript:" + id}) assertNull(ManualQueue.id(input));
+    }
+
+    @Test public void liveWarningsRejectOriginalAndCurrentButAllowEditingToNewTarget() {
+        String a = "U2do6ndKTDs", b = "bXJl5HbHfI0", c = "UTOZWO1rGzE";
+        assertEquals("morphe_music_replace_song_invalid_link", ManualQueue.inputError(null, a, b));
+        assertEquals("morphe_music_replace_song_same_original", ManualQueue.inputError(a, a, b));
+        assertEquals("morphe_music_replace_song_same_target", ManualQueue.inputError(b, a, b));
+        assertNull(ManualQueue.inputError(c, a, b));
+        assertNull(ManualQueue.inputError(b, a, null));
+    }
 }

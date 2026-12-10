@@ -34,7 +34,7 @@ public final class PlaylistMenuContextTest {
                 number(100, 7));
     }
     private static byte[] element(byte[] row) {
-        return field(153_515_154, field(172_660_663, field(1, field(405_953_475, field(6, row)))));
+        return field(1, field(168_777_401, field(5, field(405_953_475, field(6, row)))));
     }
     private static byte[] target(String id) throws Exception {
         return concat(text(10, id), field(7, watch(id, "")), field(19, field(66_439_850, menu(id))));
@@ -113,4 +113,17 @@ public final class PlaylistMenuContextTest {
         assertNull(PlaylistTagsProto.entry(sameSource));
     }
 
+
+    @Test public void editorTitleComesFromOriginalRowEvenWhenDisplayingAReplacement() throws Exception {
+        var entry = new PlaylistTagsProto.Entry("PLreadonly", "", A);
+        byte[] original = element(row(A, "", B));
+        assertEquals("Original title", PlaylistDisplay.playlistRowTitle(original, entry));
+        var other = new PlaylistTagsProto.Entry("PLreadonly", "", C);
+        assertEquals("", PlaylistDisplay.playlistRowTitle(original, other));
+        byte[] scoped = PlaylistDisplay.scopedMenu(menu(B), entry, B);
+        byte[] identified = PlaylistDisplay.withOriginalTitle(scoped, PlaylistDisplay.playlistRowTitle(original, entry));
+        assertEquals("Original title", PlaylistDisplay.originalTitle(identified));
+        assertEquals(entry, PlaylistDisplay.playlistMenuEntry(identified));
+        assertNull(PlaylistDisplay.playlistMenuEntry(PlaylistDisplay.unscopedMenu(identified)));
+    }
 }

@@ -48,6 +48,29 @@ public final class PlaylistDisplay {
         } catch (IllegalArgumentException malformed) { return null; }
     }
 
+    private static final int ORIGINAL_TITLE = 500_000_015;
+
+    static String originalTitle(byte[] menu) { return new ProtoMessage(menu).stringField(ORIGINAL_TITLE); }
+
+    static byte[] withOriginalTitle(byte[] menu, String title) {
+        return NativePlaylistReplacement.appendBytes(NativePlaylistReplacement.without(menu, ORIGINAL_TITLE),
+                ORIGINAL_TITLE, utf8(title));
+    }
+
+    /** Read A's title from the same immutable native row used to identify A. */
+    static String playlistRowTitle(byte[] original, PlaylistTagsProto.Entry entry) {
+        String[] title = {""};
+        UnaryOperator<byte[]> read = row -> {
+            var message = new ProtoMessage(row);
+            var source = PlaylistTagsProto.rowEntry(message.messageField(RESULT_TAP).serializedBytes(), entry.playlist());
+            if (source != null && PlaylistTagsProto.sameMenuEntry(source, entry)) title[0] = message.stringField(RESULT_TITLE);
+            return row;
+        };
+        path(original, read, ELEMENT_TYPE, COMPONENT_TYPE, COMPONENT_MODEL, RESULT_ROWS, RESULT_ROWS_ITEMS);
+        path(original, read, ELEMENT_TYPE, COMPONENT_TYPE, COMPONENT_MODEL, ROW_SHELF, ROW_SHELF_ITEMS);
+        return title[0];
+    }
+
     private static final int PLAYLIST_ROW_SCOPE = 500_000_014;
 
     static byte[] scopedMenu(byte[] menu, PlaylistTagsProto.Entry entry, String displayed) {
