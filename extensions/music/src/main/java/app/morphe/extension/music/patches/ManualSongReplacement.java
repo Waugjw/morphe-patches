@@ -97,7 +97,8 @@ final class ManualSongReplacement {
             byte[] command = QueueCommand.encode(target, true);
             boolean sent = read(executor, () -> {
                 if (!stillSelected.getAsBoolean() || !sameQueue(queue, owner) || current != queue.patch_atvCurrentIndex()
-                        || !sameRows(before, queue.patch_atvItems())) return false;
+                        || !sameRows(before, queue.patch_atvItems())
+                        || position == current && !sourceId.equals(VideoInformation.getVideoId())) return false;
                 queue.patch_atvEnqueue(command);
                 return true;
             });
@@ -128,7 +129,8 @@ final class ManualSongReplacement {
                     if (!stillSelected.getAsBoolean() || !sameQueue(queue, owner) || queue.patch_atvCurrentIndex() != current
                             || !ManualQueue.inserted(before, rows, next) || rows[next] != inserted) return false;
                     if (position == current) {
-                        if (context == null) return false;
+                        // The player can accept B before the queue publishes its new selection.
+                        if (context == null || !sourceId.equals(VideoInformation.getVideoId())) return false;
                         if (Settings.CROSSFADE_ENABLED.isAvailable() && CrossfadePatch.isCrossfadeActive()) {
                             CrossfadePatch.skipNextWithoutCrossfade();
                         }

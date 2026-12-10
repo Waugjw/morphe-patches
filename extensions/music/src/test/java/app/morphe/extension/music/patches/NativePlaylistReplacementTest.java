@@ -84,6 +84,51 @@ public class NativePlaylistReplacementTest {
         }
     }
 
+    @Test public void watchNextSelectsExactTappedOccurrenceAndAbsoluteIndex() throws Exception {
+        byte[] first = row(C, 1, "first", true);
+        byte[] tapped = PlaylistDisplay.path(row(A, 2, "tap", false),
+                watch -> integer(watch, 3, 37), 7, WATCH);
+        byte[] other = row(A, 2, "duplicate-song", false);
+        byte[] target = row(B, 1, "", false);
+        var lookup = (java.util.function.Function<PlaylistTagsProto.Entry, PlaylistMappings.Selection>)
+                key -> A.equals(key.video()) ? selection(B, target) : null;
+        byte[] input = currentB(response(first, other, tapped));
+        byte[] result = NativePlaylistReplacement.rewriteResponse(input, lookup);
+        var rows = new ProtoMessage(result).messagePath(PANEL).repeatedMessageField(2);
+        assertEquals(3, rows.size());
+        assertEquals(0, rows.get(0).messageField(VIDEO).varintField(6));
+        assertEquals(0, rows.get(1).messageField(VIDEO).varintField(6));
+        var active = rows.get(2).messageField(VIDEO);
+        assertEquals(1, active.varintField(6));
+        assertEquals(B, active.stringField(10));
+        assertEquals("tap", active.stringField(26));
+        assertEquals(37, new ProtoMessage(result).messagePath(9, WATCH).varintField(3));
+        assertSame(result, NativePlaylistReplacement.rewriteResponse(result, lookup));
+        for (byte[] ambiguous : new byte[][]{response(first, other), response(first, tapped, tapped),
+                response(first, row(A, 1, "tap", false))}) {
+            byte[] untouchedSelection = NativePlaylistReplacement.rewriteResponse(currentB(ambiguous), lookup);
+            assertEquals(0, new ProtoMessage(untouchedSelection).messagePath(9, WATCH).varintField(3));
+            assertEquals(1, new ProtoMessage(untouchedSelection).messagePath(PANEL).repeatedMessageField(2)
+                    .get(0).messageField(VIDEO).varintField(6));
+        }
+    }
+
+    private static byte[] currentB(byte[] response) {
+        byte[] current = text(text(text(new byte[0], 1, B), 2, PLAYLIST), 13, "tap");
+        return PlaylistDisplay.path(response, old -> integer(current, 3, 0), 9, WATCH);
+    }
+
+    private static byte[] integer(byte[] bytes, int field, int value) {
+        var buffer = new ByteArrayOutputStream();
+        buffer.write(bytes, 0, bytes.length);
+        var out = CodedOutputStream.newInstance(buffer);
+        try {
+            out.writeUInt32(field, value);
+            out.flush();
+        } catch (java.io.IOException impossible) { throw new AssertionError(impossible); }
+        return buffer.toByteArray();
+    }
+
     private static PlaylistMappings.Selection selection(String id, byte[] row) {
         return new PlaylistMappings.Selection(id, new PlaylistDisplay.Track("title", "artist", "artwork", 60), row);
     }

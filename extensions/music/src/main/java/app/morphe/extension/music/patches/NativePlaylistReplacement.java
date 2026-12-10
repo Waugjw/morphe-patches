@@ -126,10 +126,11 @@ public final class NativePlaylistReplacement {
     static byte[] rewriteResponse(byte[] bytes, Function<PlaylistTagsProto.Entry, PlaylistMappings.Selection> lookup) {
         var current = new ProtoMessage(bytes).messagePath(9, WATCH);
         String playing = current.stringField(1), occurrence = current.stringField(13);
-        return PlaylistDisplay.path(bytes, panel -> {
+        int[] currentIndex = {-1};
+        byte[] rewritten = PlaylistDisplay.path(bytes, panel -> {
             String playlist = new ProtoMessage(panel).stringField(5);
             if (!PlaylistTagsProto.isPlaylistId(playlist)) return panel;
-            return PlaylistDisplay.path(panel, row -> {
+            byte[] rows = PlaylistDisplay.path(panel, row -> {
                 try {
                     var original = new ProtoMessage(row);
                     var watch = original.messagePath(NAV, WATCH);
@@ -151,7 +152,38 @@ public final class NativePlaylistReplacement {
                     return replaceRow(row, choice.renderer(), key);
                 } catch (IllegalArgumentException malformed) { return row; }
             }, 2, VIDEO);
+            if (occurrence.isEmpty() || !playlist.equals(current.stringField(2))) return rows;
+            // WatchNext can acknowledge B and A's occurrence but select the first playlist row.
+            int index = mappedCurrentIndex(rows, playing, occurrence, lookup);
+            if (index < 0) return rows;
+            currentIndex[0] = index;
+            return PlaylistDisplay.path(rows, row -> {
+                var video = new ProtoMessage(row);
+                boolean selected = occurrence.equals(video.stringField(OCCURRENCE));
+                if (selected == (video.varintField(SELECTED) != 0)) return row;
+                return appendVarint(without(row, SELECTED), SELECTED, selected ? 1 : 0);
+            }, 2, VIDEO);
         }, PANEL);
+        if (currentIndex[0] < 0 || currentIndex[0] == current.varintField(3, -1)) return rewritten;
+        return PlaylistDisplay.path(rewritten, watch -> appendVarint(without(watch, 3), 3, currentIndex[0]), 9, WATCH);
+    }
+
+    /** Only a uniquely located replacement of this occurrence can select a different row. */
+    private static int mappedCurrentIndex(byte[] panel, String playing, String occurrence,
+                                          Function<PlaylistTagsProto.Entry, PlaylistMappings.Selection> lookup) {
+        int index = -1;
+        for (var item : new ProtoMessage(panel).repeatedMessageField(2)) {
+            var row = item.messageField(VIDEO);
+            if (!occurrence.equals(row.stringField(OCCURRENCE))) continue;
+            if (index >= 0 || !playing.equals(row.stringField(ID))) return -1;
+            var source = sourceOf(row.serializedBytes());
+            var choice = source == null ? null : lookup.apply(source);
+            if (choice == null || !playing.equals(choice.target())) return -1;
+            long nativeIndex = row.messagePath(NAV, WATCH).varintField(3, -1);
+            if (nativeIndex < 0 || nativeIndex > Integer.MAX_VALUE) return -1;
+            index = (int) nativeIndex;
+        }
+        return index;
     }
 
     /** Reuse the queue's native artwork on playlist layouts with a different renderer. */

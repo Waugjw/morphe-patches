@@ -12,7 +12,8 @@ public final class ManualReplacementTest {
 
     private static final class Queue implements EnableAudioVideoSwitchPatch.QueueAccess {
         final ArrayList<Object> rows = new ArrayList<>(List.of(C, new String(A), new String(A)));
-        public void patch_atvEnqueue(byte[] command) { rows.add(1, new String(QueueCommand.decode(command)[0])); }
+        int enqueues;
+        public void patch_atvEnqueue(byte[] command) { enqueues++; rows.add(1, new String(QueueCommand.decode(command)[0])); }
         public Executor patch_atvExecutor() { return Runnable::run; }
         public int patch_atvCurrentIndex() { return 0; }
         public Object[] patch_atvItems() { return rows.toArray(); }
@@ -24,6 +25,22 @@ public final class ManualReplacementTest {
         public boolean patch_atvLocal() { return true; }
         String replace(Object row, String id) throws Exception {
             return ManualSongReplacement.replaceVerified(null, this, this, row, (String) row, id, () -> true);
+        }
+    }
+
+    @Test public void currentRowCannotSkipWhenPlayerAlreadyReceivedTarget() throws Exception {
+        Queue queue = new Queue();
+        EnableAudioVideoSwitchPatch.capture(queue);
+        var id = app.morphe.extension.music.shared.VideoInformation.class.getDeclaredField("videoId");
+        id.setAccessible(true);
+        Object old = id.get(null);
+        try {
+            id.set(null, B);
+            assertEquals("Queue selection changed", queue.replace(queue.rows.get(0), B));
+            assertEquals(0, queue.enqueues);
+            assertEquals(List.of(C, A, A), queue.rows);
+        } finally {
+            id.set(null, old);
         }
     }
 
