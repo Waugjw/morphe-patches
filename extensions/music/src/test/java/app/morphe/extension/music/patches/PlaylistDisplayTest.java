@@ -61,21 +61,30 @@ public class PlaylistDisplayTest {
         assertArrayEquals(new byte[]{8,1}, result.messageField(4).serializedBytes());
         assertEquals("original", new ProtoMessage(row).stringField(2));
     }
-    @Test public void replacementIsInsertedImmediatelyAfterTheNativeQueueActionWithoutDuplicates() throws Exception {
-        var before = app.morphe.extension.shared.innertube.Menu.MenuItem.getDefaultInstance();
-        byte[] queue = field(66_441_108, field(3,
-                app.morphe.extension.music.patches.jam.QueueCommand.encode("UTOZWO1rGzE", false)));
-        var addToQueue = app.morphe.extension.shared.innertube.Menu.MenuItem.parseFrom(queue);
+    @Test public void bodyInsertionPreservesHeaderCardsActionsSectionsAndWireOrdering() throws Exception {
         var entry = new PlaylistTagsProto.Entry("PL1", "", "UTOZWO1rGzE");
-        byte[] scoped = PlaylistDisplay.scopedMenu(new byte[0], entry, entry.video());
-        var replacement = app.morphe.extension.shared.innertube.Menu.MenuItem.parseFrom(
-                PlaylistReplacement.menuItemForPayload(scoped, "Replace song"));
-        assertEquals(391, replacement.getMenuNavigationItemRenderer().getIcon().getIconType());
-        var original = java.util.List.of(before, addToQueue, before);
-        var inserted = PlaylistReplacement.insertItem(original, replacement);
-        assertEquals(java.util.List.of(before, addToQueue, replacement, before), inserted);
-        assertEquals(3, original.size());
-        assertSame(inserted, PlaylistReplacement.insertItem(inserted, replacement));
+        byte[] queue = field(1, field(77258115, field(3,
+                app.morphe.extension.music.patches.jam.QueueCommand.encode(entry.video(), false))));
+        byte[] header = field(5, field(1, "Native header".getBytes()));
+        byte[] card = field(1, field(153515154, "Native card".getBytes()));
+        byte[] action = field(1, field(253602307, field(4, "Native action".getBytes())));
+        byte[] section = field(6, "Native section".getBytes());
+        var raw = new ByteArrayOutputStream();
+        for (byte[] part : new byte[][]{header, card, queue, section, action}) raw.write(part);
+        byte[] scoped = PlaylistDisplay.scopedMenu(raw.toByteArray(), entry, entry.video());
+        byte[] result = PlaylistReplacement.injectMenu(scoped, "Replace song");
+        int anchor = header.length + card.length + queue.length;
+        assertArrayEquals(java.util.Arrays.copyOf(scoped, anchor), java.util.Arrays.copyOf(result, anchor));
+        var input = com.google.protobuf.CodedInputStream.newInstance(result);
+        input.skipRawBytes(anchor);
+        assertEquals(10, input.readTag());
+        var item = app.morphe.extension.shared.innertube.Menu.MenuItem.parseFrom(input.readByteArray());
+        assertEquals("Replace song", item.getMenuNavigationItemRenderer().getText().getRuns(0).getText());
+        assertEquals(391, item.getMenuNavigationItemRenderer().getIcon().getIconType());
+        assertArrayEquals(java.util.Arrays.copyOfRange(scoped, anchor, scoped.length),
+                java.util.Arrays.copyOfRange(result, input.getTotalBytesRead(), result.length));
+        assertSame(result, PlaylistReplacement.injectMenu(result, "Edit"));
+        byte[] noQueue = PlaylistDisplay.scopedMenu(header, entry, entry.video());
+        assertSame(noQueue, PlaylistReplacement.injectMenu(noQueue, "Replace"));
     }
-
 }

@@ -141,19 +141,15 @@ public final class PlaylistMenuContextTest {
         assertEquals(A, app.morphe.extension.music.patches.components.SongMenuFilter
                 .findLikeButtonVideoId(builder.build().toByteArray()));
         assertNull(PlaylistReplacement.menuItemForPayload(builder.build().toByteArray(), "Replace"));
-        byte[] action = PlaylistReplacement.menuItemForPayload(PlaylistTagsPatch.serialize(parsed), "Replace");
-        assertNotNull(action);
-        var item = Menu.MenuItem.parseFrom(action);
-        var ordered = PlaylistReplacement.insertItem(parsed.getItemsList(), item);
-        builder.clearItems();
-        for (Object value : ordered) builder.addItems((Menu.MenuItem) value);
-        var rendered = Menu.MenuRenderer.parseFrom(builder.build().toByteArray());
+        byte[] injected = PlaylistReplacement.injectMenu(scoped, "Replace");
+        var rendered = Menu.MenuRenderer.parseFrom(injected);
         assertEquals(3, rendered.getItemsCount());
         assertEquals(parsed.getItems(1), rendered.getItems(2));
         assertEquals(parsed.getItems(0), rendered.getItems(0));
-        assertEquals(item, rendered.getItems(1));
         assertFalse(rendered.getItems(1).getMenuNavigationItemRenderer().getMorpheReplacementToken().isEmpty());
-        assertNull(PlaylistReplacement.menuItemForPayload(rendered.toByteArray(), "Replace"));
+        assertArrayEquals(new ProtoMessage(scoped).messageField(5).serializedBytes(),
+                new ProtoMessage(injected).messageField(5).serializedBytes());
+        assertSame(injected, PlaylistReplacement.injectMenu(injected, "Replace"));
         // A parse failure returns the original input in the DEX bridge.
         byte[] truncated = java.util.Arrays.copyOf(scoped, scoped.length - 1);
         assertThrows(com.google.protobuf.InvalidProtocolBufferException.class,

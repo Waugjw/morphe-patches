@@ -4,26 +4,17 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.checkCast
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.literal
-import app.morphe.patches.music.video.quality.MenuSheetShowMenuFingerprint
-import com.android.tools.smali.dexlib2.iface.reference.MethodReference
-import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import app.morphe.patcher.opcode
 import app.morphe.patcher.string
 import app.morphe.patches.shared.misc.fix.proto.GET_GENERATED_REGISTRY
 import app.morphe.patches.shared.misc.fix.proto.parseByteArrayWithRegistryMethodRef
 import com.android.tools.smali.dexlib2.Opcode
 import app.morphe.patcher.util.addMethod
-import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
-import app.morphe.patcher.util.cloneParameters
 import app.morphe.patcher.util.getReference
-import app.morphe.patcher.util.registersUsed
-import app.morphe.patches.music.interaction.downloads.MusicMenuBottomSheetItemsFingerprint
 import app.morphe.patches.music.interaction.downloads.MenuItemClickFingerprint
 import app.morphe.patches.shared.misc.fix.proto.fixProtoLibraryPatch
-import app.morphe.patches.shared.misc.fix.proto.parseByteArrayMethodRef
 import app.morphe.patches.shared.misc.fix.proto.protoDefaultInstance
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
-import app.morphe.patches.music.video.speed.RenderedPlayerMenuFingerprint
 import app.morphe.patcher.patch.patch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
@@ -163,82 +154,6 @@ val manualSongReplacementPatch = patch(
             """)
         }
         val replacement = "Lapp/morphe/extension/music/patches/PlaylistReplacement;"
-        MusicMenuBottomSheetItemsFingerprint.let { fp ->
-            fp.clearMatch()
-            val menu = fp.instructionMatches.first().fieldReference
-            val item = fp.instructionMatches[3].instruction.getReference<TypeReference>()!!.type
-            val menuType = fp.originalMethod.implementation!!.instructions.first {
-                it.opcode == Opcode.CHECK_CAST
-            }.getReference<TypeReference>()!!.type
-            val insert = fp.classDef.addMethod(
-                name = "patch_manualReplacementItems",
-                accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC),
-                parameters = listOf("Ljava/util/List;", "Ljava/lang/Object;"),
-                returnType = "Ljava/util/List;",
-                smali = """
-                    invoke-static { p1 }, $replacement->menuItem(Ljava/lang/Object;)[B
-                    move-result-object v0
-                    if-eqz v0, :original
-                    sget-object v1, ${protoDefaultInstance(item)}
-                    invoke-static { v1, v0 }, ${parseByteArrayMethodRef.get()!!}
-                    move-result-object v0
-                    invoke-static { p0, v0 }, $replacement->insertItem(Ljava/util/List;Ljava/lang/Object;)Ljava/util/List;
-                    move-result-object p0
-                    :original
-                    return-object p0
-                """
-            )
-            // The legacy sheet rebuilds the menu from the filtered items and header only.
-            // Consume the validated source before its top-level unknown fields are discarded.
-            MenuSheetShowMenuFingerprint.method.let { show ->
-                val code = show.implementation!!.instructions
-                val filter = code.indexOfFirst {
-                    val ref = it.getReference<MethodReference>()
-                    ref?.returnType == "Ljava/util/List;" && ref.parameterTypes == listOf(menuType, "Ljava/lang/Object;")
-                }
-                check(filter >= 0 && code[filter + 1].opcode == Opcode.MOVE_RESULT_OBJECT)
-                val original = (code[filter] as FiveRegisterInstruction).registerD
-                val filtered = code[filter + 1].registersUsed.single()
-                check(original != filtered && code[filter + 2].getReference<MethodReference>()
-                    ?.parameterTypes == listOf("Ljava/lang/Iterable;"))
-                show.addInstructions(filter + 2, """
-                    invoke-static { v$filtered, v$original }, $insert
-                    move-result-object v$filtered
-                """)
-            }
-            val iterator = fp.instructionMatches[1]
-            val list = iterator.instruction.registersUsed.first()
-            val originalSize = fp.method.implementation!!.instructions.size
-            fp.method.cloneParameters().apply {
-                val index = iterator.index + implementation!!.instructions.size - originalSize
-                check(implementation!!.instructions[index].getReference<
-                    com.android.tools.smali.dexlib2.iface.reference.MethodReference>() == iterator.methodReference)
-                addInstructionsAtControlFlowLabel(index, """
-                    move-object/from16 t0, v$list
-                    move-object/from16 t1, p0
-                    iget-object t1, t1, $menu
-                    invoke-static { t0, t1 }, $insert
-                    move-result-object v$list
-                """)
-            }
-            // The newer bottom sheet binds native and Litho rows without calling the legacy builder.
-            RenderedPlayerMenuFingerprint.clearMatch()
-            RenderedPlayerMenuFingerprint.matchOrNull()?.let { modern ->
-                val menuField = modern.classDef.fields.single { it.type == menuType }
-                val iteratorMatch = modern.instructionMatches.first {
-                    it.instruction.getReference<com.android.tools.smali.dexlib2.iface.reference.MethodReference>()
-                        ?.name == "iterator"
-                }
-                val rows = iteratorMatch.instruction.registersUsed.first()
-                modern.method.addInstructionsAtControlFlowLabel(iteratorMatch.index, """
-                    move-object/from16 t0, v$rows
-                    move-object/from16 t1, p0
-                    iget-object t1, t1, $menuField
-                    invoke-static { t0, t1 }, $insert
-                    move-result-object v$rows
-                """)
-            }
-        }
         MenuItemClickFingerprint.let { fp ->
             val field = fp.instructionMatches.first().fieldReference
             val register = fp.method.findFreeRegister(0)

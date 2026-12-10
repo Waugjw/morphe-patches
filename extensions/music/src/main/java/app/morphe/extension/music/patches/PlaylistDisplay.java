@@ -218,16 +218,32 @@ public final class PlaylistDisplay {
         byte[] nativeMenu = new ProtoMessage(renderer).messagePath(19, 66_439_850).serializedBytes();
         // All media actions come intact from B, including opaque Share/Like/Download params.
         // Never fall back to A's media menu with only its queue commands rewritten.
-        byte[] result = NativePlaylistReplacement.without(nativeMenu, 1, MENU_OCCURRENCE);
-        for (var item : new ProtoMessage(nativeMenu).repeatedMessageField(1)) {
-            if (!isPlaylistRemoval(item))
-                result = NativePlaylistReplacement.appendBytes(result, 1, item.serializedBytes());
-        }
+        byte[] result = withoutPlaylistRemoval(nativeMenu);
         for (var item : new ProtoMessage(original).repeatedMessageField(1)) {
             if (!entry.occurrence().isEmpty() && PlaylistTagsProto.isRemoveAction(item, entry))
                 result = NativePlaylistReplacement.appendBytes(result, 1, item.serializedBytes());
         }
         return markMenu(result, entry, target);
+    }
+
+    private static byte[] withoutPlaylistRemoval(byte[] menu) {
+        var input = CodedInputStream.newInstance(menu);
+        ByteArrayOutputStream output = null;
+        int copied = 0;
+        try {
+            while (!input.isAtEnd()) {
+                int start = input.getTotalBytesRead();
+                int tag = input.readTag();
+                if (tag == 10 && isPlaylistRemoval(new ProtoMessage(input.readByteArray()))) {
+                    if (output == null) output = new ByteArrayOutputStream(menu.length);
+                    output.write(menu, copied, start - copied);
+                    copied = input.getTotalBytesRead();
+                } else if (tag != 10 && !input.skipField(tag)) throw new IllegalArgumentException("Invalid menu");
+            }
+            if (output == null) return menu;
+            output.write(menu, copied, menu.length - copied);
+            return output.toByteArray();
+        } catch (IOException malformed) { throw new IllegalArgumentException(malformed); }
     }
 
     private static boolean isPlaylistRemoval(ProtoMessage item) {

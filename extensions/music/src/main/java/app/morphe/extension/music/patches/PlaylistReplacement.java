@@ -73,14 +73,40 @@ public final class PlaylistReplacement {
     private static final int ICON_TYPE_TRANSFER_SYNC = 391;
     private static final int MENU_ACTION_TOKEN = 536_870_880;
 
-    public static byte[] menuItem(Object menu) {
-        if (!enabled()) return null;
-        listenForToggle();
-        PlaylistMenuContext.diagnoseRenderedMenu();
-        byte[] payload = PlaylistTagsPatch.serialize(menu);
+    /** Insert before native filtering, preserving every original protobuf field byte-for-byte. */
+    static byte[] injectMenu(byte[] payload) {
         var entry = PlaylistDisplay.playlistMenuEntry(payload);
-        return menuItemForPayload(payload, str(entry != null && mappings.get(entry) != null
+        if (entry == null || !enabled()) return payload;
+        return injectMenu(payload, str(mappings.get(entry) != null
                 ? "morphe_music_replace_song_edit" : "morphe_music_replace_song"));
+    }
+
+    static byte[] injectMenu(byte[] payload, String title) {
+        if (PlaylistDisplay.playlistMenuEntry(payload) == null) return payload;
+        try {
+            var input = com.google.protobuf.CodedInputStream.newInstance(payload);
+            int anchor = -1;
+            while (!input.isAtEnd()) {
+                int tag = input.readTag();
+                if (tag == 10) {
+                    byte[] item = input.readByteArray();
+                    var row = new ProtoMessage(item);
+                    if (!row.messageField(66_441_155).stringField(MENU_ACTION_TOKEN).isEmpty()) return payload;
+                    if (anchor < 0 && PlaylistDisplay.isAddToQueue(row)) anchor = input.getTotalBytesRead();
+                } else if (!input.skipField(tag)) return payload;
+            }
+            if (anchor < 0) return payload;
+            byte[] item = menuItemForPayload(payload, title);
+            if (item == null) return payload;
+            byte[] prefix = java.util.Arrays.copyOf(payload, anchor);
+            var out = new java.io.ByteArrayOutputStream(payload.length + item.length + 6);
+            byte[] inserted = NativePlaylistReplacement.appendBytes(prefix, 1, item);
+            out.write(inserted, 0, inserted.length);
+            out.write(payload, anchor, payload.length - anchor);
+            return out.toByteArray();
+        } catch (java.io.IOException | IllegalArgumentException malformed) {
+            return payload;
+        }
     }
 
     /** Only a command originating from a native row on its own live playlist page may add this item. */
@@ -102,30 +128,6 @@ public final class PlaylistReplacement {
                 .setMorpheReplacementToken(menuToken);
         return app.morphe.extension.shared.innertube.Menu.MenuItem.newBuilder()
                 .setMenuNavigationItemRenderer(nav).build().toByteArray();
-    }
-
-    public static java.util.List<?> insertItem(java.util.List<?> items, Object newItem) {
-        try {
-            int anchor = items.size();
-            for (int i = 0; i < items.size(); i++) {
-                byte[] bytes = PlaylistTagsPatch.serialize(items.get(i));
-                if (bytes == null) continue;
-                var row = new ProtoMessage(bytes);
-                if (!row.messageField(66_441_155).stringField(MENU_ACTION_TOKEN).isEmpty()) {
-                    Logger.printInfo(() -> "Manual replacement menu: insert=already-present");
-                    return items;
-                }
-                if (anchor == items.size() && PlaylistDisplay.isAddToQueue(row)) anchor = i + 1;
-            }
-            var result = new java.util.ArrayList<Object>(items);
-            result.add(anchor, newItem);
-            final int index = anchor;
-            Logger.printInfo(() -> "Manual replacement menu: inserted=" + index);
-            return result;
-        } catch (IllegalArgumentException malformed) {
-            Logger.printInfo(() -> "Manual replacement menu: insert=malformed");
-            return items;
-        }
     }
 
     public static void menuClick(Object item) {

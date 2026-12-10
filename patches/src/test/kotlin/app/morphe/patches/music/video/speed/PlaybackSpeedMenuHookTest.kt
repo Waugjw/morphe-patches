@@ -68,16 +68,7 @@ class PlaybackSpeedMenuHookTest {
                 } == true } as FiveRegisterInstruction
                 assertEquals(scoped, legacyDispatch.registerD)
                 val show = opener.methods.single { it.name == "j" }.implementation!!.instructions.toList()
-                val handoff = show.indexOfFirst { it.getReference<MethodReference>()?.name == "patch_manualReplacementItems" }
-                assertTrue(handoff >= 2)
-                val filtered = (show[handoff - 1] as OneRegisterInstruction).registerA
-                val source = (show[handoff - 2] as FiveRegisterInstruction).registerD
-                val insert = show[handoff] as FiveRegisterInstruction
-                assertEquals(filtered, insert.registerC)
-                assertEquals(source, insert.registerD)
-                val output = (show[handoff + 1] as OneRegisterInstruction).registerA
-                assertEquals(output, (show[handoff + 2] as FiveRegisterInstruction).registerD)
-                assertEquals(listOf("Ljava/lang/Iterable;"), show[handoff + 2].getReference<MethodReference>()!!.parameterTypes)
+                assertTrue(show.none { it.getReference<MethodReference>()?.name == "patch_manualReplacementItems" })
                 for (type in listOf("Ljgi;", "Ljgj;")) {
                     val shelf = classDefBy(type)
                     assertTrue(shelf.methods.single { it.name == "d" }.implementation!!.instructions.first()
@@ -121,20 +112,9 @@ class PlaybackSpeedMenuHookTest {
                     val call = instructions[speed] as RegisterRangeInstruction
                     val result = instructions[speed + 1] as OneRegisterInstruction
                     assertEquals(call.startRegister, result.registerA)
-                    // Manual replacement returns a List immediately before the speed hook.
-                    // The stale cached index placed it before the renderer's List field read.
-                    val producer = instructions[speed - 1]
-                    assertEquals(Opcode.MOVE_RESULT_OBJECT, producer.opcode)
-                    assertEquals(call.startRegister, (producer as OneRegisterInstruction).registerA)
-                    val helper = instructions[speed - 2].getReference<MethodReference>()!!
-                    assertEquals("patch_manualReplacementItems", helper.name)
-                    assertTrue(AccessFlags.PUBLIC.isSet(classDefBy(helper.definingClass).methods
-                        .single { it.name == helper.name }.accessFlags),
-                        "The modern renderer must be allowed to call the shared helper")
-                    assertTrue(instructions.take(speed).any {
-                        it.opcode == Opcode.IGET_OBJECT && it is TwoRegisterInstruction
-                            && it.registerA == call.startRegister && it.registerB == call.startRegister
-                    }, "The renderer must produce the list before either menu hook")
+                    assertTrue(instructions.none { it.getReference<MethodReference>()?.name == "patch_manualReplacementItems" })
+                    assertEquals(Opcode.IGET_OBJECT, instructions[speed - 1].opcode)
+                    assertEquals(call.startRegister, (instructions[speed - 1] as TwoRegisterInstruction).registerA)
                     assertTrue(instructions.drop(speed + 2).take(iterator.index - speed - 2)
                         .none { it.opcode == Opcode.IGET_OBJECT })
                 }
