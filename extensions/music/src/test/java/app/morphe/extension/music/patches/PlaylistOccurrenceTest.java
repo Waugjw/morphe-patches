@@ -73,7 +73,7 @@ public final class PlaylistOccurrenceTest {
         var selection = new PlaylistMappings.Selection(target,
                 new PlaylistDisplay.Track("title", "artist", "artwork", 60),
                 message(19, message(66_439_850, nativeMenu)));
-        byte[] replaced = PlaylistDisplay.replacementMenu(original, entry, 2, selection);
+        byte[] replaced = PlaylistDisplay.replacementMenu(original, entry, selection);
         var items = new ProtoMessage(replaced).repeatedMessageField(1);
         assertEquals(2, items.size());
         assertTrue(PlaylistDisplay.isAddToQueue(items.get(0)));
@@ -101,9 +101,8 @@ public final class PlaylistOccurrenceTest {
         var source = new PlaylistTagsProto.Entry("PL1", "", "UTOZWO1rGzE");
         assertEquals(source, PlaylistTagsProto.menuEntry(tap));
         assertNull(PlaylistTagsProto.entry(tap));
-        byte[] marked = PlaylistDisplay.markMenu(new byte[0], source, 2);
+        byte[] marked = PlaylistDisplay.markMenu(new byte[0], source);
         assertEquals(source, PlaylistDisplay.menuEntry(marked));
-        assertTrue(PlaylistVideoType.eligible(PlaylistDisplay.menuType(marked, source)));
         assertNull(PlaylistTagsProto.menuEntry(endpoint("OLAK5uyAlbum", "")));
         assertNull(PlaylistTagsProto.menuEntry(endpoint("RDAMVMRadio", "")));
     }

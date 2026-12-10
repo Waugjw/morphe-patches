@@ -1,5 +1,40 @@
 # Manual replacement: native menu identity on 9.49.51
 
+## Current behavior — 2026-12-10
+
+This section supersedes the historical Video/MV restrictions below.
+
+Manual replacement now accepts all playlist track types, including Official Audio
+and missing native MusicVideoType. PlaylistVideoType and its manual gates are
+removed from menu creation, native/Litho binding, tap selection, WatchNext row
+rewriting, automatic-switch protection and fallback queue scanning. Source menu
+markers retain only original entry A and displayed target B; old type field 5
+is ignored. Native B playback metadata remains intact.
+
+The editor button is built independently of entry recognition and inserted after
+the native Add to Queue action. If the anchor is absent, the existing append
+fallback remains. The native menu hook does not hide the button for unknown
+identity/context, so a menu without a resolvable playlist track may also show it.
+Such a button still opens the link editor. Confirm rejects an unresolved source
+with an explicit localized error before playback, network verification or saving.
+No original ID is guessed from the player or a previous menu. Menu actions retain
+only eight small nullable-source records, not menu payloads.
+
+Recognition still matches IDs from the current header/watch/queue against native
+playlist context. A conflicting Watch/Queue ID is rejected independently of
+classification. Occurrence is optional for menu/global mapping; strict occurrence
+and row identity remain required for exact queue mutations.
+
+Tests cover entry-null button creation, insertion directly after native Add to
+Queue and duplicate prevention, header/context conflicts, occurrence-free editor
+identity, all native types and absent classification, metadata preservation,
+duplicates, direct A→B/B→C mappings and rollback. Actual device menu bytes have
+not been captured; the user confirmed 82f10b8da still lacked the button but has no
+new log. Runtime diagnostics read only the current menu: entry, headerId, item
+count and insertion/confirmation result. No additional hook, polling or request
+is added. The full Android dialog/ART behavior still needs a phone check.
+
+
 Base: `99e167b735c2bfe4566139eaf10622b75d9a042f`.
 Inspected stock APK: version 9.49.51 / 94951240, SHA-256
 `4c39bbf9fd40c1b7a6894e28d313100039730c1cd5a94eb06e922a713c215c5d`.

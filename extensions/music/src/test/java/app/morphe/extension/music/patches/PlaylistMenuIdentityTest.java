@@ -48,36 +48,24 @@ public final class PlaylistMenuIdentityTest {
         var entry = PlaylistDisplay.menuEntry(menu);
         assertEquals(new PlaylistTagsProto.Entry("PL1", "", SOURCE), entry);
         assertNull(PlaylistTagsProto.entry(menu));
-        assertEquals(2, PlaylistDisplay.menuType(menu, entry));
-        assertEquals(PlaylistVideoType.UNKNOWN, PlaylistVideoType.fromMenu(menu, OTHER));
     }
 
-    @Test public void officialAudioAndUnknownTypesNeverBecomeVideosFromTheirLabel() throws Exception {
-        for (long type : new long[]{0, 1, 4, 5, 6, 7, 8, 9}) {
-            byte[] menu = menu(SOURCE, SOURCE, type, "Phát video tiếp theo");
-            assertFalse(PlaylistVideoType.eligible(PlaylistVideoType.fromMenu(menu, SOURCE)));
-        }
-        for (long type : new long[]{2, 3}) {
-            for (String label : new String[]{"Phát bài hát tiếp theo", "Play next", ""}) {
-                assertTrue(PlaylistVideoType.eligible(
-                        PlaylistVideoType.fromMenu(menu(SOURCE, SOURCE, type, label), SOURCE)));
+    @Test public void allNativeTypesAndMissingClassificationCanIdentifyPlaylistTracks() throws Exception {
+        for (long type = 0; type <= 9; type++) {
+            for (String label : new String[]{"Phát bài hát tiếp theo", "Play video next", ""}) {
+                var entry = PlaylistDisplay.menuEntry(menu(SOURCE, SOURCE, type, label));
+                assertEquals(new PlaylistTagsProto.Entry("PL1", "", SOURCE), entry);
             }
         }
+        byte[] withoutConfig = PlaylistDisplay.path(menu(SOURCE, SOURCE, 0, ""), watch ->
+                NativePlaylistReplacement.without(watch, 136_656_028),
+                1, 66_441_108, 3, 163_162_354, 1, 4, 48_687_757);
+        assertNotNull(PlaylistDisplay.menuEntry(withoutConfig));
     }
 
-    @Test public void conflictingQueueTargetCannotUseAnotherVideosType() throws Exception {
-        assertEquals(PlaylistVideoType.CONFLICT,
-                PlaylistVideoType.fromMenu(menu(OTHER, SOURCE, 2, ""), SOURCE));
-        assertEquals(PlaylistVideoType.UNKNOWN,
-                PlaylistVideoType.fromMenu(menu(SOURCE, OTHER, 2, ""), SOURCE));
-    }
-
-    @Test public void rowTapRetainsTheSameNativeClassification() throws Exception {
-        assertEquals(2, PlaylistVideoType.fromTap(new ProtoMessage(watch(SOURCE, 2)), SOURCE));
-        assertEquals(3, PlaylistVideoType.fromTap(new ProtoMessage(
-                message(169_495_254, watch(SOURCE, 3))), SOURCE));
-        assertFalse(PlaylistVideoType.eligible(
-                PlaylistVideoType.fromTap(new ProtoMessage(watch(SOURCE, 1)), SOURCE)));
+    @Test public void conflictingQueueAndWatchIdsAreRejectedWithoutATypeGate() throws Exception {
+        assertNull(PlaylistDisplay.menuEntry(menu(OTHER, SOURCE, 2, "")));
+        assertNull(PlaylistDisplay.menuEntry(menu(SOURCE, OTHER, 2, "")));
     }
 
     @Test public void conflictingPlaylistItemsAreNotReducedToTheFirstCandidate() throws Exception {
@@ -97,7 +85,7 @@ public final class PlaylistMenuIdentityTest {
                 NativePlaylistReplacement.appendBytes(body, 2, "PL1".getBytes()), 48_687_757);
         var entry = PlaylistTagsProto.menuEntry(rowTap, menu);
         assertEquals(new PlaylistTagsProto.Entry("PL1", "", SOURCE), entry);
-        byte[] marked = PlaylistDisplay.markMenu(menu, entry, 2);
+        byte[] marked = PlaylistDisplay.markMenu(menu, entry);
         assertEquals(entry, PlaylistDisplay.menuEntry(marked));
         assertFalse(PlaylistTagsProto.menuAgreesWith(menu,
                 new PlaylistTagsProto.Entry("PL1", "", OTHER)));
@@ -106,11 +94,9 @@ public final class PlaylistMenuIdentityTest {
     @Test public void destinationAudioRetainsOriginalVideoIdentityWithoutAnyTokenCache() throws Exception {
         var source = new PlaylistTagsProto.Entry("PL1", "occA", SOURCE);
         byte[] nativeAudioMenu = menu(OTHER, OTHER, 1, "Play song next");
-        byte[] marked = PlaylistDisplay.markMenu(nativeAudioMenu, source, 2, OTHER);
+        byte[] marked = PlaylistDisplay.markMenu(nativeAudioMenu, source, OTHER);
         assertEquals(source, PlaylistDisplay.menuEntry(marked.clone()));
-        assertEquals(2, PlaylistDisplay.menuType(marked.clone(), source));
-        assertEquals(1, PlaylistVideoType.fromMenu(marked, OTHER));
-        assertSame(marked, PlaylistDisplay.markMenu(marked, source, 2, OTHER));
+        assertSame(marked, PlaylistDisplay.markMenu(marked, source, OTHER));
         byte[] wrongMenu = PlaylistDisplay.path(marked, target ->
                 NativePlaylistReplacement.appendBytes(NativePlaylistReplacement.without(target, 1), 1,
                         "yfgu1ZJEDR4".getBytes()), 1, 66_441_108, 3, 163_162_354, 1);
@@ -128,7 +114,7 @@ public final class PlaylistMenuIdentityTest {
         }
         byte[] targetRenderer = message(19, message(66_439_850, targetMenu));
         byte[] rewritten = PlaylistDisplay.replacementMenu(menu(SOURCE, SOURCE, 2, ""),
-                original, 2, OTHER, targetRenderer);
+                original, OTHER, targetRenderer);
         var actual = new ProtoMessage(rewritten).repeatedMessageField(1);
         var expected = new ProtoMessage(targetMenu).repeatedMessageField(1);
         assertEquals(6, actual.size());
@@ -138,7 +124,7 @@ public final class PlaylistMenuIdentityTest {
         assertFalse(NativePlaylistReplacement.hasMenu(new byte[0]));
         // An unavailable B menu must not expose any of A's media actions.
         byte[] missing = PlaylistDisplay.replacementMenu(menu(SOURCE, SOURCE, 2, ""),
-                original, 2, OTHER, new byte[0]);
+                original, OTHER, new byte[0]);
         assertTrue(new ProtoMessage(missing).repeatedMessageField(1).isEmpty());
     }
 

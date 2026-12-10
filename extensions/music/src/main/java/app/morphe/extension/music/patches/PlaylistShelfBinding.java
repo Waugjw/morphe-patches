@@ -25,17 +25,14 @@ public final class PlaylistShelfBinding {
             var menu = row.messagePath(SHELF_ITEM_MENU, MENU);
             var entry = PlaylistTagsProto.menuEntry(tap.serializedBytes(), menu.serializedBytes());
             if (entry == null) return null;
-            long type = PlaylistVideoType.merge(PlaylistVideoType.fromTap(tap, entry.video()),
-                    PlaylistVideoType.fromMenu(menu.serializedBytes(), entry.video()));
-            if (!PlaylistVideoType.eligible(type)) return null;
             bound.put(holder, new Binding(new WeakReference<>(context), source, entry));
             if (!PlaylistReplacement.enabled()) return null;
-            byte[] identified = path(bytes, m -> PlaylistDisplay.markMenu(m, entry, type), SHELF_ITEM_MENU, MENU);
+            byte[] identified = path(bytes, m -> PlaylistDisplay.markMenu(m, entry), SHELF_ITEM_MENU, MENU);
             byte[] result = identified;
             var selection = PlaylistReplacement.mappings.selection(entry);
             if (selection != null) {
                 var track = selection.track();
-                result = path(result, m -> PlaylistDisplay.replacementMenu(m, entry, type, selection), SHELF_ITEM_MENU, MENU);
+                result = path(result, m -> PlaylistDisplay.replacementMenu(m, entry, selection), SHELF_ITEM_MENU, MENU);
                 result = path(result, old -> text(track.title()), SHELF_ITEM_TITLE);
                 result = path(result, old -> text(track.subtitle()), SHELF_ITEM_SUBTITLE);
                 result = path(result, old -> track.artwork().getBytes(java.nio.charset.StandardCharsets.UTF_8),

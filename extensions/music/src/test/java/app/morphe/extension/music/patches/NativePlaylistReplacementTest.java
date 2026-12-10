@@ -36,7 +36,7 @@ public class NativePlaylistReplacementTest {
         assertEquals(A, rows.get(0).messageField(VIDEO).stringField(10));
         var second = rows.get(1).messageField(VIDEO);
         assertEquals(B, second.stringField(10));
-        assertEquals(1, PlaylistVideoType.fromRow(second.serializedBytes(), B));
+        assertEquals(1, second.messagePath(7, WATCH, 136_656_028, 136_657_325).varintField(2));
         assertEquals(new PlaylistTagsProto.Entry(PLAYLIST, "second", A),
                 NativePlaylistReplacement.sourceOf(second.serializedBytes()));
         assertEquals(C, rows.get(2).messageField(VIDEO).stringField(10));
@@ -45,17 +45,19 @@ public class NativePlaylistReplacementTest {
     }
 
     @Test
-    public void audioAndMismatchedOccurrencesArePassedThrough() throws Exception {
+    public void audioIsReplaceableButMismatchedOccurrencesArePassedThrough() throws Exception {
         byte[] audio = row(A, 1, "second", false);
         byte[] response = response(row(A, 2, "first", true), audio);
         byte[] target = row(B, 1, "", false);
-        assertSame(response, NativePlaylistReplacement.rewriteResponse(response, key -> selection(B, target)));
+        byte[] rewritten = NativePlaylistReplacement.rewriteResponse(response, key -> selection(B, target));
+        assertEquals(B, new ProtoMessage(rewritten).messagePath(PANEL).repeatedMessageField(2)
+                .get(1).messageField(VIDEO).stringField(10));
         assertSame(audio, NativePlaylistReplacement.replaceRow(audio, target,
                 new PlaylistTagsProto.Entry(PLAYLIST, "other", A)));
     }
 
     @Test
-    public void nativeAudioRowKeepsSourceMenuIdentityAndTypeAcrossCopies() throws Exception {
+    public void nativeAudioRowKeepsSourceMenuIdentityAcrossCopies() throws Exception {
         byte[] targetMenu = field(new byte[0], 1, field(new byte[0], 66_441_108,
                 field(new byte[0], 3, app.morphe.extension.music.patches.jam.QueueCommand.encode(B, true))));
         byte[] target = field(row(B, 1, "", false), 19, field(new byte[0], 66_439_850, targetMenu));
@@ -63,9 +65,23 @@ public class NativePlaylistReplacementTest {
         byte[] replaced = NativePlaylistReplacement.replaceRow(row(A, 2, "second", false), target, source);
         byte[] menu = new ProtoMessage(replaced.clone()).messagePath(19, 66_439_850).serializedBytes();
         assertEquals(source, PlaylistDisplay.menuEntry(menu));
-        assertEquals(2, PlaylistDisplay.menuType(menu, source));
-        assertEquals(1, PlaylistVideoType.fromRow(replaced, B));
+        assertEquals(1, new ProtoMessage(replaced).messagePath(7, WATCH, 136_656_028, 136_657_325).varintField(2));
         assertEquals(source, NativePlaylistReplacement.sourceOf(replaced));
+    }
+
+    @Test
+    public void everyOriginalTypeAndAbsentTypeCanBeReplacedWithoutMovingTheOccurrence() throws Exception {
+        byte[] target = row(B, 1, "", false);
+        for (int type = 0; type <= 10; type++) {
+            byte[] source = row(A, type, "second", false);
+            if (type == 10) source = PlaylistDisplay.path(source,
+                    watch -> NativePlaylistReplacement.without(watch, 136_656_028), 7, WATCH);
+            var key = new PlaylistTagsProto.Entry(PLAYLIST, "second", A);
+            byte[] replaced = NativePlaylistReplacement.replaceRow(source, target, key);
+            assertEquals(B, new ProtoMessage(replaced).stringField(10));
+            assertEquals("second", new ProtoMessage(replaced).stringField(26));
+            assertEquals(key, NativePlaylistReplacement.sourceOf(replaced));
+        }
     }
 
     private static PlaylistMappings.Selection selection(String id, byte[] row) {

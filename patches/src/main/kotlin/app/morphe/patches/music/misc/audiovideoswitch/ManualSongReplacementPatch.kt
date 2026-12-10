@@ -56,7 +56,7 @@ private object PlaylistShelfBind : Fingerprint(
 
 val manualSongReplacementPatch = patch(
     name = "Manual song replacement",
-    description = "Replaces playlist music videos locally using YouTube or YouTube Music links.",
+    description = "Replaces playlist tracks locally using YouTube or YouTube Music links.",
     default = false,
 ) {
     dependsOn(

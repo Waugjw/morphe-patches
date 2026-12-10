@@ -65,28 +65,30 @@ public final class PlaylistReplacement {
         }
     }
 
-    private static final Map<String, PlaylistTagsProto.Entry> menuActions = new java.util.LinkedHashMap<>();
+    private record MenuAction(PlaylistTagsProto.Entry entry) {}
+    private static final Map<String, MenuAction> menuActions = new java.util.LinkedHashMap<>();
     private static final int MENU_ACTION_TOKEN = 536_870_880;
 
     public static byte[] menuItem(Object menu) {
         if (!enabled()) return null;
         listenForToggle();
-        byte[] payload = PlaylistTagsPatch.serialize(menu);
-        var entry = PlaylistDisplay.menuEntry(payload);
-        long type = entry == null ? PlaylistVideoType.UNKNOWN : PlaylistDisplay.menuType(payload, entry);
-        Logger.printInfo(() -> "Manual replacement menu: entry=" + entry + " type=" + type
-                + " " + PlaylistDisplay.menuDiagnostic(payload) + " eligible=" + PlaylistVideoType.eligible(type));
-        if (entry == null || !PlaylistVideoType.eligible(type)) return null;
+        return menuItemForPayload(PlaylistTagsPatch.serialize(menu), str("morphe_music_replace_song"));
+    }
 
+    /** Recognition can fail; it never controls whether the editor button is built. */
+    static byte[] menuItemForPayload(byte[] payload, String title) {
+        var entry = PlaylistDisplay.menuEntry(payload);
+        Logger.printInfo(() -> "Manual replacement menu: entry=" + entry
+                + " " + PlaylistDisplay.menuDiagnostic(payload) + " recognized=" + (entry != null));
         String menuToken = java.util.UUID.randomUUID().toString();
         synchronized (menuActions) {
-            menuActions.put(menuToken, entry);
+            menuActions.put(menuToken, new MenuAction(entry));
             if (menuActions.size() > 8) menuActions.remove(menuActions.keySet().iterator().next());
         }
         var nav = app.morphe.extension.shared.innertube.Menu.MenuNavigationItemRenderer.newBuilder()
                 .setText(app.morphe.extension.shared.innertube.Menu.MenuText.newBuilder().addRuns(
                         app.morphe.extension.shared.innertube.Menu.MenuTextRun.newBuilder()
-                                .setText(str("morphe_music_replace_song"))))
+                                .setText(title)))
                 .setIcon(app.morphe.extension.shared.innertube.Menu.MenuIcon.newBuilder().setIconType(18))
                 .setMorpheReplacementToken(menuToken);
         return app.morphe.extension.shared.innertube.Menu.MenuItem.newBuilder()
@@ -124,18 +126,19 @@ public final class PlaylistReplacement {
         }
         byte[] bytes = PlaylistTagsPatch.serialize(item);
         if (bytes == null) return;
-        PlaylistTagsProto.Entry entry;
+        MenuAction action;
         try {
             String token = new ProtoMessage(bytes).messageField(66_441_155).stringField(MENU_ACTION_TOKEN);
             if (token.isEmpty()) return;
             synchronized (menuActions) {
-                entry = menuActions.remove(token);
+                action = menuActions.remove(token);
             }
         } catch (IllegalArgumentException malformed) {
             return;
         }
         var context = Utils.getActivity();
-        if (context == null || entry == null || context.isFinishing() || context.isDestroyed()) return;
+        if (context == null || action == null || context.isFinishing() || context.isDestroyed()) return;
+        var entry = action.entry();
         long revision = editRevision.incrementAndGet();
         EditText input = CustomDialog.createEditText(context);
         input.setSingleLine();
@@ -149,11 +152,11 @@ public final class PlaylistReplacement {
                 String target = ManualQueue.id(text.toString());
                 if (target != null && !target.equals(last)) {
                     last = target;
-                    Logger.printInfo(() -> "Manual replacement paste: source=" + entry.video() + " target=" + target);
+                    Logger.printInfo(() -> "Manual replacement paste: source=" + entry + " target=" + target);
                 }
             }
         });
-        String saved = mappings.get(entry);
+        String saved = entry == null ? null : mappings.get(entry);
         if (saved != null) input.setText("https://youtu.be/" + saved);
         var builder = new AlertDialog.Builder(context).setTitle(str("morphe_music_replace_song")).setView(input)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -164,6 +167,11 @@ public final class PlaylistReplacement {
         AlertDialog editor = builder.show();
         editor.getButton(-1).setOnClickListener(ignore -> {
             if (!enabled() || revision != editRevision.get()) { editor.dismiss(); return; }
+            if (entry == null) {
+                input.setError(str("morphe_music_replace_song_source_unavailable"));
+                Logger.printInfo(() -> "Manual replacement confirm: result=unresolved-source");
+                return;
+            }
             String id = ManualQueue.id(input.getText().toString());
             Logger.printInfo(() -> "Manual replacement link: source=" + entry.video() + " target=" + id);
             if (id == null) {
@@ -208,8 +216,7 @@ public final class PlaylistReplacement {
         var key = PlaylistTagsProto.entry(payload);
         if (key == null || !selected.playlist.equals(key.playlist())
                 || !key.video().equals(queue.patch_atvVideoId(row))) return false;
-        return PlaylistVideoType.eligible(PlaylistVideoType.fromRow(payload, key.video()))
-                && mappings.activeTarget(key) != null;
+        return mappings.activeTarget(key) != null;
     }
 
     static void queueChanged() {
@@ -254,7 +261,6 @@ public final class PlaylistReplacement {
             if (key == null || !selected.playlist.equals(key.playlist()) || !enabled() && previous == null) continue;
             String currentId = queue.patch_atvVideoId(row);
             if (previous == null && !key.video().equals(currentId)) continue;
-            if (previous == null && !PlaylistVideoType.eligible(PlaylistVideoType.fromRow(payload, key.video()))) continue;
             if (previous != null) selected.applied = true;
             String choice = enabled() ? mappings.activeTarget(key) : null;
             String id = choice == null ? key.video() : choice;

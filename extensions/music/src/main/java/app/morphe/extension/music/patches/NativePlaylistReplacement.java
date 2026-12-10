@@ -98,24 +98,13 @@ public final class NativePlaylistReplacement {
             // Do not copy source navigation metadata or target playlist-edit parameters.
             result = appendBytes(result, NAV, appendBytes(new byte[0], WATCH, targetWatch));
             result = appendFields(result, sourceRow, new int[]{SELECTED, OCCURRENCE});
-            long sourceType = PlaylistVideoType.fromWatch(watch, key.video());
-            if (!PlaylistVideoType.eligible(sourceType)) {
-                sourceType = original.messageField(SOURCE).varintField(5);
-            }
-            if (PlaylistVideoType.eligible(sourceType)) {
-                long type = sourceType;
-                result = PlaylistDisplay.path(result, menu -> PlaylistDisplay.replacementMenu(original.messagePath(19, 66_439_850).serializedBytes(),
-                                key, type, target, targetRow),
-                        19, 66_439_850);
-            }
+            result = PlaylistDisplay.path(result, menu -> PlaylistDisplay.replacementMenu(
+                    original.messagePath(19, 66_439_850).serializedBytes(), key, target, targetRow),
+                    19, 66_439_850);
             byte[] marker = appendBytes(new byte[0], 1, utf8(key.playlist()));
             marker = appendBytes(marker, 2, utf8(key.occurrence()));
             marker = appendBytes(marker, 3, utf8(key.video()));
             marker = appendBytes(marker, 4, utf8(target));
-            if (PlaylistVideoType.eligible(sourceType)) {
-                // The locally assigned type belongs to A even when the row contains renderer B.
-                marker = appendVarint(marker, 5, (int) sourceType);
-            }
             return appendBytes(result, SOURCE, marker);
         } catch (IllegalArgumentException malformed) { return sourceRow; }
     }
@@ -150,8 +139,7 @@ public final class NativePlaylistReplacement {
                         String setId = original.stringField(OCCURRENCE);
                         if (!GlobalSongMappings.validId(id) || !id.equals(watch.stringField(1))
                                 || setId.isEmpty() || !setId.equals(watch.stringField(13))
-                                || !playlist.equals(watch.stringField(2))
-                                || !PlaylistVideoType.eligible(PlaylistVideoType.fromWatch(watch, id))) return row;
+                                || !playlist.equals(watch.stringField(2))) return row;
                         key = new PlaylistTagsProto.Entry(playlist, setId, id);
                     }
                     if (!playlist.equals(key.playlist())) return row;

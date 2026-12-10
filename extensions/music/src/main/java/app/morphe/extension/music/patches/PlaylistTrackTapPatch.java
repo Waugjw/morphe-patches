@@ -146,8 +146,7 @@ public final class PlaylistTrackTapPatch {
             if (!isPlaylistTrackTap(fields)) return command;
 
             PlaylistMappings.Selection choice = null;
-            if (PlaylistReplacement.enabled() && PlaylistTagsProto.isPlaylistId(fields.playlistId)
-                    && PlaylistVideoType.eligible(PlaylistVideoType.fromWatch(new ProtoMessage(watchBytes), fields.videoId))) {
+            if (PlaylistReplacement.enabled() && PlaylistTagsProto.isPlaylistId(fields.playlistId)) {
                 var entry = new PlaylistTagsProto.Entry(fields.playlistId, fields.playlistSetVideoId, fields.videoId);
                 choice = PlaylistReplacement.mappings.selection(entry);
             }

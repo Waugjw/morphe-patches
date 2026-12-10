@@ -55,7 +55,6 @@ public final class PlaylistMenuHeaderIdentityTest {
         assertEquals(SOURCE, SongMenuFilter.findLikeButtonVideoId(menu));
         var entry = PlaylistDisplay.menuEntry(menu);
         assertEquals(new PlaylistTagsProto.Entry("PL1", "occ-source", SOURCE), entry);
-        assertEquals(2, PlaylistDisplay.menuType(menu, entry));
         assertTrue(PlaylistTagsProto.isRemoveAction(new ProtoMessage(menu).repeatedMessageField(1).get(1), entry));
     }
 
@@ -78,15 +77,15 @@ public final class PlaylistMenuHeaderIdentityTest {
         }
     }
 
-    @Test public void aHeaderIdAloneCannotInventPlaylistOrVideoEligibility() throws Exception {
+    @Test public void aHeaderNeedsPlaylistContextButNotClassificationOrOccurrence() throws Exception {
         assertNull(PlaylistDisplay.menuEntry(concat(header(SOURCE), queue(SOURCE, 2))));
         assertNull(PlaylistDisplay.menuEntry(menu(SOURCE, 2, "RDAMVMRadio")));
-        for (int type : new int[]{0, 1}) {
-            byte[] menu = menu(SOURCE, type, "PL1");
-            var entry = PlaylistDisplay.menuEntry(menu);
-            assertNotNull(entry);
-            assertFalse(PlaylistVideoType.eligible(PlaylistDisplay.menuType(menu, entry)));
+        for (int type = 0; type <= 9; type++) {
+            assertEquals(SOURCE, PlaylistDisplay.menuEntry(menu(SOURCE, type, "PL1")).video());
         }
+        byte[] noOccurrence = concat(header(SOURCE), queue(SOURCE, 1), remove("PL1", "", ""));
+        assertEquals(new PlaylistTagsProto.Entry("PL1", "", SOURCE), PlaylistDisplay.menuEntry(noOccurrence));
+        assertNull(PlaylistTagsProto.entry(noOccurrence));
     }
 
     @Test public void conflictingNativeIdsAndOccurrencesCannotBeOverriddenByTheHeader() throws Exception {
@@ -94,18 +93,27 @@ public final class PlaylistMenuHeaderIdentityTest {
         assertNull(PlaylistDisplay.menuEntry(concat(menu(SOURCE, 2, "PL1"), remove("PL1", "other-occ", ""))));
         assertNull(PlaylistDisplay.menuEntry(concat(menu(SOURCE, 2, "PL1"), remove("PL2", "occ-source", ""))));
         byte[] wrongTypeSource = concat(header(SOURCE), queue(OTHER, 2), remove("PL1", "occ-source", ""));
-        var entry = PlaylistDisplay.menuEntry(wrongTypeSource);
-        assertNotNull(entry);
-        assertFalse(PlaylistVideoType.eligible(PlaylistDisplay.menuType(wrongTypeSource, entry)));
+        assertNull(PlaylistDisplay.menuEntry(wrongTypeSource));
     }
 
     @Test public void sourceMarkerRemainsAuthoritativeWhenTheDisplayedTargetIsAudio() throws Exception {
         var original = new PlaylistTagsProto.Entry("PL1", "occ-source", SOURCE);
         byte[] audio = concat(header(OTHER), queue(OTHER, 1));
-        byte[] marked = PlaylistDisplay.markMenu(audio, original, 2, OTHER);
+        byte[] marked = PlaylistDisplay.markMenu(audio, original, OTHER);
         assertEquals(original, PlaylistDisplay.menuEntry(marked));
-        assertEquals(2, PlaylistDisplay.menuType(marked, original));
         byte[] wrongHeader = concat(NativePlaylistReplacement.without(marked, 17), header(SOURCE));
         assertNull(PlaylistDisplay.menuEntry(wrongHeader));
     }
+    @Test public void unresolvedMenuIdentityNeverHidesTheEditorButton() throws Exception {
+        byte[][] payloads = {null, new byte[0], concat(header(SOURCE), queue(SOURCE, 1))};
+        for (byte[] payload : payloads) {
+            assertNull(PlaylistDisplay.menuEntry(payload));
+            byte[] item = PlaylistReplacement.menuItemForPayload(payload, "Replace song");
+            var nav = app.morphe.extension.shared.innertube.Menu.MenuItem.parseFrom(item)
+                    .getMenuNavigationItemRenderer();
+            assertFalse(nav.getMorpheReplacementToken().isEmpty());
+            assertEquals("Replace song", nav.getText().getRuns(0).getText());
+        }
+    }
+
 }

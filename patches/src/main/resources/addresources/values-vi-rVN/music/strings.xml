@@ -1441,4 +1441,5 @@ Bộ nhớ
     <string name="morphe_music_manual_replacement_title">Thay bài hát thủ công</string>
     <string name="morphe_music_clear_replacements_title">Xóa tất cả bản thay thế</string>
     <string name="morphe_music_clear_replacements_message">Xóa tất cả bản thay thế đã lưu trên thiết bị này?</string>
+    <string name="morphe_music_replace_song_source_unavailable">Không xác định được bài gốc trong playlist. Hãy mở lại menu và thử lại.</string>
 </resources>

@@ -166,7 +166,7 @@ final class PlaylistTagsProto {
                     if (actions.size() != 1 || !isPlaylistId(edit.stringField(1))) continue;
                     var action = actions.get(0);
                     // A native remove action may contain only setVideoId, not videoId.
-                    if (action.varintField(6) != REMOVE_VIDEO || action.stringField(3).isEmpty()) continue;
+                    if (action.varintField(6) != REMOVE_VIDEO) continue;
                     String explicitVideo = action.stringField(17);
                     if (!explicitVideo.isEmpty() && !headerVideoId.equals(explicitVideo)) return null;
                     candidates.add(new Entry(edit.stringField(1), action.stringField(3), headerVideoId));

@@ -25,8 +25,8 @@ public class PlaylistDisplayTest {
         byte[] menu = new byte[0];
         var first = new PlaylistTagsProto.Entry("PL1", "itemA", "UTOZWO1rGzE");
         var second = new PlaylistTagsProto.Entry("PL1", "itemB", "UTOZWO1rGzE");
-        byte[] markedFirst = PlaylistDisplay.markMenu(menu, first, 2);
-        byte[] markedSecond = PlaylistDisplay.markMenu(menu, second, 2);
+        byte[] markedFirst = PlaylistDisplay.markMenu(menu, first);
+        byte[] markedSecond = PlaylistDisplay.markMenu(menu, second);
         assertEquals(first, PlaylistDisplay.menuEntry(markedFirst));
         assertEquals(second, PlaylistDisplay.menuEntry(markedSecond));
         assertNull(PlaylistDisplay.menuEntry(menu));
@@ -47,4 +47,19 @@ public class PlaylistDisplayTest {
         assertArrayEquals(new byte[]{8,1}, result.messageField(4).serializedBytes());
         assertEquals("original", new ProtoMessage(row).stringField(2));
     }
+    @Test public void replacementIsInsertedImmediatelyAfterTheNativeQueueActionWithoutDuplicates() throws Exception {
+        var before = app.morphe.extension.shared.innertube.Menu.MenuItem.getDefaultInstance();
+        byte[] queue = field(66_441_108, field(3,
+                app.morphe.extension.music.patches.jam.QueueCommand.encode("UTOZWO1rGzE", false)));
+        var addToQueue = app.morphe.extension.shared.innertube.Menu.MenuItem.parseFrom(queue);
+        // Even with entry=null, the actual builder must produce an editor action.
+        var replacement = app.morphe.extension.shared.innertube.Menu.MenuItem.parseFrom(
+                PlaylistReplacement.menuItemForPayload(new byte[0], "Replace song"));
+        var original = java.util.List.of(before, addToQueue, before);
+        var inserted = PlaylistReplacement.insertItem(original, replacement);
+        assertEquals(java.util.List.of(before, addToQueue, replacement, before), inserted);
+        assertEquals(3, original.size());
+        assertSame(inserted, PlaylistReplacement.insertItem(inserted, replacement));
+    }
+
 }
