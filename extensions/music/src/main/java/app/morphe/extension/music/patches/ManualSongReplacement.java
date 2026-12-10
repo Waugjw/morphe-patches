@@ -2,7 +2,7 @@ package app.morphe.extension.music.patches;
 
 import android.content.Context;
 import java.lang.ref.WeakReference;
-import java.util.ArrayList;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.IdentityHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
@@ -17,11 +17,13 @@ import app.morphe.extension.music.settings.Settings;
 import static app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.*;
 
 final class ManualSongReplacement {
-    // Access only under AutoSongVersionPatch.queueEditLock. Native row identity scopes choices to this queue.
+    // Writers hold queueEditLock; native/main-thread readers must never wait on a lock
+    // held across queue executor work or player callbacks. Choices are few and written only
+    // after a confirmed mutation, so a copy-on-write list avoids that lock inversion.
     private record Choice(WeakReference<Object> row, String original, PlaylistTagsProto.Entry entry) {}
-    private static final ArrayList<Choice> originals = new ArrayList<>();
+    private static final CopyOnWriteArrayList<Choice> originals = new CopyOnWriteArrayList<>();
     private static final IdentityHashMap<Object, Object> pending = new IdentityHashMap<>();
-    private static WeakReference<Object> lane = new WeakReference<>(null);
+    private static volatile WeakReference<Object> lane = new WeakReference<>(null);
 
     private static String lookup(Object row) {
         for (Choice choice : originals) if (choice.row.get() == row) return choice.original;
@@ -29,17 +31,13 @@ final class ManualSongReplacement {
     }
 
     static String original(QueueAccess queue, Object row) {
-        synchronized (AutoSongVersionPatch.queueEditLock) {
-            return queue.patch_atvPrimaryLane() == lane.get() ? lookup(row) : null;
-        }
+        return queue.patch_atvPrimaryLane() == lane.get() ? lookup(row) : null;
     }
 
     static PlaylistTagsProto.Entry replacedEntry(QueueAccess queue, Object row) {
-        synchronized (AutoSongVersionPatch.queueEditLock) {
-            if (lane.get() == queue.patch_atvPrimaryLane())
-                for (var choice : originals) if (choice.row.get() == row) return choice.entry;
-            return null;
-        }
+        if (lane.get() == queue.patch_atvPrimaryLane())
+            for (var choice : originals) if (choice.row.get() == row) return choice.entry;
+        return null;
     }
 
     static boolean protectedAt(QueueAccess queue, int index) {

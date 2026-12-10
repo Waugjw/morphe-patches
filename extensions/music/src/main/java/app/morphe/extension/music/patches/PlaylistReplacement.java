@@ -6,6 +6,7 @@ import java.util.IdentityHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import app.morphe.extension.music.settings.Settings;
+import app.morphe.extension.music.shared.VideoInformation;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.Logger;
 import static app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.capturedQueue;
@@ -217,19 +218,30 @@ public final class PlaylistReplacement {
             if (previous != null) selected.applied = true;
             String choice = enabled() ? mappings.activeTarget(key) : null;
             String id = choice == null ? key.video() : choice;
-            if (id.equals(currentId)) { selected.attempted.remove(row); continue; }
+            if (id.equals(currentId)) {
+                selected.attempted.remove(row);
+                if (i == current && id.equals(VideoInformation.getVideoId())) selected.switchTapped = false;
+                continue;
+            }
+            // Queue loading can precede the player-id callback. Keep the tap pending until
+            // both native sources agree; neither an attempt nor a switch happened yet.
+            if (i == current && !currentId.equals(VideoInformation.getVideoId())) continue;
             if (id.equals(selected.attempted.get(row))) continue;
             if (selected.attempted.size() >= 32) selected.attempted.remove(selected.attempted.keySet().iterator().next());
             selected.attempted.put(row, id);
             try {
-                if (i == current) selected.switchTapped = false;
-                selected.applied = true;
                 String result = ManualSongReplacement.replace(Utils.getContext(), queue, row, id,
                         () -> active(selected) && java.util.Objects.equals(choice, enabled() ? mappings.activeTarget(key) : null));
                 // Re-read after a mutation instead of operating on a stale queue snapshot.
                 if ("Song replaced".equals(result)) {
-                    if (i == current) selected.switchTapped = false;
+                    selected.applied = true;
+                    // A native queue mutation can complete before the player callback.
+                    if (i == current && id.equals(VideoInformation.getVideoId())) selected.switchTapped = false;
                     changed.set(true);
+                } else if ("Queue selection changed".equals(result)) {
+                    // Validation can race a native selection change. No confirmed edit to
+                    // remember; the next native event may retry the still-pending tap.
+                    selected.attempted.remove(row);
                 }
                 return;
             } catch (Exception ignored) { /* Keep the source when validation fails. */ }

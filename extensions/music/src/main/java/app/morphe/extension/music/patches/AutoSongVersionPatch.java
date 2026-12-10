@@ -194,6 +194,7 @@ public final class AutoSongVersionPatch {
 
     /** Replace a music video that just started with the song. */
     private static void autoSwitchToSongVersion(String videoId) {
+        PlaylistReplacement.queueChanged();
         if (!shouldPlaySongVersions() || !isVideoId(videoId)) return;
 
         Utils.runOnBackgroundThread(() -> {

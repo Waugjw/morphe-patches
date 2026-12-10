@@ -117,6 +117,10 @@ final class PlaylistTagsProto {
      */
     @Nullable
     static String findMenuPlaylistId(byte[] menu, Set<String> knownPlaylistIds) {
+        // A song menu can contain the parent playlist in its remove/browse actions.
+        // Such an ID identifies an action's destination, not the subject of the menu.
+        if (menu == null || app.morphe.extension.music.patches.components.SongMenuFilter
+                .findLikeButtonVideoId(menu) != null || menuEntry(menu) != null) return null;
         ScanResult scan = new ScanResult();
         scan(menu, 0, menu.length, 0, scan);
 

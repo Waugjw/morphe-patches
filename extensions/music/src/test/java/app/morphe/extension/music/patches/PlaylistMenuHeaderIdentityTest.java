@@ -52,6 +52,15 @@ public final class PlaylistMenuHeaderIdentityTest {
         return concat(header(id), queue(id, type), remove(playlist, "occ-source", ""));
     }
 
+    @Test public void songMenuCannotBeTaggedAsItsParentPlaylist() throws Exception {
+        byte[] browse = field(1, field(66_441_155, field(3, field(48_687_626, text(2, "VLPL1")))));
+        assertEquals("PL1", PlaylistTagsProto.findMenuPlaylistId(browse, java.util.Set.of("PL1")));
+        assertNull(PlaylistTagsProto.findMenuPlaylistId(concat(header(SOURCE), browse), java.util.Set.of("PL1")));
+        assertNull(PlaylistTagsProto.findMenuPlaylistId(concat(browse, remove("PL1", "occ", SOURCE)), java.util.Set.of("PL1")));
+        // Empty playlist menus still use the known-id fallback.
+        assertEquals("PL1", PlaylistTagsProto.findMenuPlaylistId(text(8, "PL1"), java.util.Set.of("PL1")));
+    }
+
     @Test public void aHeaderAndDeleteActionCannotInventAnOriginWithoutTheNativeRow() throws Exception {
         byte[] menu = menu(SOURCE, 2, "PL1");
         assertNull(PlaylistTagsProto.menuEntry(menu)); // The 8184 reader's failure.
