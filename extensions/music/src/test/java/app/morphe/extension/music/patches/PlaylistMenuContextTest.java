@@ -163,6 +163,35 @@ public final class PlaylistMenuContextTest {
         assertNull(PlaylistReplacement.menuItemForPayload(menu(B), "Replace"));
     }
 
+    @Test public void nativeShelfRebindUsesOriginalOnEveryPlaylistAndKeepsEditSource() throws Exception {
+        byte[] original = concat(field(3, field(1, text(1, "Original"))), field(5, watch(A, "")),
+                field(10, watch(A, "")), field(9, field(66_439_850, menu(A))));
+        byte[] thumbnails = field(1, text(1, "https://i.ytimg.com/vi/" + B + "/default.jpg"));
+        byte[] nativeB = concat(target(B), field(3, thumbnails));
+        var track = new PlaylistDisplay.Track("Target", "Artist", "https://i.ytimg.com/vi/" + B + "/default.jpg", 216);
+        for (String playlist : new String[]{"PLfirst", "PLsecond"}) {
+            String page = "VL" + playlist;
+            var key = PlaylistDisplay.shelfEntry(new ProtoMessage(original), menu(A), page);
+            assertEquals(new PlaylistTagsProto.Entry(playlist, "", A), key);
+            // Reload both components from the persisted mapping format as on process restart.
+            var saved = new PlaylistMappings.Selection(B, ReplacementMetadata.decode(B, ReplacementMetadata.encode(B, track)),
+                    NativePlaylistReplacement.decode(B, NativePlaylistReplacement.encode(B, nativeB)));
+            var painted = new ProtoMessage(PlaylistShelfBinding.render(original, key, saved));
+            assertEquals("Target", painted.messagePath(3, 1).stringField(1));
+            assertEquals("Artist • 3:36", painted.messagePath(4, 1).stringField(1));
+            assertArrayEquals(thumbnails, painted.messagePath(1, 164_480_666, 1).serializedBytes());
+            for (int action : new int[]{5, 10}) {
+                assertEquals(B, painted.messagePath(action, 48_687_757).stringField(1));
+                assertEquals(playlist, painted.messagePath(action, 48_687_757).stringField(2));
+            }
+            byte[] paintedMenu = painted.messagePath(9, 66_439_850).serializedBytes();
+            byte[] opened = PlaylistDisplay.scopeShelfMenu(painted.serializedBytes(), paintedMenu, page);
+            assertEquals(key, PlaylistDisplay.playlistMenuEntry(opened));
+            assertEquals("Original", PlaylistDisplay.originalTitle(opened));
+            assertEquals(A, new ProtoMessage(original).messagePath(5, 48_687_757).stringField(1));
+        }
+    }
+
     @Test public void nativeOverflowRequiresLivePlaylistAndSameRowMenu() throws Exception {
         byte[] clicked = menu(A);
         byte[] row = concat(field(5, watch(A, "")), field(9, field(66_439_850, clicked)));

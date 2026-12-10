@@ -34,13 +34,16 @@ public final class PlaylistMenuContext {
 
     public static void attachPage(Page page) {
         View root = page.patch_playlistPageRoot();
-        if (root != null) synchronized (pages) { pages.put(root, new WeakReference<>(page)); }
+        if (root != null) {
+            synchronized (pages) { pages.put(root, new WeakReference<>(page)); }
+            PlaylistShelfBinding.pageReady(page);
+        }
     }
     public static void detachPage(Page page) {
         synchronized (pages) { pages.entrySet().removeIf(e -> e.getValue().get() == page); }
         synchronized (rows) { rows.removeIf(b -> b.page().get() == null || b.page().get() == page); }
     }
-    private static Page pageOf(View sender) {
+    static Page pageOf(View sender) {
         synchronized (pages) {
             for (View view = sender; view != null; view = view.getParent() instanceof View p ? p : null) {
                 var ref = pages.get(view);

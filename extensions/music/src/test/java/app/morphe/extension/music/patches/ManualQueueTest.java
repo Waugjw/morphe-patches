@@ -39,10 +39,9 @@ public final class ManualQueueTest {
 
     @Test public void liveWarningsRejectOriginalAndCurrentButAllowEditingToNewTarget() {
         String a = "U2do6ndKTDs", b = "bXJl5HbHfI0", c = "UTOZWO1rGzE";
-        assertEquals("morphe_music_replace_song_invalid_link", ManualQueue.inputError(null, a, b));
-        assertEquals("morphe_music_replace_song_same_original", ManualQueue.inputError(a, a, b));
-        assertEquals("morphe_music_replace_song_same_target", ManualQueue.inputError(b, a, b));
-        assertNull(ManualQueue.inputError(c, a, b));
-        assertNull(ManualQueue.inputError(b, a, null));
+        assertEquals("morphe_music_replace_song_invalid_link", ManualQueue.inputError(null, a));
+        assertEquals("morphe_music_replace_song_same_original", ManualQueue.inputError(a, a));
+        assertNull(ManualQueue.inputError(c, a));
+        assertNull(ManualQueue.inputError(b, a));
     }
 }

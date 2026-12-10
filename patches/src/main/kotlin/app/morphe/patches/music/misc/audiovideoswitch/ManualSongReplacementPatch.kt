@@ -2,6 +2,7 @@ package app.morphe.patches.music.misc.audiovideoswitch
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.checkCast
+import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.literal
 import app.morphe.patches.music.video.quality.MenuSheetShowMenuFingerprint
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
@@ -52,6 +53,13 @@ private object PlaylistShelfBind : Fingerprint(
     filters = listOf(checkCast({ PlaylistShelfExtension.instructionMatches.first().instruction
         .getReference<TypeReference>()!!.type }), string("isDraggable"),
         string("sectionControllerPosition"), string("backgroundColor")),
+)
+
+private object WrappedPlaylistShelfBind : Fingerprint(
+    returnType = "V", parameters = listOf("L", "Ljava/lang/Object;"),
+    filters = listOf(fieldAccess(opcode = Opcode.IGET_OBJECT, type = {
+        PlaylistShelfExtension.instructionMatches.first().instruction.getReference<TypeReference>()!!.type
+    }), string("isDraggable"), string("sectionControllerPosition"), string("backgroundColor")),
 )
 
 val manualSongReplacementPatch = patch(
@@ -124,11 +132,35 @@ val manualSongReplacementPatch = patch(
                 "iget-object v0, p0, $field\nreturn-object v0",
             )
         }
-        PlaylistShelfBind.let { fp ->
+        listOfNotNull(PlaylistShelfBind.match(), WrappedPlaylistShelfBind.matchOrNull()).forEach { fp ->
             val bind = fp.method
-            val row = fp.instructionMatches.first().instruction.getReference<TypeReference>()!!.type
+            val row = PlaylistShelfExtension.instructionMatches.first().instruction.getReference<TypeReference>()!!.type
+            val wrapped = fp.instructionMatches.first().instruction.getReference<com.android.tools.smali.dexlib2.iface.reference.FieldReference>()
+            val readRow = if (wrapped == null) "move-object v0, p2" else """
+                move-object v0, p2
+                check-cast v0, ${wrapped.definingClass}
+                iget-object v0, v0, $wrapped
+            """
+            val wrapRow = if (wrapped == null) "" else {
+                val ctor = mutableClassDefBy(wrapped.definingClass).methods.single {
+                    it.name == "<init>" && it.parameterTypes.size == 2 && it.parameterTypes.first() == row
+                }
+                """
+                    check-cast v0, $row
+                    new-instance v1, ${wrapped.definingClass}
+                    const/4 v2, 0
+                    invoke-direct { v1, v0, v2 }, $ctor
+                    move-object v0, v1
+                """
+            }
             val context = bind.parameterTypes.first()
             val holder = "Lapp/morphe/extension/music/patches/PlaylistShelfBinding\$Holder;"
+            val root = fp.classDef.methods.single { it.parameterTypes.isEmpty() && it.returnType == "Landroid/view/View;" }
+            fp.classDef.addPatchInterface(holder, "patch_playlistRowRoot", """
+                invoke-virtual { p0 }, $root
+                move-result-object v0
+                return-object v0
+            """)
             fp.classDef.addPatchInterface(holder, "patch_rebindPlaylistRow", """
                 check-cast p1, $context
                 invoke-virtual { p0, p1, p2 }, $bind
@@ -140,7 +172,8 @@ val manualSongReplacementPatch = patch(
                 parameters = listOf(fp.classDef.type, context.toString(), "Ljava/lang/Object;"),
                 returnType = "Ljava/lang/Object;",
                 smali = """
-                    invoke-static { p0, p1, p2 }, Lapp/morphe/extension/music/patches/PlaylistShelfBinding;->bind(${holder}Ljava/lang/Object;Ljava/lang/Object;)[B
+                    $readRow
+                    invoke-static { p0, p1, p2, v0 }, Lapp/morphe/extension/music/patches/PlaylistShelfBinding;->bind(${holder}Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)[B
                     move-result-object v0
                     if-eqz v0, :original
                     sget-object v1, ${protoDefaultInstance(row)}
@@ -149,6 +182,7 @@ val manualSongReplacementPatch = patch(
                     :parse
                     invoke-static { v1, v0, v2 }, ${parseByteArrayWithRegistryMethodRef.get()!!}
                     move-result-object v0
+                    $wrapRow
                     :parsed
                     return-object v0
                     :invalid

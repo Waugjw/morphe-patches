@@ -1445,7 +1445,7 @@ Bộ nhớ
     <string name="morphe_music_replace_song_original">Bài hát gốc</string>
     <string name="morphe_music_replace_song_copy_id">Sao chép ID</string>
     <string name="morphe_music_replace_song_same_original">ID trùng bài gốc</string>
-    <string name="morphe_music_replace_song_same_target">ID trùng bản thay thế hiện tại</string>
+    <string name="morphe_music_replace_song_resync">Đồng bộ lại</string>
     <string name="morphe_music_replace_song_loading">Đang kiểm tra bài thay thế…</string>
     <string name="morphe_music_replace_song_restored">Đã khôi phục bài gốc</string>
 </resources>

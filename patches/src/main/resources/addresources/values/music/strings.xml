@@ -1522,7 +1522,7 @@ Storage
     <string name="morphe_music_replace_song_original">Original song</string>
     <string name="morphe_music_replace_song_copy_id">Copy ID</string>
     <string name="morphe_music_replace_song_same_original">This ID matches the original song</string>
-    <string name="morphe_music_replace_song_same_target">This replacement is already selected</string>
+    <string name="morphe_music_replace_song_resync">Sync again</string>
     <string name="morphe_music_replace_song_loading">Checking the replacement track…</string>
     <string name="morphe_music_replace_song_restored">Original song restored</string>
 </resources>

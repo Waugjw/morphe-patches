@@ -34,10 +34,9 @@ final class ManualQueue {
     }
 
     /** Resource key shared by live validation and confirmation. Null means a new valid target. */
-    static String inputError(String id, String original, String saved) {
+    static String inputError(String id, String original) {
         if (id == null) return "morphe_music_replace_song_invalid_link";
         if (id.equals(original)) return "morphe_music_replace_song_same_original";
-        if (id.equals(saved)) return "morphe_music_replace_song_same_target";
         return null;
     }
 

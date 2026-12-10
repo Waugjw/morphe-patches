@@ -78,10 +78,30 @@ class PlaybackSpeedMenuHookTest {
                 val output = (show[handoff + 1] as OneRegisterInstruction).registerA
                 assertEquals(output, (show[handoff + 2] as FiveRegisterInstruction).registerD)
                 assertEquals(listOf("Ljava/lang/Iterable;"), show[handoff + 2].getReference<MethodReference>()!!.parameterTypes)
+                for (type in listOf("Ljgi;", "Ljgj;")) {
+                    val shelf = classDefBy(type)
+                    assertTrue(shelf.methods.single { it.name == "d" }.implementation!!.instructions.first()
+                        .getReference<MethodReference>()?.name == "patch_preparePlaylistRow")
+                    assertTrue(shelf.methods.single { it.name == "patch_rebindPlaylistRow" }.implementation!!.instructions.any {
+                        it.getReference<MethodReference>()?.let { ref -> ref.definingClass == type && ref.name == "d" } == true
+                    })
+                    val prep = shelf.methods.single { it.name == "patch_preparePlaylistRow" }.implementation!!.instructions
+                    assertEquals(type == "Ljgj;", prep.any {
+                        it.getReference<MethodReference>()?.definingClass == "Likf;"
+                    })
+                }
+                val click = classDefBy("Ljgh;").methods.flatMap { it.implementation?.instructions?.toList().orEmpty() }
+                assertTrue(click.count { it.getReference<MethodReference>()?.let { target ->
+                    target.definingClass == "Lijh;" && target.name == "d"
+                } == true } >= 2)
                 val detail = classDefBy("Liiz;")
                 assertTrue(detail.interfaces.contains("Lapp/morphe/extension/music/patches/PlaylistMenuContext\$Page;"))
                 assertTrue(detail.methods.single { it.name == "onResume" }.implementation!!.instructions.first()
                     .getReference<MethodReference>()?.name == "attachPage")
+                val header = detail.methods.single { it.name == "q" && it.parameterTypes.size == 2 }
+                assertEquals(2, header.implementation!!.instructions.count {
+                    it.getReference<MethodReference>()?.name == "pageReady"
+                })
                 MusicMenuBottomSheetItemsFingerprint.clearMatch()
                 RenderedPlayerMenuFingerprint.clearMatch()
                 val menus = listOfNotNull(MusicMenuBottomSheetItemsFingerprint.match(),

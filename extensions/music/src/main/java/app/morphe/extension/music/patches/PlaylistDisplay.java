@@ -77,18 +77,30 @@ public final class PlaylistDisplay {
         if (rowBytes == null || menu == null || browseId == null || !browseId.startsWith("VL")) return null;
         var row = new ProtoMessage(rowBytes);
         if (!Arrays.equals(row.messagePath(SHELF_ITEM_MENU, MENU).serializedBytes(), menu)) return null;
-        var entry = PlaylistTagsProto.playlistRowEntry(row.messageField(SHELF_ITEM_TAP).serializedBytes(), browseId);
+        var entry = shelfEntry(row, menu, browseId);
         if (entry == null) return null;
         var marker = source(menu);
         String displayed = marker == null ? entry.video() : marker.displayed();
-        if (marker != null && !PlaylistTagsProto.sameMenuEntry(entry, marker.entry())) return null;
-        String header = app.morphe.extension.music.patches.components.SongMenuFilter.findLikeButtonVideoId(menu);
-        if (!displayed.equals(header)) return null;
-        entry = PlaylistTagsProto.withMenuOccurrence(entry, menu);
         String title = originalTitle(menu);
         if (title.isEmpty()) title = textRuns(row.messageField(SHELF_ITEM_TITLE));
         byte[] scoped = scopedMenu(menu, entry, displayed);
         return entry.equals(playlistMenuEntry(scoped)) ? withOriginalTitle(scoped, title) : null;
+    }
+
+    static PlaylistTagsProto.Entry shelfEntry(ProtoMessage row, byte[] menu, String browseId) {
+        var tap = PlaylistTagsProto.playlistRowEntry(row.messageField(SHELF_ITEM_TAP).serializedBytes(), browseId);
+        if (tap == null) return null;
+        var marker = source(menu);
+        String displayed = marker == null ? tap.video() : marker.displayed();
+        String header = app.morphe.extension.music.patches.components.SongMenuFilter.findLikeButtonVideoId(menu);
+        if (!displayed.equals(header)) return null;
+        if (marker == null) return PlaylistTagsProto.withMenuOccurrence(tap, menu);
+        var original = marker.entry();
+        if (!original.playlist().equals(tap.playlist())
+                || !(displayed.equals(tap.video()) || original.video().equals(tap.video()))
+                || !original.occurrence().isEmpty() && !tap.occurrence().isEmpty()
+                    && !original.occurrence().equals(tap.occurrence())) return null;
+        return original;
     }
 
     static byte[] scopedMenu(byte[] menu, PlaylistTagsProto.Entry entry, String displayed) {

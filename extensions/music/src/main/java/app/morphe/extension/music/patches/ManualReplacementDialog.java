@@ -30,6 +30,7 @@ final class ManualReplacementDialog {
     private final PlaylistTagsProto.Entry source;
     private final long revision;
     private final CustomDialog dialog;
+    private final CharSequence confirmLabel;
     private final LinearLayout content;
     private final EditText input;
     private final ProgressBar progress;
@@ -100,6 +101,7 @@ final class ManualReplacementDialog {
             }
         }).keepOpenOnNeutralClick();
         dialog = builder.build();
+        confirmLabel = dialog.getOkButton().getText();
         dialog.getOkButton().setOnClickListener(view -> confirm());
         dialog.getDialog().setOnDismissListener(closed -> {
             content.animate().cancel();
@@ -139,12 +141,15 @@ final class ManualReplacementDialog {
     }
 
     private String error(String id) {
-        return ManualQueue.inputError(id, source.video(), PlaylistReplacement.mappings.get(source));
+        return ManualQueue.inputError(id, source.video());
     }
 
     private void validate() {
         String value = input.getText().toString();
-        String error = error(ManualQueue.id(value));
+        String id = ManualQueue.id(value);
+        String error = error(id);
+        dialog.getOkButton().setText(id != null && id.equals(PlaylistReplacement.mappings.get(source))
+                ? str("morphe_music_replace_song_resync") : confirmLabel);
         input.setError(value.isEmpty() || error == null ? null : str(error));
         dialog.getOkButton().setEnabled(!busy && !completed && error == null);
     }
@@ -154,6 +159,11 @@ final class ManualReplacementDialog {
         if (busy || completed) return;
         String target = ManualQueue.id(input.getText().toString());
         if (error(target) != null) { validate(); return; }
+        if (target.equals(PlaylistReplacement.mappings.activeTarget(source))) {
+            PlaylistShelfBinding.refresh(source, target);
+            finish(true);
+            return;
+        }
         Logger.printInfo(() -> "Manual replacement confirm: source=" + source.video() + " target=" + target);
         busy = true;
         input.setEnabled(false);
