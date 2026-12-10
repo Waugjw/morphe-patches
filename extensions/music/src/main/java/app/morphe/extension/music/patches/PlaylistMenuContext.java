@@ -56,13 +56,21 @@ public final class PlaylistMenuContext {
         return null;
     }
 
-    /** User menu events only. This also covers native menus that bypass the resolver. */
-    public static void diagnoseNativeMenu(Object menu, View sender, Object row) {
-        if (!PlaylistReplacement.enabled()) return;
-        Page page = sender == null ? null : pageOf(sender);
-        Logger.printInfo(() -> "Manual replacement native-open: sender=" + kind(sender)
-                + " row=" + kind(row) + " page=" + (page == null ? "absent" : page.patch_playlistBrowseId())
-                + " " + PlaylistDisplay.menuDiagnostic(PlaylistTagsPatch.serialize(menu)));
+    public static String detailBrowseId(String playlistId) {
+        return playlistId != null && PlaylistTagsProto.isPlaylistId(playlistId) ? "VL" + playlistId : null;
+    }
+
+    public static byte[] nativeShelfMenu(Object menu, View sender, Object row) {
+        if (!PlaylistReplacement.enabled() || sender == null) return null;
+        Page page = pageOf(sender);
+        String browseId = page == null ? null : page.patch_playlistBrowseId();
+        try {
+            byte[] scoped = browseId == null ? null : PlaylistDisplay.scopeShelfMenu(
+                    PlaylistTagsPatch.serialize(row), PlaylistTagsPatch.serialize(menu), browseId);
+            Logger.printInfo(() -> "Manual replacement native-open: row=" + kind(row)
+                    + " page=" + browseId + " scoped=" + (scoped != null));
+            return scoped;
+        } catch (IllegalArgumentException malformed) { return null; }
     }
 
     public static void diagnoseRenderedMenu() {

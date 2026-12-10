@@ -64,7 +64,7 @@ val manualSongReplacementPatch = patch(
     )
     compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
     execute {
-        hookPlaylistMenuContext()
+        hookPlaylistMenuContext(PlaylistShelfBind.instructionMatches.first().instruction.getReference<TypeReference>()!!.type)
         val preview = "Lapp/morphe/extension/music/patches/ReplacementPreview;"
         addSetMetadataWithSessionHook("$preview->metadata(Landroid/media/session/MediaSession;Landroid/media/MediaMetadata;)V")
         musicVideoTimeHook(preview, "onTime")

@@ -126,4 +126,14 @@ public final class PlaylistMenuContextTest {
         assertEquals(entry, PlaylistDisplay.playlistMenuEntry(identified));
         assertNull(PlaylistDisplay.playlistMenuEntry(PlaylistDisplay.unscopedMenu(identified)));
     }
+    @Test public void nativeOverflowRequiresLivePlaylistAndSameRowMenu() throws Exception {
+        byte[] clicked = menu(A);
+        byte[] row = concat(field(5, watch(A, "")), field(9, field(66_439_850, clicked)));
+        assertEquals(A, PlaylistDisplay.playlistMenuEntry(PlaylistDisplay.scopeShelfMenu(row, clicked, "VLPLreadonly")).video());
+        assertNull(PlaylistDisplay.scopeShelfMenu(row, clicked, null));
+        assertNull(PlaylistDisplay.scopeShelfMenu(row, clicked, "FEhome"));
+        assertNull(PlaylistDisplay.scopeShelfMenu(row, menu(B), "VLPLreadonly"));
+        byte[] wrongPage = concat(field(5, watch(A, "PLother")), field(9, field(66_439_850, clicked)));
+        assertNull(PlaylistDisplay.scopeShelfMenu(wrongPage, clicked, "VLPLreadonly"));
+    }
 }

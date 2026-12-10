@@ -54,10 +54,66 @@ private object NativePlaylistMenuOpen : Fingerprint(
     filters = listOf(methodCall(name = "f", returnType = "Z"))
 )
 
-/** Exact command sender -> native list item -> live BrowseFragment, without last-menu/page IDs. */
-internal fun hookPlaylistMenuContext() {
-    NativePlaylistMenuOpen.method.addInstructions(0,
-        "invoke-static { p1, p2, p3 }, $CONTEXT->diagnoseNativeMenu(Ljava/lang/Object;Landroid/view/View;Ljava/lang/Object;)V")
+private object PlaylistDetailFragment : Fingerprint(
+    name = "<clinit>", strings = listOf("com/google/android/apps/youtube/music/playlist/PlaylistDetailPageFragment")
+)
+private object PlaylistDetailId : Fingerprint(
+    name = "handleVideoRemovedFromPlaylistEvent", returnType = "V",
+    custom = { _, clazz -> clazz.type == PlaylistDetailFragment.originalClassDef.type },
+    filters = listOf(fieldAccess(opcode = Opcode.IGET_OBJECT, type = "Ljava/lang/String;"))
+)
+
+internal fun hookPlaylistMenuContext(shelfType: String) {
+    PlaylistDetailId.let { fp ->
+        val clazz = fp.classDef
+        val id = fp.instructionMatches.first().fieldReference
+        check(id.definingClass == clazz.type)
+        clazz.addPatchInterface(PAGE, "patch_playlistPageRoot", """
+            invoke-virtual { p0 }, ${clazz.superclass}->getView()Landroid/view/View;
+            move-result-object v0
+            return-object v0
+        """)
+        clazz.addPatchInterface(PAGE, "patch_playlistBrowseId", """
+            iget-object v0, p0, $id
+            invoke-static { v0 }, $CONTEXT->detailBrowseId(Ljava/lang/String;)Ljava/lang/String;
+            move-result-object v0
+            return-object v0
+        """)
+        clazz.methods.single { it.name == "onResume" }.addInstructions(0,
+            "invoke-static/range { p0 .. p0 }, $CONTEXT->attachPage($PAGE)V")
+        clazz.methods.single { it.name == "onDestroyView" }.addInstructions(0,
+            "invoke-static/range { p0 .. p0 }, $CONTEXT->detachPage($PAGE)V")
+    }
+    NativePlaylistMenuOpen.let { fp ->
+        val menu = fp.method.parameterTypes.first().toString()
+        val helper = fp.classDef.addMethod(name = "patch_nativePlaylistMenu",
+            parameters = listOf(menu, "Landroid/view/View;", "Ljava/lang/Object;"), returnType = menu,
+            accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.STATIC), smali = """
+                instance-of v0, p2, $shelfType
+                if-eqz v0, :original
+                invoke-static { p0, p1, p2 }, $CONTEXT->nativeShelfMenu(Ljava/lang/Object;Landroid/view/View;Ljava/lang/Object;)[B
+                move-result-object v0
+                if-eqz v0, :original
+                sget-object v1, ${protoDefaultInstance(menu)}
+                invoke-static {}, $GET_GENERATED_REGISTRY
+                move-result-object v2
+                :parse
+                invoke-static { v1, v0, v2 }, ${parseByteArrayWithRegistryMethodRef.get()!!}
+                move-result-object v0
+                check-cast v0, $menu
+                :end
+                return-object v0
+                :invalid
+                move-exception v0
+                :original
+                return-object p0
+                .catch Ljava/lang/Exception; {:parse .. :end} :invalid
+            """)
+        fp.method.addInstructions(0, """
+            invoke-static/range { p1 .. p3 }, $helper
+            move-result-object p1
+        """)
+    }
     PlaylistBrowsePage.let { fp ->
         val field = fp.instructionMatches.single().fieldReference
         val id = BrowseModelIdentity.originalClassDef.methods.single {

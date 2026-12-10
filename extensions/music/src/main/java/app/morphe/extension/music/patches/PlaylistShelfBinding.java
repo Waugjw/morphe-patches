@@ -32,7 +32,8 @@ public final class PlaylistShelfBinding {
             var selection = PlaylistReplacement.mappings.selection(entry);
             if (selection != null) {
                 var track = selection.track();
-                result = path(result, m -> PlaylistDisplay.replacementMenu(m, entry, selection), SHELF_ITEM_MENU, MENU);
+                result = path(result, m -> PlaylistDisplay.withOriginalTitle(PlaylistDisplay.replacementMenu(m, entry, selection),
+                        textRuns(row.messageField(SHELF_ITEM_TITLE))), SHELF_ITEM_MENU, MENU);
                 result = path(result, old -> text(track.title()), SHELF_ITEM_TITLE);
                 result = path(result, old -> text(track.subtitle()), SHELF_ITEM_SUBTITLE);
                 result = path(result, old -> track.artwork().getBytes(java.nio.charset.StandardCharsets.UTF_8),

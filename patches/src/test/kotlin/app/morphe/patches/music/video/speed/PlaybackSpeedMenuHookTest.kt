@@ -47,8 +47,12 @@ class PlaybackSpeedMenuHookTest {
                 })
                 assertTrue(classDefBy("Lizz;").methods.single { it.name == "k" }
                     .implementation!!.instructions.any {
-                        it.getReference<MethodReference>()?.name == "diagnoseNativeMenu"
+                        it.getReference<MethodReference>()?.name == "patch_nativePlaylistMenu"
                     }, "Direct native overflow must report its actual sender and row")
+                val detail = classDefBy("Liiz;")
+                assertTrue(detail.interfaces.contains("Lapp/morphe/extension/music/patches/PlaylistMenuContext\$Page;"))
+                assertTrue(detail.methods.single { it.name == "onResume" }.implementation!!.instructions.first()
+                    .getReference<MethodReference>()?.name == "attachPage")
                 MusicMenuBottomSheetItemsFingerprint.clearMatch()
                 RenderedPlayerMenuFingerprint.clearMatch()
                 val menus = listOfNotNull(MusicMenuBottomSheetItemsFingerprint.match(),

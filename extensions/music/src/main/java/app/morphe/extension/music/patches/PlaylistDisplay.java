@@ -73,6 +73,24 @@ public final class PlaylistDisplay {
 
     private static final int PLAYLIST_ROW_SCOPE = 500_000_014;
 
+    static byte[] scopeShelfMenu(byte[] rowBytes, byte[] menu, String browseId) {
+        if (rowBytes == null || menu == null || browseId == null || !browseId.startsWith("VL")) return null;
+        var row = new ProtoMessage(rowBytes);
+        if (!Arrays.equals(row.messagePath(SHELF_ITEM_MENU, MENU).serializedBytes(), menu)) return null;
+        var entry = PlaylistTagsProto.playlistRowEntry(row.messageField(SHELF_ITEM_TAP).serializedBytes(), browseId);
+        if (entry == null) return null;
+        var marker = source(menu);
+        String displayed = marker == null ? entry.video() : marker.displayed();
+        if (marker != null && !PlaylistTagsProto.sameMenuEntry(entry, marker.entry())) return null;
+        String header = app.morphe.extension.music.patches.components.SongMenuFilter.findLikeButtonVideoId(menu);
+        if (!displayed.equals(header)) return null;
+        entry = PlaylistTagsProto.withMenuOccurrence(entry, menu);
+        String title = originalTitle(menu);
+        if (title.isEmpty()) title = textRuns(row.messageField(SHELF_ITEM_TITLE));
+        byte[] scoped = scopedMenu(menu, entry, displayed);
+        return entry.equals(playlistMenuEntry(scoped)) ? withOriginalTitle(scoped, title) : null;
+    }
+
     static byte[] scopedMenu(byte[] menu, PlaylistTagsProto.Entry entry, String displayed) {
         byte[] marked = markMenu(menu, entry, displayed);
         var actual = source(marked);
