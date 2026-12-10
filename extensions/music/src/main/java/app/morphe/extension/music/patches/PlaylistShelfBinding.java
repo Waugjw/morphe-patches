@@ -21,7 +21,6 @@ public final class PlaylistShelfBinding implements View.OnAttachStateChangeListe
     private final Holder holder;
     private final Object context, original;
     private PlaylistTagsProto.Entry entry;
-    private boolean painted;
 
     private PlaylistShelfBinding(Holder holder, Object context, Object original) {
         this.holder = holder;
@@ -49,19 +48,14 @@ public final class PlaylistShelfBinding implements View.OnAttachStateChangeListe
             var selection = PlaylistReplacement.mappings.selection(binding.entry);
             if (selection == null) return null;
             byte[] rendered = render(bytes, binding.entry, selection);
-            binding.painted = rendered != null;
             return rendered;
         } catch (IllegalArgumentException malformed) { return null; }
     }
 
     static byte[] render(byte[] bytes, PlaylistTagsProto.Entry entry, PlaylistMappings.Selection selection) {
         var row = new ProtoMessage(bytes);
-        byte[] tap = row.messageField(SHELF_ITEM_TAP).serializedBytes();
-        byte[] watch = PlaylistDisplay.replacementWatch(tap, entry, selection);
-        if (watch == tap) return null;
         String title = textRuns(row.messageField(SHELF_ITEM_TITLE));
-        byte[] result = path(bytes, ignored -> watch, SHELF_ITEM_TAP);
-        result = path(result, command -> PlaylistDisplay.replacementWatch(command, entry, selection), 10);
+        byte[] result = bytes;
         result = path(result, m -> PlaylistDisplay.withOriginalTitle(PlaylistDisplay.replacementMenu(m, entry, selection), title),
                 SHELF_ITEM_MENU, MENU);
         var track = selection.track();
@@ -88,7 +82,7 @@ public final class PlaylistShelfBinding implements View.OnAttachStateChangeListe
     private void rebind() { holder.patch_rebindPlaylistRow(context, original); }
 
     @Override public void onViewAttachedToWindow(View root) {
-        if (painted || PlaylistReplacement.enabled() && !PlaylistReplacement.mappings.isEmpty()) {
+        if (entry == null && PlaylistReplacement.enabled() && !PlaylistReplacement.mappings.isEmpty()) {
             root.post(() -> {
                 var current = bound.get(root);
                 if (root.isAttachedToWindow() && current != null && current.get() == this) rebind();

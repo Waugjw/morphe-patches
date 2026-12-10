@@ -94,6 +94,8 @@ class PlaybackSpeedMenuHookTest {
                 assertTrue(click.count { it.getReference<MethodReference>()?.let { target ->
                     target.definingClass == "Lijh;" && target.name == "d"
                 } == true } >= 2)
+                assertTrue(classDefBy("Lwij;").methods.none { it.name == "patch_prepareManualReplacementResponse" },
+                    "Manual replacement must let native WatchNext load the original playlist")
                 val detail = classDefBy("Liiz;")
                 assertTrue(detail.interfaces.contains("Lapp/morphe/extension/music/patches/PlaylistMenuContext\$Page;"))
                 assertTrue(detail.methods.single { it.name == "onResume" }.implementation!!.instructions.first()

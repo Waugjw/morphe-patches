@@ -429,6 +429,11 @@ public final class AutoSongVersionPatch {
      *
      * @return If the queue still looks right and the next one can be replaced.
      */
+    static String replaceTrack(QueueAccess access, Object selected, String target,
+                               java.util.function.BooleanSupplier valid) throws Exception {
+        return ManualSongReplacement.replaceUpcoming(access, selected, target, valid);
+    }
+
     private static boolean replaceTrack(QueueAccess access, Executor executor, String currentId,
                                         int index, int offset, String videoId, String songId) throws Exception {
         final int songInserted = index + 1;

@@ -24,7 +24,6 @@ import app.morphe.patches.shared.misc.fix.proto.parseByteArrayMethodRef
 import app.morphe.patches.shared.misc.fix.proto.protoDefaultInstance
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import app.morphe.patches.music.video.speed.RenderedPlayerMenuFingerprint
-import app.morphe.patches.music.misc.album.WatchNextResponseModelConstructorFingerprint
 import app.morphe.patcher.patch.patch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
@@ -79,40 +78,6 @@ val manualSongReplacementPatch = patch(
             NonInteractivePreference("morphe_music_clear_replacements", titleKey = null, summaryKey = null,
                 tag = "app.morphe.extension.music.patches.ClearPlaylistMappingsPreference", selectable = true),
         )
-        // Reuse the watch-next model constructor already fingerprinted by Play album songs.
-        WatchNextResponseModelConstructorFingerprint.let { fp ->
-            val model = fp.method
-            val response = model.parameterTypes.single().toString()
-            val prepare = fp.classDef.addMethod(
-                name = "patch_prepareManualReplacementResponse",
-                accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.STATIC),
-                parameters = listOf(response),
-                returnType = response,
-                smali = """
-                    invoke-static { p0 }, Lapp/morphe/extension/music/patches/NativePlaylistReplacement;->rewrite(Ljava/lang/Object;)[B
-                    move-result-object v0
-                    if-eqz v0, :original
-                    sget-object v1, ${protoDefaultInstance(response)}
-                    invoke-static { }, $GET_GENERATED_REGISTRY
-                    move-result-object v2
-                    :parse
-                    invoke-static { v1, v0, v2 }, ${parseByteArrayWithRegistryMethodRef.get()!!}
-                    move-result-object v0
-                    check-cast v0, $response
-                    :parsed
-                    return-object v0
-                    :invalid
-                    move-exception v0
-                    :original
-                    return-object p0
-                    .catch Ljava/lang/Exception; {:parse .. :parsed} :invalid
-                """
-            )
-            model.addInstructions(0, """
-                invoke-static/range { p1 .. p1 }, $prepare
-                move-result-object p1
-            """)
-        }
         // Keep native row identity available to the existing local-queue fallback.
         val implementations = QueueItemImplementationFingerprint.matchAll()
             .map { it.originalClassDef }.distinctBy { it.type }

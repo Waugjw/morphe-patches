@@ -44,6 +44,19 @@ public final class ManualReplacementTest {
         }
     }
 
+    @Test public void existingTargetAndDuplicateSourcesKeepTheirOwnSlots() throws Exception {
+        Queue queue = new Queue();
+        queue.rows.add(new String(B));
+        EnableAudioVideoSwitchPatch.capture(queue);
+        Object originalTarget = queue.rows.get(3), untouchedSource = queue.rows.get(1);
+        assertEquals("Song replaced", queue.replace(queue.rows.get(2), B));
+        assertEquals(List.of(C, A, B, B), queue.rows);
+        assertSame(untouchedSource, queue.rows.get(1));
+        assertSame(originalTarget, queue.rows.get(3));
+        assertEquals(A, ManualSongReplacement.original(queue, queue.rows.get(2)));
+        assertNull(ManualSongReplacement.original(queue, originalTarget));
+    }
+
     @Test public void staleMappingCannotCommit() throws Exception {
         Queue queue = new Queue();
         EnableAudioVideoSwitchPatch.capture(queue);

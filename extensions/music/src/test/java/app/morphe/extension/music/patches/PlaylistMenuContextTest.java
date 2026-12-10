@@ -83,9 +83,8 @@ public final class PlaylistMenuContextTest {
         assertEquals("New title", result.stringField(2));
         assertEquals("New artist • 1:15", result.stringField(3));
         assertEquals(track.artwork(), result.messagePath(1, 1, 1).stringField(1));
-        assertEquals(B, result.messagePath(4, 48_687_757).stringField(1));
-        assertEquals("PLreadonly", result.messagePath(4, 48_687_757).stringField(2));
-        assertTrue(NativePlaylistReplacement.isLocalQueueWatch(result.messagePath(4, 48_687_757).serializedBytes()));
+        assertEquals(A, result.messagePath(4, 48_687_757).stringField(1));
+        assertEquals("", result.messagePath(4, 48_687_757).stringField(2));
         assertEquals(7, result.varintField(100));
         assertEquals("Original title", new ProtoMessage(original).stringField(2));
         byte[] nativeMenu = result.messagePath(5, 169_495_254, 98_150_882, 1, 66_439_850).serializedBytes();
@@ -181,8 +180,8 @@ public final class PlaylistMenuContextTest {
             assertEquals("Artist • 3:36", painted.messagePath(4, 1).stringField(1));
             assertArrayEquals(thumbnails, painted.messagePath(1, 164_480_666, 1).serializedBytes());
             for (int action : new int[]{5, 10}) {
-                assertEquals(B, painted.messagePath(action, 48_687_757).stringField(1));
-                assertEquals(playlist, painted.messagePath(action, 48_687_757).stringField(2));
+                assertEquals(A, painted.messagePath(action, 48_687_757).stringField(1));
+                assertEquals("", painted.messagePath(action, 48_687_757).stringField(2));
             }
             byte[] paintedMenu = painted.messagePath(9, 66_439_850).serializedBytes();
             byte[] opened = PlaylistDisplay.scopeShelfMenu(painted.serializedBytes(), paintedMenu, page);

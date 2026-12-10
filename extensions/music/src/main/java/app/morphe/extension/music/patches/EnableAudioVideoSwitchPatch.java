@@ -844,18 +844,27 @@ public final class EnableAudioVideoSwitchPatch {
             String currentId,
             String targetId
     ) {
-        return switchInQueue(context, access, currentId, targetId, () -> true, () -> {});
+        return switchInQueue(context, access, currentId, targetId, () -> true, () -> {}, false);
+    }
+
+    static boolean switchManualInQueue(Context context, QueueAccess access, String currentId, String targetId) {
+        return switchInQueue(context, access, currentId, targetId, () -> true, () -> {}, true);
     }
 
     private static boolean switchInQueue(Context context, @Nullable QueueAccess access, String currentId,
                                          String targetId, Condition current, Runnable prepare) {
+        return switchInQueue(context, access, currentId, targetId, current, prepare, false);
+    }
+
+    private static boolean switchInQueue(Context context, QueueAccess access, String currentId,
+                                         String targetId, Condition current, Runnable prepare, boolean allowDuplicate) {
         synchronized (AutoSongVersionPatch.queueEditLock) {
-            return switchLocked(context, access, currentId, targetId, current, prepare);
+            return switchLocked(context, access, currentId, targetId, current, prepare, allowDuplicate);
         }
     }
 
     private static boolean switchLocked(Context context, QueueAccess access, String currentId,
-                                        String targetId, Condition current, Runnable prepare) {
+                                        String targetId, Condition current, Runnable prepare, boolean allowDuplicate) {
         if (access == null || !access.patch_atvLocal()) return false;
         Executor executor = access.patch_atvExecutor();
         if (executor == null) return false;
@@ -871,7 +880,7 @@ public final class EnableAudioVideoSwitchPatch {
                 if (!current.ok() || capturedQueue() != access || items == null || index < 0 || index >= items.length
                         || !currentId.equals(access.patch_atvVideoId(items[index]))) return;
                 for (Object item : items) {
-                    if (item != null && targetId.equals(access.patch_atvVideoId(item))) return;
+                    if (!allowDuplicate && item != null && targetId.equals(access.patch_atvVideoId(item))) return;
                 }
                 before[0] = items.clone();
                 slot[0] = index;
@@ -879,7 +888,8 @@ public final class EnableAudioVideoSwitchPatch {
             });
             int index = slot[0];
             if (index < 0 || !await(() -> capturedQueue() != access
-                    || targetId.equals(videoAt(access, index + 1)), 2_000)) return false;
+                    || targetId.equals(videoAt(access, index + 1)) && (!allowDuplicate
+                        || onlyInserted(before[0], access.patch_atvItems(), index, queueItem(access, index + 1))), 2_000)) return false;
             runOnQueueExecutor(executor, () -> {
                 Object inserted = queueItem(access, index + 1);
                 if (!current.ok() || capturedQueue() != access || access.patch_atvCurrentIndex() != index

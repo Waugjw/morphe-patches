@@ -137,10 +137,9 @@ public final class PlaylistTrackTapPatch {
             }
 
             byte[] watchBytes = command.patch_serializeWatchEndpoint(watchEndpoint);
-            if (PlaylistReplacement.enabled() && NativePlaylistReplacement.isLocalQueueWatch(watchBytes)) return command;
             WatchEndpointFields fields = parseWatchEndpoint(watchBytes);
-            if (PlaylistReplacement.enabled() && (fields.playlistSetVideoId.isEmpty() || fields.params.isEmpty())) {
-                PlaylistReplacement.begin(action == TapAction.DEFAULT || !isPlaylistTrackTap(fields) ? fields.playlistId : "");
+            if (PlaylistReplacement.enabled() && isPlaylistTrackTap(fields)) {
+                PlaylistReplacement.begin(action == TapAction.DEFAULT || !isPlaylistTrackTap(fields) ? fields.playlistId : "", fields.playlistSetVideoId, fields.videoId);
             }
             if (action == TapAction.DEFAULT) return command;
             if (!isPlaylistTrackTap(fields)) return command;
@@ -154,7 +153,7 @@ public final class PlaylistTrackTapPatch {
             if (action == TapAction.PLAY_SINGLE_TRACK) {
                 if (choice != null) {
                     return command.patch_createReplacementTrackCommand(
-                            NativePlaylistReplacement.watchAt(choice.renderer(), watchBytes, false));
+                            NativePlaylistReplacement.watchAt(choice.renderer()));
                 }
                 Logger.printDebug(() -> "Playing only video: " + fields.videoId + " of playlist: " + fields.playlistId);
                 return command.patch_createSingleTrackCommand(watchEndpoint);

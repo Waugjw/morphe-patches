@@ -195,22 +195,9 @@ public final class PlaylistDisplay {
         var previous = source(originalMenu.serializedBytes());
         if (previous != null && !PlaylistTagsProto.sameMenuEntry(previous.entry(), entry)) return row;
         var origin = PlaylistTagsProto.withMenuOccurrence(entry, originalMenu.serializedBytes());
-        byte[] result = path(render(row, selection.track()),
-                command -> replacementWatch(command, origin, selection), RESULT_TAP);
+        byte[] result = render(row, selection.track());
         return path(result, menu -> replacementMenu(menu, origin, selection),
                 RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
-    }
-
-    static byte[] replacementWatch(byte[] command, PlaylistTagsProto.Entry entry, PlaylistMappings.Selection selection) {
-        for (int[] path : new int[][]{{WATCH}, {INNERTUBE_COMMAND, WATCH}}) {
-            command = path(command, watch -> {
-                if (!entry.video().equals(new ProtoMessage(watch).stringField(1))) return watch;
-                byte[] located = NativePlaylistReplacement.appendBytes(
-                        NativePlaylistReplacement.without(watch, 2), 2, utf8(entry.playlist()));
-                return NativePlaylistReplacement.watchAt(selection.renderer(), located, true);
-            }, path);
-        }
-        return command;
     }
 
     static byte[] render(byte[] row, Track t) {

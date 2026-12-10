@@ -21,12 +21,15 @@ public final class PlaylistReplacement {
     private static final class Session {
         final String playlist;
         volatile boolean applied;
+        final String tappedOccurrence, tappedVideo;
+        volatile boolean switchTapped;
         final Map<Object, String> attempted = new IdentityHashMap<>();
         volatile long attemptVersion = -1;
-        Session(String playlist) {
+        Session(String playlist, String occurrence, String video) {
             this.playlist = playlist;
-            // Native WatchNext may already contain B before the fallback scanner sees it.
-            applied = !mappings.isEmpty();
+            tappedOccurrence = occurrence;
+            tappedVideo = video;
+            switchTapped = !occurrence.isEmpty() && mappings.get(video) != null;
         }
     }
 
@@ -45,8 +48,11 @@ public final class PlaylistReplacement {
     private static boolean listening;
 
     static synchronized void begin(String playlist) {
+        begin(playlist, "", "");
+    }
+    static synchronized void begin(String playlist, String occurrence, String video) {
         listenForToggle();
-        session = enabled() && PlaylistTagsProto.isPlaylistId(playlist) ? new Session(playlist) : null;
+        session = enabled() && PlaylistTagsProto.isPlaylistId(playlist) ? new Session(playlist, occurrence, video) : null;
     }
     static boolean active(Object token) {
         Session selected = session;
@@ -144,14 +150,14 @@ public final class PlaylistReplacement {
         ManualReplacementDialog.show(context, action.entry(), action.originalTitle());
     }
 
-    /** A native replacement is protected even before the fallback session sees it. */
+    /** Prevent automatic version selection from changing a manual queue choice. */
     static boolean mapped(EnableAudioVideoSwitchPatch.QueueAccess queue, int index) {
         if (ReplacementPreview.verifying()) return true;
         if (!enabled() || !queue.patch_atvLocal()) return false;
         Object[] rows = queue.patch_atvItems();
         if (rows == null || index < 0 || index >= rows.length || !(rows[index] instanceof Row row)) return false;
         byte[] payload = PlaylistTagsPatch.serialize(row.patch_playlistPayload());
-        var original = NativePlaylistReplacement.sourceOf(payload);
+        var original = ManualSongReplacement.replacedEntry(queue, rows[index]);
         if (original != null) return true;
         Session selected = session;
         if (!active(selected) || mappings.isEmpty()) return false;
@@ -187,7 +193,7 @@ public final class PlaylistReplacement {
         Object[] rows = queue.patch_atvItems();
         int current = queue.patch_atvCurrentIndex();
         if (rows == null || current < 0 || current >= rows.length) return;
-        // Native rendering handles the full loaded panel. Only repair the playing and next few rows.
+        // The shared native queue event handles only the current tap and next few rows.
         long version = mappings.version;
         if (selected.attemptVersion != version) {
             selected.attempted.clear();
@@ -198,9 +204,12 @@ public final class PlaylistReplacement {
             var previous = ManualSongReplacement.replacedEntry(queue, row);
             byte[] payload = row instanceof Row nativeRow
                     ? PlaylistTagsPatch.serialize(nativeRow.patch_playlistPayload()) : null;
-            if (previous == null) previous = NativePlaylistReplacement.sourceOf(payload);
             final var key = previous != null ? previous : PlaylistTagsProto.entry(payload);
             if (key == null || !selected.playlist.equals(key.playlist()) || !enabled() && previous == null) continue;
+            // Saving a mapping never interrupts the item already playing. Only a fresh row tap
+            // may switch its exact occurrence after the native playlist has loaded.
+            if (i == current && !(selected.switchTapped && selected.tappedOccurrence.equals(key.occurrence())
+                    && selected.tappedVideo.equals(key.video()))) continue;
             String currentId = queue.patch_atvVideoId(row);
             if (previous == null && !key.video().equals(currentId)) continue;
             if (previous != null) selected.applied = true;
@@ -211,11 +220,15 @@ public final class PlaylistReplacement {
             if (selected.attempted.size() >= 32) selected.attempted.remove(selected.attempted.keySet().iterator().next());
             selected.attempted.put(row, id);
             try {
+                if (i == current) selected.switchTapped = false;
                 selected.applied = true;
                 String result = ManualSongReplacement.replace(Utils.getContext(), queue, row, id,
                         () -> active(selected) && java.util.Objects.equals(choice, enabled() ? mappings.activeTarget(key) : null));
                 // Re-read after a mutation instead of operating on a stale queue snapshot.
-                if ("Song replaced".equals(result)) changed.set(true);
+                if ("Song replaced".equals(result)) {
+                    if (i == current) selected.switchTapped = false;
+                    changed.set(true);
+                }
                 return;
             } catch (Exception ignored) { /* Keep the source when validation fails. */ }
         }

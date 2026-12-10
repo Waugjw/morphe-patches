@@ -93,12 +93,38 @@ final class ManualSongReplacement {
             int current = queue.patch_atvCurrentIndex();
             int position = ManualQueue.index(before, selected);
             if (current < 0 || position < current) return "Queue selection changed";
+            if (position == current) {
+                if (context == null || !sourceId.equals(VideoInformation.getVideoId())) return "Queue selection changed";
+                if (!switchManualInQueue(context, queue, sourceId, target)) return "Native switch could not be confirmed";
+                Object[] after = queue.patch_atvItems();
+                if (!onlyReplaced(before, after, current) || !target.equals(queue.patch_atvVideoId(after[current])))
+                    return "Queue selection changed";
+                if (lane.get() != owner) { originals.clear(); lane = new WeakReference<>(owner); }
+                var entry = selected instanceof PlaylistReplacement.Row row
+                        ? PlaylistTagsProto.entry(PlaylistTagsPatch.serialize(row.patch_playlistPayload())) : null;
+                originals.add(new Choice(new WeakReference<>(after[current]), sourceId, entry));
+                return "Song replaced";
+            }
+            return AutoSongVersionPatch.replaceTrack(queue, selected, target, stillSelected);
+        }
+    }
+
+    static String replaceUpcoming(QueueAccess queue, Object selected, String target,
+                                  BooleanSupplier stillSelected) throws Exception {
+        synchronized (AutoSongVersionPatch.queueEditLock) {
+            Executor executor = queue.patch_atvExecutor();
+            Object owner = queue.patch_atvPrimaryLane();
+            Object[] before = queue.patch_atvItems();
+            int current = queue.patch_atvCurrentIndex();
+            int position = ManualQueue.index(before, selected);
+            String sourceId = queue.patch_atvVideoId(selected);
+            if (executor == null || current < 0 || position <= current || !sameQueue(queue, owner))
+                return "Queue selection changed";
             int next = current + 1;
             byte[] command = QueueCommand.encode(target, true);
             boolean sent = read(executor, () -> {
                 if (!stillSelected.getAsBoolean() || !sameQueue(queue, owner) || current != queue.patch_atvCurrentIndex()
-                        || !sameRows(before, queue.patch_atvItems())
-                        || position == current && !sourceId.equals(VideoInformation.getVideoId())) return false;
+                        || !sameRows(before, queue.patch_atvItems())) return false;
                 queue.patch_atvEnqueue(command);
                 return true;
             });
@@ -128,36 +154,17 @@ final class ManualSongReplacement {
                     Object[] rows = queue.patch_atvItems();
                     if (!stillSelected.getAsBoolean() || !sameQueue(queue, owner) || queue.patch_atvCurrentIndex() != current
                             || !ManualQueue.inserted(before, rows, next) || rows[next] != inserted) return false;
-                    if (position == current) {
-                        // The player can accept B before the queue publishes its new selection.
-                        if (context == null || !sourceId.equals(VideoInformation.getVideoId())) return false;
-                        if (Settings.CROSSFADE_ENABLED.isAvailable() && CrossfadePatch.isCrossfadeActive()) {
-                            CrossfadePatch.skipNextWithoutCrossfade();
-                        }
-                        dispatchMediaKeyEvent(context);
-                    } else if (next != position) {
-                        queue.patch_atvMove(next, position);
-                    }
+                    if (next != position) queue.patch_atvMove(next, position);
                     return true;
                 });
                 if (!prepared) return "Queue selection changed";
-                if (position == current) {
-                    long[] lastTime = {-1};
-                    if (!await(() -> {
-                        if (queue.patch_atvCurrentIndex() != next || !target.equals(VideoInformation.getVideoId())) return false;
-                        long time = VideoInformation.getVideoTime();
-                        boolean advanced = lastTime[0] >= 0 && time > lastTime[0];
-                        lastTime[0] = time;
-                        return advanced;
-                    }, 5000)) return "Playback was not confirmed";
-                }
-                int insertedAt = position == current ? next : position;
+                int insertedAt = position;
                 if (!await(() -> ManualQueue.index(queue.patch_atvItems(), inserted) == insertedAt, 1500))
                     return "Queue move was not confirmed";
                 committed = read(executor, () -> {
                     Object[] rows = queue.patch_atvItems();
                     if (!stillSelected.getAsBoolean() || !sameQueue(queue, owner) || !ManualQueue.inserted(before, rows, insertedAt)
-                            || rows[insertedAt] != inserted || queue.patch_atvCurrentIndex() != (position == current ? next : current))
+                            || rows[insertedAt] != inserted || queue.patch_atvCurrentIndex() != current)
                         return false;
                     queue.patch_atvRemove(selected);
                     return true;
@@ -171,8 +178,7 @@ final class ManualSongReplacement {
                 var entry = replacedEntry(queue, selected);
                 if (entry == null && selected instanceof PlaylistReplacement.Row r) {
                     byte[] payload = PlaylistTagsPatch.serialize(r.patch_playlistPayload());
-                    entry = NativePlaylistReplacement.sourceOf(payload);
-                    if (entry == null) entry = PlaylistTagsProto.entry(payload);
+                    entry = PlaylistTagsProto.entry(payload);
                 }
                 originals.removeIf(choice -> choice.row.get() == null || choice.row.get() == selected);
                 String originalId = entry != null ? entry.video() : first == null ? sourceId : first;

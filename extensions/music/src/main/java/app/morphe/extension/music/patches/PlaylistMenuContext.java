@@ -180,15 +180,6 @@ public final class PlaylistMenuContext {
                 return PlaylistDisplay.path(bytes, ignored -> scoped, path);
             }
             if (menuCommand) Logger.printInfo(() -> "Manual replacement row: result=missing-menu-payload");
-            // A normal row tap uses the same native source, even when its current paint is B.
-            if (choice != null) {
-                byte[] watch = new ProtoMessage(bytes).messageField(48_687_757).serializedBytes();
-                if (entry.video().equals(new ProtoMessage(watch).stringField(1))) {
-                    bind(row, page, listOf(sender));
-                    Utils.runOnMainThread(() -> refresh(entry));
-                    return PlaylistDisplay.replacementWatch(bytes, entry, choice);
-                }
-            }
         } catch (RuntimeException malformed) {
             Logger.printInfo(() -> "Manual replacement row: result=invalid-context error="
                     + malformed.getClass().getSimpleName() + " message=" + malformed.getMessage());
