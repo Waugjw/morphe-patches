@@ -186,7 +186,24 @@ public final class ReplacementPlaybackRegressionTest {
         assertEquals(0, queue.index); assertEquals(2, queue.rows.size());
     }
 
+    @Test public void metadataLookupMustNotDisableAutoVersionForUnmappedTracks() throws Exception {
+        Class<?> request = Arrays.stream(ReplacementPreview.class.getDeclaredClasses())
+                .filter(c -> c.getSimpleName().equals("Request")).findFirst().orElseThrow();
+        var ctor = request.getDeclaredConstructors()[0]; ctor.setAccessible(true);
+        var pending = field(ReplacementPreview.class, "pending");
+        Object previous = pending.get(null);
+        try {
+            pending.set(null, ctor.newInstance(PlaylistReplacement.editRevision.get(), new java.lang.ref.WeakReference<>(null)));
+            assertTrue(ReplacementPreview.verifying());
+            assertFalse(PlaylistReplacement.mapped(queue, 0));
+            autoVersionWithoutMappingChangesBothPlayerAndNativeSelectedRow();
+            autoUpcomingNativeReplacementIsWhatNextActuallyPlays();
+        } finally { pending.set(null, previous); }
+    }
+
     @Test public void autoUpcomingNativeReplacementIsWhatNextActuallyPlays() throws Exception {
+        queue.index = 0; queue.playing = C;
+        field(VideoInformation.class, "videoId").set(null, C);
         queue.rows.set(0, new Row(C, "current")); queue.rows.set(1, new Row(A, "next"));
         Object current = queue.rows.get(0);
         assertEquals(true, call(AutoSongVersionPatch.class, "replaceTrack",

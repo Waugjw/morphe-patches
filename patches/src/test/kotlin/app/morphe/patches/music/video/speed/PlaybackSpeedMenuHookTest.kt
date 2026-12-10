@@ -70,17 +70,21 @@ class PlaybackSpeedMenuHookTest {
                 val show = opener.methods.single { it.name == "j" }.implementation!!.instructions.toList()
                 assertTrue(show.none { it.getReference<MethodReference>()?.name == "patch_manualReplacementItems" })
                 for (type in listOf("Ljgi;", "Ljgj;")) {
-                    val shelf = classDefBy(type)
-                    assertTrue(shelf.methods.single { it.name == "d" }.implementation!!.instructions.first()
-                        .getReference<MethodReference>()?.name == "patch_preparePlaylistRow")
-                    assertTrue(shelf.methods.single { it.name == "patch_rebindPlaylistRow" }.implementation!!.instructions.any {
-                        it.getReference<MethodReference>()?.let { ref -> ref.definingClass == type && ref.name == "d" } == true
-                    })
-                    val prep = shelf.methods.single { it.name == "patch_preparePlaylistRow" }.implementation!!.instructions
-                    assertEquals(type == "Ljgj;", prep.any {
-                        it.getReference<MethodReference>()?.definingClass == "Likf;"
-                    })
+                    assertTrue(classDefBy(type).methods.none { it.name == "patch_preparePlaylistRow" },
+                        "Shelf rendering must run on native batches, not on each holder bind")
                 }
+                val shelfOwner = classDefBy("Like;")
+                for (name in listOf("G", "hT")) {
+                    val body = shelfOwner.methods.single { it.name == name }.implementation!!.instructions.toList()
+                    val convert = body.indexOfFirst { it.getReference<MethodReference>()?.name == "w" }
+                    val batch = body.indexOfFirst { it.getReference<MethodReference>()?.name == "patch_prepareShelfBatch" }
+                    assertEquals(convert + 2, batch)
+                    assertEquals((body[convert + 1] as OneRegisterInstruction).registerA,
+                        (body[batch] as FiveRegisterInstruction).registerD)
+                }
+                assertTrue(shelfOwner.methods.single { it.name == "<init>" }.implementation!!.instructions.any {
+                    it.getReference<MethodReference>()?.name == "register"
+                }, "Native cached models must be refreshed without holder listeners")
                 val click = classDefBy("Ljgh;").methods.flatMap { it.implementation?.instructions?.toList().orEmpty() }
                 assertTrue(click.count { it.getReference<MethodReference>()?.let { target ->
                     target.definingClass == "Lijh;" && target.name == "d"
@@ -92,7 +96,7 @@ class PlaybackSpeedMenuHookTest {
                 assertTrue(detail.methods.single { it.name == "onResume" }.implementation!!.instructions.first()
                     .getReference<MethodReference>()?.name == "attachPage")
                 val header = detail.methods.single { it.name == "q" && it.parameterTypes.size == 2 }
-                assertEquals(2, header.implementation!!.instructions.count {
+                assertEquals(0, header.implementation!!.instructions.count {
                     it.getReference<MethodReference>()?.name == "pageReady"
                 })
                 MusicMenuBottomSheetItemsFingerprint.clearMatch()

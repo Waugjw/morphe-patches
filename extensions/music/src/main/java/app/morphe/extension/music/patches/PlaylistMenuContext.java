@@ -36,7 +36,6 @@ public final class PlaylistMenuContext {
         View root = page.patch_playlistPageRoot();
         if (root != null) {
             synchronized (pages) { pages.put(root, new WeakReference<>(page)); }
-            PlaylistShelfBinding.pageReady(page);
         }
     }
     public static void detachPage(Page page) {

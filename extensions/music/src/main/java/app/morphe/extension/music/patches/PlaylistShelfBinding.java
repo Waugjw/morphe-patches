@@ -1,8 +1,7 @@
 package app.morphe.extension.music.patches;
 
-import android.view.View;
-import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.WeakHashMap;
 import app.morphe.extension.shared.innertube.Menu.MenuText;
 import app.morphe.extension.shared.innertube.Menu.MenuTextRun;
@@ -11,45 +10,106 @@ import static app.morphe.extension.music.patches.PlaylistDisplay.path;
 import static app.morphe.extension.music.patches.NativePlaylistReplacement.appendBytes;
 import static app.morphe.extension.music.patches.NativePlaylistReplacement.without;
 
-/** Each native View owns its latest bind arguments, including the original wrapper if present. */
-public final class PlaylistShelfBinding implements View.OnAttachStateChangeListener {
-    public interface Holder {
-        View patch_playlistRowRoot();
-        void patch_rebindPlaylistRow(Object context, Object row);
+/** Transform native batches before adapter insertion. Native row lifetime owns the render cache. */
+public final class PlaylistShelfBinding {
+    public interface Item {
+        Object patch_shelfState();
+        void patch_shelfState(Object state);
+        Object patch_parseShelf(byte[] bytes);
     }
-    private static final WeakHashMap<View, WeakReference<PlaylistShelfBinding>> bound = new WeakHashMap<>();
-    private final Holder holder;
-    private final Object context, original;
-    private PlaylistTagsProto.Entry entry;
-
-    private PlaylistShelfBinding(Holder holder, Object context, Object original) {
-        this.holder = holder;
-        this.context = context;
-        this.original = original;
+    public interface Wrapper {
+        Object patch_shelfRow();
+        Object patch_wrapShelf(Object row);
     }
-
-    public static byte[] bind(Holder holder, Object context, Object original, Object nativeRow) {
-        View root = holder.patch_playlistRowRoot();
-        var previous = bound.remove(root);
-        if (previous != null) root.removeOnAttachStateChangeListener(previous.get());
-        var binding = new PlaylistShelfBinding(holder, context, original);
-        root.addOnAttachStateChangeListener(binding);
-        bound.put(root, new WeakReference<>(binding));
-        PlaylistReplacement.listenForToggle();
-        var page = PlaylistMenuContext.pageOf(root);
-        if (page == null || !PlaylistReplacement.enabled()) return null;
+    public interface Owner {
+        String patch_shelfPlaylist();
+        List<Object> patch_shelfSources();
+        List<Object> patch_shelfItems();
+        void patch_updateShelf(int position, Object row);
+    }
+    private static final WeakHashMap<Owner, Boolean> owners = new WeakHashMap<>();
+    private static final class State {
+        final Item original;
+        final PlaylistTagsProto.Entry entry;
+        long revision = -1;
+        boolean enabled;
+        Object rendered;
+        State(Item original, PlaylistTagsProto.Entry entry) { this.original = original; this.entry = entry; }
+    }
+    private static Item item(Object row) {
+        Object nativeRow = row instanceof Wrapper wrapped ? wrapped.patch_shelfRow() : row;
+        return nativeRow instanceof Item item ? item : null;
+    }
+    private static State state(Item item, String playlist) {
+        if (playlist == null || !PlaylistTagsProto.isPlaylistId(playlist)) return null;
+        if (item.patch_shelfState() instanceof State state && state.entry.playlist().equals(playlist)) return state;
+        byte[] bytes = PlaylistTagsPatch.serialize(item);
+        if (bytes == null) return null;
+        var proto = new ProtoMessage(bytes);
+        var entry = PlaylistDisplay.shelfEntry(proto, proto.messagePath(SHELF_ITEM_MENU, MENU).serializedBytes(), "VL" + playlist);
+        if (entry == null) return null;
+        State state = new State(item, entry);
+        item.patch_shelfState(state);
+        return state;
+    }
+    static Object prepare(Object row, String playlist) {
+        Item nativeRow = item(row);
+        if (nativeRow == null || playlist == null || !PlaylistTagsProto.isPlaylistId(playlist)) return row;
         try {
-            byte[] bytes = PlaylistTagsPatch.serialize(nativeRow);
-            if (bytes == null) return null;
-            var row = new ProtoMessage(bytes);
-            byte[] menu = row.messagePath(SHELF_ITEM_MENU, MENU).serializedBytes();
-            binding.entry = PlaylistDisplay.shelfEntry(row, menu, page.patch_playlistBrowseId());
-            if (binding.entry == null) return null;
-            var selection = PlaylistReplacement.mappings.selection(binding.entry);
-            if (selection == null) return null;
-            byte[] rendered = render(bytes, binding.entry, selection);
-            return rendered;
-        } catch (IllegalArgumentException malformed) { return null; }
+            State state = state(nativeRow, playlist);
+            if (state == null) return row;
+            boolean enabled = PlaylistReplacement.enabled();
+            long revision = PlaylistReplacement.mappings.version;
+            if (state.rendered == null || state.revision != revision || state.enabled != enabled) {
+                var choice = enabled ? PlaylistReplacement.mappings.selection(state.entry) : null;
+                Object rendered = state.original;
+                if (choice != null) {
+                    byte[] original = PlaylistTagsPatch.serialize(state.original);
+                    rendered = state.original.patch_parseShelf(render(original, state.entry, choice));
+                    if (!(rendered instanceof Item changed)) return row;
+                    changed.patch_shelfState(state);
+                }
+                state.rendered = rendered;
+                state.revision = revision;
+                state.enabled = enabled;
+            }
+            if (state.rendered == nativeRow) return row;
+            return row instanceof Wrapper wrapped ? wrapped.patch_wrapShelf(state.rendered) : state.rendered;
+        } catch (Exception malformed) { return row; }
+    }
+    /** The supplied list contains only this freshly loaded native batch, not previous pages. */
+    public static List<Object> batch(List<Object> rows, String playlist) {
+        for (int i = 0; i < rows.size(); i++) {
+            Object original = rows.get(i), rendered = prepare(original, playlist);
+            if (rendered != original) rows.set(i, rendered);
+        }
+        return rows;
+    }
+    public static void register(Owner owner) {
+        owners.put(owner, Boolean.TRUE);
+        PlaylistReplacement.listenForToggle();
+        refreshOwner(owner, null); // Native cached models bypass the fresh-batch converter.
+    }
+    private static void refreshOwner(Owner owner, PlaylistTagsProto.Entry filter) {
+        String playlist = owner.patch_shelfPlaylist();
+        List<Object> sources = owner.patch_shelfSources(), rows = owner.patch_shelfItems();
+        for (int i = 0; i < rows.size(); i++) {
+            Object old = rows.get(i);
+            Item item = item(old);
+            if (item == null) continue;
+            State state = state(item, playlist);
+            if (state == null || filter != null && !filter.video().equals(state.entry.video())) continue;
+            Object rendered = prepare(old, playlist);
+            if (rendered == old) continue;
+            // Match object identity: duplicate video IDs remain separate native occurrences.
+            for (int j = 0; j < sources.size(); j++) if (sources.get(j) == old) sources.set(j, rendered);
+            owner.patch_updateShelf(i, rendered); // Native item-change notification, no holder rebinding.
+        }
+    }
+    static void refresh(PlaylistTagsProto.Entry entry, String target) {
+        if (target != null && (entry == null || !target.equals(PlaylistReplacement.mappings.get(entry)))) return;
+        PlaylistMenuContext.refresh(entry);
+        for (Owner owner : new ArrayList<>(owners.keySet())) refreshOwner(owner, entry);
     }
 
     static byte[] render(byte[] bytes, PlaylistTagsProto.Entry entry, PlaylistMappings.Selection selection) {
@@ -79,35 +139,4 @@ public final class PlaylistShelfBinding implements View.OnAttachStateChangeListe
         return MenuText.newBuilder().addRuns(MenuTextRun.newBuilder().setText(value)).build().toByteArray();
     }
 
-    private void rebind() { holder.patch_rebindPlaylistRow(context, original); }
-
-    @Override public void onViewAttachedToWindow(View root) {
-        if (entry == null && PlaylistReplacement.enabled() && !PlaylistReplacement.mappings.isEmpty()) {
-            root.post(() -> {
-                var current = bound.get(root);
-                if (root.isAttachedToWindow() && current != null && current.get() == this) rebind();
-            });
-        }
-    }
-    @Override public void onViewDetachedFromWindow(View root) {}
-
-    public static void pageReady(PlaylistMenuContext.Page page) {
-        if (bound.isEmpty() || !PlaylistReplacement.enabled() || PlaylistReplacement.mappings.isEmpty()) return;
-        for (var ref : new ArrayList<>(bound.values())) {
-            var binding = ref.get();
-            if (binding != null && PlaylistMenuContext.pageOf(binding.holder.patch_playlistRowRoot()) == page)
-                binding.onViewAttachedToWindow(binding.holder.patch_playlistRowRoot());
-        }
-    }
-
-    static void refresh(PlaylistTagsProto.Entry entry, String target) {
-        if (target != null && (entry == null || !target.equals(PlaylistReplacement.mappings.get(entry)))) return;
-        PlaylistMenuContext.refresh(entry);
-        for (var ref : new ArrayList<>(bound.values())) {
-            var binding = ref.get();
-            if (binding == null || !binding.holder.patch_playlistRowRoot().isAttachedToWindow()) continue;
-            if (entry != null && binding.entry != null && !entry.video().equals(binding.entry.video())) continue;
-            binding.rebind();
-        }
-    }
 }

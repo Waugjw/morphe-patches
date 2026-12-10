@@ -155,7 +155,6 @@ public final class PlaylistReplacement {
 
     /** Prevent automatic version selection from changing a manual queue choice. */
     static boolean mapped(EnableAudioVideoSwitchPatch.QueueAccess queue, int index) {
-        if (ReplacementPreview.verifying()) return true;
         if (!enabled() || !queue.patch_atvLocal()) return false;
         Object[] rows = queue.patch_atvItems();
         if (rows == null || index < 0 || index >= rows.length || !(rows[index] instanceof Row row)) return false;
@@ -232,6 +231,9 @@ public final class PlaylistReplacement {
             try {
                 String result = ManualSongReplacement.replace(Utils.getContext(), queue, row, id,
                         () -> active(selected) && java.util.Objects.equals(choice, enabled() ? mappings.activeTarget(key) : null));
+                Logger.printDebug(() -> "manual replacement: " + key.video() + " -> " + id + " result=" + result
+                        + " selected=" + EnableAudioVideoSwitchPatch.videoAt(queue, queue.patch_atvCurrentIndex())
+                        + " player=" + VideoInformation.getVideoId());
                 // Re-read after a mutation instead of operating on a stale queue snapshot.
                 if ("Song replaced".equals(result)) {
                     selected.applied = true;

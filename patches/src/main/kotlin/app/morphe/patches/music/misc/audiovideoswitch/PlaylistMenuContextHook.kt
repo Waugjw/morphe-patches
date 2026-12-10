@@ -79,16 +79,6 @@ internal fun hookPlaylistMenuContext(shelfType: String) {
             move-result-object v0
             return-object v0
         """)
-        // The detail header can supply its playlist ID after the fragment and holders attach.
-        clazz.methods.filter { it.parameterTypes.size == 2 && it.parameterTypes.last() == "Ljava/util/Map;" }.forEach { method ->
-            val writes = method.implementation?.instructions?.withIndex()?.filter {
-                it.value.opcode == Opcode.IPUT_OBJECT && it.value.getReference<FieldReference>() == id
-            }.orEmpty()
-            writes.reversed().forEach {
-                method.addInstructions(it.index + 1,
-                    "invoke-static/range { p0 .. p0 }, Lapp/morphe/extension/music/patches/PlaylistShelfBinding;->pageReady($PAGE)V")
-            }
-        }
         clazz.methods.single { it.name == "onResume" }.addInstructions(0,
             "invoke-static/range { p0 .. p0 }, $CONTEXT->attachPage($PAGE)V")
         clazz.methods.single { it.name == "onDestroyView" }.addInstructions(0,
