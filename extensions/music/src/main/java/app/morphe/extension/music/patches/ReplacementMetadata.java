@@ -8,6 +8,33 @@ import java.util.Base64;
 final class ReplacementMetadata {
     private ReplacementMetadata() {}
 
+    static PlaylistDisplay.Track fromRenderer(String target, byte[] bytes) {
+        if (!NativePlaylistReplacement.validRenderer(target, bytes) || !NativePlaylistReplacement.hasMenu(bytes))
+            return null;
+        var row = new ProtoMessage(bytes);
+        String length = textValue(row.messageField(4));
+        if (!length.matches("\\p{Nd}{1,3}(?::\\p{Nd}{2}){1,2}")) return null;
+        String[] parts = length.split(":");
+        long seconds = Integer.parseInt(parts[0]);
+        for (int i = 1; i < parts.length; i++) {
+            int value = Integer.parseInt(parts[i]);
+            if (value >= 60) return null;
+            seconds = seconds * 60 + value;
+        }
+        // The short byline can include a bullet followed by the duration.
+        var byline = row.messageField(12);
+        if (byline.isEmpty()) byline = row.messageField(2);
+        String artist = textValue(byline).split(" • ", 2)[0].trim();
+        var track = new PlaylistDisplay.Track(textValue(row.messageField(1)), artist, "", seconds);
+        track = NativePlaylistReplacement.withNativeArtwork(track, bytes);
+        return valid(track) ? track : null;
+    }
+
+    private static String textValue(ProtoMessage text) {
+        String runs = AndroidAutoBrowseResponseParser.textRuns(text);
+        return runs.isEmpty() ? text.stringField(4) : runs;
+    }
+
     static boolean valid(PlaylistDisplay.Track track) {
         return track != null && text(track.title(), 4096) && text(track.artist(), 4096)
                 && artwork(track.artwork()) && track.seconds() > 0;

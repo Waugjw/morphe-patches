@@ -63,6 +63,8 @@ public final class PlaylistReplacement {
 
     private record MenuAction(PlaylistTagsProto.Entry entry, String originalTitle) {}
     private static final Map<String, MenuAction> menuActions = new java.util.LinkedHashMap<>();
+    // YT Music 9.49.51 maps TRANSFER_SYNC to yt_outline_arrow_flip_vd_theme_24.
+    private static final int ICON_TYPE_TRANSFER_SYNC = 391;
     private static final int MENU_ACTION_TOKEN = 536_870_880;
 
     public static byte[] menuItem(Object menu) {
@@ -90,7 +92,7 @@ public final class PlaylistReplacement {
                 .setText(app.morphe.extension.shared.innertube.Menu.MenuText.newBuilder().addRuns(
                         app.morphe.extension.shared.innertube.Menu.MenuTextRun.newBuilder()
                                 .setText(title)))
-                .setIcon(app.morphe.extension.shared.innertube.Menu.MenuIcon.newBuilder().setIconType(18))
+                .setIcon(app.morphe.extension.shared.innertube.Menu.MenuIcon.newBuilder().setIconType(ICON_TYPE_TRANSFER_SYNC))
                 .setMorpheReplacementToken(menuToken);
         return app.morphe.extension.shared.innertube.Menu.MenuItem.newBuilder()
                 .setMenuNavigationItemRenderer(nav).build().toByteArray();

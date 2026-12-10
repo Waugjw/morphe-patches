@@ -1435,8 +1435,7 @@ Bộ nhớ
     <string name="morphe_music_replace_song_link">Link YouTube / YouTube Music hoặc video ID</string>
     <string name="morphe_music_replace_song_restore">Khôi phục bài gốc</string>
     <string name="morphe_music_replace_song_invalid_link">Nhập link YouTube hợp lệ hoặc video ID gồm 11 ký tự</string>
-    <string name="morphe_music_replace_song_preview">Phát thử trong YouTube Music? Bài thay thế sẽ được lưu khi đúng bài bắt đầu phát.</string>
-    <string name="morphe_music_replace_song_unavailable">Không xác minh được khả năng phát</string>
+    <string name="morphe_music_replace_song_unavailable">Không xác minh được bài thay thế</string>
     <string name="morphe_music_replace_song_saved">Đã lưu bản thay thế cho danh sách phát</string>
     <string name="morphe_music_manual_replacement_title">Thay bài hát thủ công</string>
     <string name="morphe_music_clear_replacements_title">Xóa tất cả bản thay thế</string>
@@ -1447,6 +1446,6 @@ Bộ nhớ
     <string name="morphe_music_replace_song_copy_id">Sao chép ID</string>
     <string name="morphe_music_replace_song_same_original">ID trùng bài gốc</string>
     <string name="morphe_music_replace_song_same_target">ID trùng bản thay thế hiện tại</string>
-    <string name="morphe_music_replace_song_loading">Đang xác minh phát nhạc và lưu…</string>
+    <string name="morphe_music_replace_song_loading">Đang kiểm tra bài thay thế…</string>
     <string name="morphe_music_replace_song_restored">Đã khôi phục bài gốc</string>
 </resources>

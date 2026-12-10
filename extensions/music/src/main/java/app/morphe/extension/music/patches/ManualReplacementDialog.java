@@ -2,11 +2,8 @@ package app.morphe.extension.music.patches;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
-import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
-import android.net.Uri;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -27,7 +24,7 @@ import app.morphe.extension.shared.ui.CustomDialog;
 import static app.morphe.extension.shared.StringRef.str;
 import static app.morphe.extension.shared.ui.Dim.dp;
 
-/** UI only: source comes from the exact native playlist row; verification/storage stay unchanged. */
+/** UI only: source comes from the exact native playlist row; verification uses the target queue renderer. */
 final class ManualReplacementDialog {
     private final Activity activity;
     private final PlaylistTagsProto.Entry source;
@@ -39,7 +36,6 @@ final class ManualReplacementDialog {
     private final TextView status;
     // Preview keeps a weak reference. The attached dialog owns this callback until dismissed.
     private final Consumer<Boolean> completion = this::finish;
-    private CustomDialog prompt;
     private boolean normalizing, busy, completed;
 
     static void show(Activity activity, PlaylistTagsProto.Entry source, String title) {
@@ -107,7 +103,6 @@ final class ManualReplacementDialog {
         dialog.getOkButton().setOnClickListener(view -> confirm());
         dialog.getDialog().setOnDismissListener(closed -> {
             content.animate().cancel();
-            if (prompt != null) prompt.dismiss();
             if (busy && revision == PlaylistReplacement.editRevision.get()) ReplacementPreview.cancel();
         });
         input.addTextChangedListener(new TextWatcher() {
@@ -156,29 +151,17 @@ final class ManualReplacementDialog {
 
     private void confirm() {
         if (!validSession()) { dialog.dismiss(); return; }
-        if (busy || completed || prompt != null) return;
+        if (busy || completed) return;
         String target = ManualQueue.id(input.getText().toString());
         if (error(target) != null) { validate(); return; }
         Logger.printInfo(() -> "Manual replacement confirm: source=" + source.video() + " target=" + target);
-        prompt = new CustomDialog.Builder(activity).setMessage(str("morphe_music_replace_song_preview"))
-                .setCancelButton().setOkButton(() -> {
-                    if (!validSession() || error(target) != null) { validate(); return; }
-                    busy = true;
-                    input.setEnabled(false);
-                    dialog.getOkButton().setEnabled(false);
-                    if (dialog.getNeutralButton() != null) dialog.getNeutralButton().setEnabled(false);
-                    progress.setVisibility(View.VISIBLE);
-                    status.setText(str("morphe_music_replace_song_loading"));
-                    ReplacementPreview.start(source, target, revision, completion);
-                    try {
-                        activity.startActivity(new Intent(Intent.ACTION_VIEW,
-                                Uri.parse("https://music.youtube.com/watch?v=" + target)).setPackage(activity.getPackageName()));
-                    } catch (ActivityNotFoundException unavailable) {
-                        ReplacementPreview.cancel();
-                    }
-                }).build();
-        prompt.getDialog().setOnDismissListener(closed -> prompt = null);
-        prompt.show();
+        busy = true;
+        input.setEnabled(false);
+        dialog.getOkButton().setEnabled(false);
+        if (dialog.getNeutralButton() != null) dialog.getNeutralButton().setEnabled(false);
+        progress.setVisibility(View.VISIBLE);
+        status.setText(str("morphe_music_replace_song_loading"));
+        ReplacementPreview.start(source, target, revision, completion);
     }
 
     private void finish(boolean success) {

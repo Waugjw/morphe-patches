@@ -22,9 +22,6 @@ import app.morphe.patches.shared.misc.fix.proto.fixProtoLibraryPatch
 import app.morphe.patches.shared.misc.fix.proto.parseByteArrayMethodRef
 import app.morphe.patches.shared.misc.fix.proto.protoDefaultInstance
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
-import app.morphe.patches.music.misc.mediasession.addSetMetadataWithSessionHook
-import app.morphe.patches.music.misc.mediasession.mediaSessionHookPatch
-import app.morphe.patches.music.video.information.musicVideoTimeHook
 import app.morphe.patches.music.video.speed.RenderedPlayerMenuFingerprint
 import app.morphe.patches.music.misc.album.WatchNextResponseModelConstructorFingerprint
 import app.morphe.patcher.patch.patch
@@ -63,14 +60,11 @@ val manualSongReplacementPatch = patch(
     default = false,
 ) {
     dependsOn(
-        fixProtoLibraryPatch, mediaSessionHookPatch, enableAudioVideoSwitchPatch, playlistTrackTapPatch, elementProtoParserHookPatch,
+        fixProtoLibraryPatch, enableAudioVideoSwitchPatch, playlistTrackTapPatch, elementProtoParserHookPatch,
     )
     compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
     execute {
         hookPlaylistMenuContext(PlaylistShelfBind.instructionMatches.first().instruction.getReference<TypeReference>()!!.type)
-        val preview = "Lapp/morphe/extension/music/patches/ReplacementPreview;"
-        addSetMetadataWithSessionHook("$preview->metadata(Landroid/media/session/MediaSession;Landroid/media/MediaMetadata;)V")
-        musicVideoTimeHook(preview, "onTime")
         hookElement("Lapp/morphe/extension/music/patches/PlaylistDisplay;->element")
         PreferenceScreen.PLAYER.addPreferences(
             SwitchPreference("morphe_music_manual_replacement"),

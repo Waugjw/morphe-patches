@@ -13,12 +13,26 @@ public class PlaylistDisplayTest {
         out.flush();
         return bytes.toByteArray();
     }
-    @Test public void previewNeedsForwardPlaybackWithoutASeekJump() {
-        assertFalse(ReplacementPreview.progressed(-1, 1000, 1000));
-        assertFalse(ReplacementPreview.progressed(1000, 1000, 1000));
-        assertFalse(ReplacementPreview.progressed(1000, 20000, 1000));
-        assertFalse(ReplacementPreview.progressed(3000, 1000, 1000));
-        assertTrue(ReplacementPreview.progressed(1000, 2000, 1000));
+    @Test public void lookupChecksTargetAndReadsDisplayDataFromItsQueueRenderer() throws Exception {
+        String id = "bXJl5HbHfI0";
+        String cover = "https://i.ytimg.com/vi/" + id + "/default.jpg";
+        var bytes = new ByteArrayOutputStream();
+        bytes.write(field(10, id.getBytes()));
+        bytes.write(field(7, field(48_687_757, field(1, id.getBytes()))));
+        bytes.write(field(1, field(1, field(1, "Title".getBytes()))));
+        bytes.write(field(2, field(1, field(1, "Artist • 1:02:03".getBytes()))));
+        bytes.write(field(3, field(1, field(1, cover.getBytes()))));
+        bytes.write(field(4, field(4, "1:02:03".getBytes())));
+        assertNull(ReplacementMetadata.fromRenderer(id, bytes.toByteArray())); // Missing menu.
+        bytes.write(field(19, field(66_439_850, field(1, field(66_441_108, new byte[0])))));
+        byte[] renderer = bytes.toByteArray();
+        assertEquals(new PlaylistDisplay.Track("Title", "Artist", cover, 3723),
+                ReplacementMetadata.fromRenderer(id, renderer));
+        assertNull(ReplacementMetadata.fromRenderer("UTOZWO1rGzE", renderer));
+        assertNull(ReplacementMetadata.fromRenderer(id, NativePlaylistReplacement.without(renderer, 2)));
+        assertNull(ReplacementMetadata.fromRenderer(id, NativePlaylistReplacement.without(renderer, 3)));
+        bytes.write(field(9, field(4, "Unavailable".getBytes())));
+        assertNull(ReplacementMetadata.fromRenderer(id, bytes.toByteArray()));
     }
 
     @Test public void collaboratorMenusKeepSeparateOccurrenceIDs() {
@@ -56,6 +70,7 @@ public class PlaylistDisplayTest {
         byte[] scoped = PlaylistDisplay.scopedMenu(new byte[0], entry, entry.video());
         var replacement = app.morphe.extension.shared.innertube.Menu.MenuItem.parseFrom(
                 PlaylistReplacement.menuItemForPayload(scoped, "Replace song"));
+        assertEquals(391, replacement.getMenuNavigationItemRenderer().getIcon().getIconType());
         var original = java.util.List.of(before, addToQueue, before);
         var inserted = PlaylistReplacement.insertItem(original, replacement);
         assertEquals(java.util.List.of(before, addToQueue, replacement, before), inserted);
