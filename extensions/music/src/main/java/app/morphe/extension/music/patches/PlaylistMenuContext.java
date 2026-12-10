@@ -56,14 +56,55 @@ public final class PlaylistMenuContext {
         return null;
     }
 
+    /** User menu events only. This also covers native menus that bypass the resolver. */
+    public static void diagnoseNativeMenu(Object menu, View sender, Object row) {
+        if (!PlaylistReplacement.enabled()) return;
+        Page page = sender == null ? null : pageOf(sender);
+        Logger.printInfo(() -> "Manual replacement native-open: sender=" + kind(sender)
+                + " row=" + kind(row) + " page=" + (page == null ? "absent" : page.patch_playlistBrowseId())
+                + " " + PlaylistDisplay.menuDiagnostic(PlaylistTagsPatch.serialize(menu)));
+    }
+
+    public static void diagnoseRenderedMenu() {
+        // A bounded stack at the existing menu event works even with the hidden setting off.
+        StringBuilder callers = new StringBuilder();
+        StackTraceElement[] stack = new Throwable().getStackTrace();
+        for (int i = 1; i < Math.min(stack.length, 10); i++) {
+            if (callers.length() > 0) callers.append(" <- ");
+            callers.append(stack[i].getClassName()).append('.').append(stack[i].getMethodName());
+        }
+        Logger.printInfo(() -> "Manual replacement rendered-open: stacktraceSetting="
+                + app.morphe.extension.shared.settings.BaseSettings.DEBUG_STACKTRACE.get() + " callers=" + callers);
+    }
+
+    private static String kind(Object value) { return value == null ? "absent" : value.getClass().getName(); }
+
+    private static String commandFields(byte[] bytes) {
+        var input = com.google.protobuf.CodedInputStream.newInstance(bytes);
+        StringBuilder fields = new StringBuilder();
+        try {
+            for (int count = 0; count < 12; count++) {
+                int tag = input.readTag();
+                if (tag == 0) break;
+                if (fields.length() > 0) fields.append(',');
+                fields.append(tag >>> 3);
+                if (!input.skipField(tag)) break;
+            }
+        } catch (java.io.IOException invalid) { fields.append("/malformed"); }
+        return fields.toString();
+    }
+
     /** Called before the native resolver opens a menu or plays a tapped playlist row. */
     public static byte[] prepare(MessageLite command, Map<?, ?> context) {
-        if (!PlaylistReplacement.enabled() || command == null || context == null
-                || !(context.get(SENDER) instanceof View sender)) return null;
+        if (!PlaylistReplacement.enabled() || command == null) return null;
         byte[] fallback = null;
         try {
             byte[] bytes = command.toByteArray();
-            if (bytes.length > 512 * 1024) return null;
+            if (bytes.length > 512 * 1024) {
+                if (context != null && context.get(SENDER) instanceof View && context.get(ITEM) != null)
+                    Logger.printInfo(() -> "Manual replacement row: result=oversized-command bytes=" + command.getSerializedSize());
+                return null;
+            }
             byte[] clean = bytes;
             for (int[] path : new int[][]{{MENU_ENDPOINT, 1, MENU}, {169_495_254, MENU_ENDPOINT, 1, MENU}})
                 clean = PlaylistDisplay.path(clean, PlaylistDisplay::unscopedMenu, path);
@@ -72,8 +113,20 @@ public final class PlaylistMenuContext {
             var payload = new ProtoMessage(bytes);
             boolean menuCommand = !payload.messageField(MENU_ENDPOINT).isEmpty()
                     || !payload.messagePath(169_495_254, MENU_ENDPOINT).isEmpty();
-            if (!menuCommand && payload.messageField(48_687_757).isEmpty()) return null;
+            if (!menuCommand && payload.messageField(48_687_757).isEmpty()) {
+                if (context != null && context.get(SENDER) instanceof View && context.get(ITEM) != null)
+                    Logger.printInfo(() -> "Manual replacement row: result=unsupported-command fields=" + commandFields(command.toByteArray()));
+                return fallback;
+            }
+            Object senderValue = context == null ? null : context.get(SENDER);
+            if (!(senderValue instanceof View sender)) {
+                if (menuCommand) Logger.printInfo(() -> "Manual replacement row: result=missing-sender context="
+                        + kind(context) + " sender=" + kind(senderValue));
+                return fallback;
+            }
             Object nativeRow = context.get(ITEM);
+            if (menuCommand) Logger.printInfo(() -> "Manual replacement resolver-open: sender="
+                    + kind(sender) + " row=" + kind(nativeRow) + " bytes=" + command.getSerializedSize());
             Page page = pageOf(sender);
             if (!(nativeRow instanceof Row row) || page == null) {
                 if (menuCommand) Logger.printInfo(() -> "Manual replacement row: result=excluded-origin row="
@@ -94,7 +147,11 @@ public final class PlaylistMenuContext {
                 byte[] menu = new ProtoMessage(bytes).messagePath(path).serializedBytes();
                 if (menu.length == 0) continue;
                 String id = SongMenuFilter.findLikeButtonVideoId(menu);
-                if (!PlaylistTagsProto.menuMatchesRow(entry, id, painted == null ? null : painted.video())) return fallback;
+                if (!PlaylistTagsProto.menuMatchesRow(entry, id, painted == null ? null : painted.video())) {
+                    Logger.printInfo(() -> "Manual replacement row: result=header-mismatch entry=" + entry
+                            + " headerId=" + id + " painted=" + painted);
+                    return fallback;
+                }
                 bind(row, page, listOf(sender));
                 String displayed = choice == null ? id : choice.target();
                 var originalEntry = PlaylistTagsProto.withMenuOccurrence(entry, menu);
@@ -107,6 +164,7 @@ public final class PlaylistMenuContext {
                     Utils.runOnMainThread(() -> refresh(entry));
                 return PlaylistDisplay.path(bytes, ignored -> scoped, path);
             }
+            if (menuCommand) Logger.printInfo(() -> "Manual replacement row: result=missing-menu-payload");
             // A normal row tap uses the same native source, even when its current paint is B.
             if (choice != null) {
                 byte[] watch = new ProtoMessage(bytes).messageField(48_687_757).serializedBytes();
@@ -117,7 +175,8 @@ public final class PlaylistMenuContext {
                 }
             }
         } catch (RuntimeException malformed) {
-            Logger.printInfo(() -> "Manual replacement row: result=invalid-context");
+            Logger.printInfo(() -> "Manual replacement row: result=invalid-context error="
+                    + malformed.getClass().getSimpleName() + " message=" + malformed.getMessage());
         }
         return fallback;
     }

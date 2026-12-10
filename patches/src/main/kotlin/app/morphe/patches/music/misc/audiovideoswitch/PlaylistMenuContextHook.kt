@@ -46,8 +46,18 @@ private object PlaylistRecyclerAdapter : Fingerprint(
     strings = listOf("Cannot change whether this adapter has stable IDs while the adapter has registered observers.")
 )
 
+// Native row overflow calls this directly, without an Innertube menu command.
+private object NativePlaylistMenuOpen : Fingerprint(
+    returnType = "V",
+    parameters = listOf("L", "Landroid/view/View;", "Ljava/lang/Object;", "L"),
+    strings = listOf("com.google.android.libraries.youtube.innertube.endpoint.tag"),
+    filters = listOf(methodCall(name = "f", returnType = "Z"))
+)
+
 /** Exact command sender -> native list item -> live BrowseFragment, without last-menu/page IDs. */
 internal fun hookPlaylistMenuContext() {
+    NativePlaylistMenuOpen.method.addInstructions(0,
+        "invoke-static { p1, p2, p3 }, $CONTEXT->diagnoseNativeMenu(Ljava/lang/Object;Landroid/view/View;Ljava/lang/Object;)V")
     PlaylistBrowsePage.let { fp ->
         val field = fp.instructionMatches.single().fieldReference
         val id = BrowseModelIdentity.originalClassDef.methods.single {

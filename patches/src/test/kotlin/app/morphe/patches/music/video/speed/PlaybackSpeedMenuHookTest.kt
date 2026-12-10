@@ -45,6 +45,10 @@ class PlaybackSpeedMenuHookTest {
                 assertTrue(classDefBy("Landroid/support/v7/widget/RecyclerView;").methods.any {
                     it.name == "patch_refreshPlaylistRows"
                 })
+                assertTrue(classDefBy("Lizz;").methods.single { it.name == "k" }
+                    .implementation!!.instructions.any {
+                        it.getReference<MethodReference>()?.name == "diagnoseNativeMenu"
+                    }, "Direct native overflow must report its actual sender and row")
                 MusicMenuBottomSheetItemsFingerprint.clearMatch()
                 RenderedPlayerMenuFingerprint.clearMatch()
                 val menus = listOfNotNull(MusicMenuBottomSheetItemsFingerprint.match(),

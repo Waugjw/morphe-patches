@@ -68,6 +68,7 @@ public final class PlaylistReplacement {
     public static byte[] menuItem(Object menu) {
         if (!enabled()) return null;
         listenForToggle();
+        PlaylistMenuContext.diagnoseRenderedMenu();
         byte[] payload = PlaylistTagsPatch.serialize(menu);
         var entry = PlaylistDisplay.playlistMenuEntry(payload);
         return menuItemForPayload(payload, str(entry != null && mappings.get(entry) != null
