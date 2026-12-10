@@ -3,6 +3,9 @@ package app.morphe.patches.music.misc.audiovideoswitch
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.checkCast
 import app.morphe.patcher.literal
+import app.morphe.patches.music.video.quality.MenuSheetShowMenuFingerprint
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import app.morphe.patcher.opcode
 import app.morphe.patcher.string
 import app.morphe.patches.shared.misc.fix.proto.GET_GENERATED_REGISTRY
@@ -192,6 +195,24 @@ val manualSongReplacementPatch = patch(
                     return-object p0
                 """
             )
+            // The legacy sheet rebuilds the menu from the filtered items and header only.
+            // Consume the validated source before its top-level unknown fields are discarded.
+            MenuSheetShowMenuFingerprint.method.let { show ->
+                val code = show.implementation!!.instructions
+                val filter = code.indexOfFirst {
+                    val ref = it.getReference<MethodReference>()
+                    ref?.returnType == "Ljava/util/List;" && ref.parameterTypes == listOf(menuType, "Ljava/lang/Object;")
+                }
+                check(filter >= 0 && code[filter + 1].opcode == Opcode.MOVE_RESULT_OBJECT)
+                val original = (code[filter] as FiveRegisterInstruction).registerD
+                val filtered = code[filter + 1].registersUsed.single()
+                check(original != filtered && code[filter + 2].getReference<MethodReference>()
+                    ?.parameterTypes == listOf("Ljava/lang/Iterable;"))
+                show.addInstructions(filter + 2, """
+                    invoke-static { v$filtered, v$original }, $insert
+                    move-result-object v$filtered
+                """)
+            }
             val iterator = fp.instructionMatches[1]
             val list = iterator.instruction.registersUsed.first()
             val originalSize = fp.method.implementation!!.instructions.size

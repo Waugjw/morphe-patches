@@ -1,5 +1,6 @@
 package app.morphe.extension.music.patches;
 
+import app.morphe.extension.shared.innertube.Menu;
 import com.google.protobuf.CodedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -126,6 +127,42 @@ public final class PlaylistMenuContextTest {
         assertEquals(entry, PlaylistDisplay.playlistMenuEntry(identified));
         assertNull(PlaylistDisplay.playlistMenuEntry(PlaylistDisplay.unscopedMenu(identified)));
     }
+    @Test public void playlistActionSurvivesNativeMenuParseAndLegacyRendererRebuild() throws Exception {
+        byte[] header = field(5, field(1, concat(text(1, "like_toggle_button."), text(2, A))));
+        byte[] clicked = concat(header, field(1, new ProtoMessage(menu(A)).messageField(1).serializedBytes()),
+                field(1, field(66_441_155, field(1, field(1, text(1, "Share"))))));
+        byte[] row = concat(field(5, watch(A, "")), field(9, field(66_439_850, clicked)));
+        byte[] scoped = PlaylistDisplay.scopeShelfMenu(row, clicked, "VLPLreadonly");
+        // The native bridge parses the scoped bytes as a new protobuf message.
+        Menu.MenuRenderer parsed = Menu.MenuRenderer.parseFrom(scoped);
+        // izz.j builds a fresh menu from the filtered items and optional header only.
+        var builder = Menu.MenuRenderer.newBuilder()
+                .mergeFrom(field(5, new ProtoMessage(parsed.toByteArray()).messageField(5).serializedBytes()))
+                .addAllItems(parsed.getItemsList());
+        assertEquals(A, app.morphe.extension.music.patches.components.SongMenuFilter
+                .findLikeButtonVideoId(builder.build().toByteArray()));
+        assertNull(PlaylistReplacement.menuItemForPayload(builder.build().toByteArray(), "Replace"));
+        byte[] action = PlaylistReplacement.menuItemForPayload(PlaylistTagsPatch.serialize(parsed), "Replace");
+        assertNotNull(action);
+        var item = Menu.MenuItem.parseFrom(action);
+        var ordered = PlaylistReplacement.insertItem(parsed.getItemsList(), item);
+        builder.clearItems();
+        for (Object value : ordered) builder.addItems((Menu.MenuItem) value);
+        var rendered = Menu.MenuRenderer.parseFrom(builder.build().toByteArray());
+        assertEquals(3, rendered.getItemsCount());
+        assertEquals(parsed.getItems(1), rendered.getItems(2));
+        assertEquals(parsed.getItems(0), rendered.getItems(0));
+        assertEquals(item, rendered.getItems(1));
+        assertFalse(rendered.getItems(1).getMenuNavigationItemRenderer().getMorpheReplacementToken().isEmpty());
+        assertNull(PlaylistReplacement.menuItemForPayload(rendered.toByteArray(), "Replace"));
+        // A parse failure returns the original input in the DEX bridge.
+        byte[] truncated = java.util.Arrays.copyOf(scoped, scoped.length - 1);
+        assertThrows(com.google.protobuf.InvalidProtocolBufferException.class,
+                () -> Menu.MenuRenderer.parseFrom(truncated));
+        assertNull(PlaylistReplacement.menuItemForPayload(clicked, "Replace"));
+        assertNull(PlaylistReplacement.menuItemForPayload(menu(B), "Replace"));
+    }
+
     @Test public void nativeOverflowRequiresLivePlaylistAndSameRowMenu() throws Exception {
         byte[] clicked = menu(A);
         byte[] row = concat(field(5, watch(A, "")), field(9, field(66_439_850, clicked)));

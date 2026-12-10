@@ -73,6 +73,10 @@ public final class PlaylistMenuContext {
         } catch (IllegalArgumentException malformed) { return null; }
     }
 
+    public static void nativeMenuParseFailed() {
+        Logger.printInfo(() -> "Manual replacement native-open: result=parse-failed");
+    }
+
     public static void diagnoseRenderedMenu() {
         // A bounded stack at the existing menu event works even with the hidden setting off.
         StringBuilder callers = new StringBuilder();

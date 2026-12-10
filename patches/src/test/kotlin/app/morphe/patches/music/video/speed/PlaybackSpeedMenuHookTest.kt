@@ -11,6 +11,7 @@ import app.morphe.patches.music.interaction.downloads.smartDownloadsPatch
 import app.morphe.patches.music.misc.audiovideoswitch.manualSongReplacementPatch
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
@@ -49,6 +50,34 @@ class PlaybackSpeedMenuHookTest {
                     .implementation!!.instructions.any {
                         it.getReference<MethodReference>()?.name == "patch_nativePlaylistMenu"
                     }, "Direct native overflow must report its actual sender and row")
+                val opener = classDefBy("Lizz;")
+                val bridge = opener.methods.single { it.name == "patch_nativePlaylistMenu" }.implementation!!
+                val bridgeCode = bridge.instructions.toList()
+                val parse = bridgeCode.indexOfFirst { it.getReference<MethodReference>()?.name == "parseFrom" }
+                val scope = bridgeCode.indexOfFirst { it.getReference<MethodReference>()?.name == "nativeShelfMenu" }
+                assertTrue(scope >= 0 && parse > scope)
+                assertEquals((bridgeCode[scope + 1] as OneRegisterInstruction).registerA,
+                    (bridgeCode[parse] as FiveRegisterInstruction).registerD)
+                assertEquals(Opcode.RETURN_OBJECT, bridgeCode[parse + 3].opcode)
+                assertEquals(Opcode.RETURN_OBJECT, bridgeCode.last().opcode)
+                assertEquals(bridge.registerCount - 3, (bridgeCode.last() as OneRegisterInstruction).registerA)
+                val open = opener.methods.single { it.name == "k" }.implementation!!.instructions.toList()
+                val scoped = (open[1] as OneRegisterInstruction).registerA
+                val legacyDispatch = open.single { it.getReference<MethodReference>()?.let { target ->
+                    target.definingClass == "Lizz;" && target.name == "j"
+                } == true } as FiveRegisterInstruction
+                assertEquals(scoped, legacyDispatch.registerD)
+                val show = opener.methods.single { it.name == "j" }.implementation!!.instructions.toList()
+                val handoff = show.indexOfFirst { it.getReference<MethodReference>()?.name == "patch_manualReplacementItems" }
+                assertTrue(handoff >= 2)
+                val filtered = (show[handoff - 1] as OneRegisterInstruction).registerA
+                val source = (show[handoff - 2] as FiveRegisterInstruction).registerD
+                val insert = show[handoff] as FiveRegisterInstruction
+                assertEquals(filtered, insert.registerC)
+                assertEquals(source, insert.registerD)
+                val output = (show[handoff + 1] as OneRegisterInstruction).registerA
+                assertEquals(output, (show[handoff + 2] as FiveRegisterInstruction).registerD)
+                assertEquals(listOf("Ljava/lang/Iterable;"), show[handoff + 2].getReference<MethodReference>()!!.parameterTypes)
                 val detail = classDefBy("Liiz;")
                 assertTrue(detail.interfaces.contains("Lapp/morphe/extension/music/patches/PlaylistMenuContext\$Page;"))
                 assertTrue(detail.methods.single { it.name == "onResume" }.implementation!!.instructions.first()

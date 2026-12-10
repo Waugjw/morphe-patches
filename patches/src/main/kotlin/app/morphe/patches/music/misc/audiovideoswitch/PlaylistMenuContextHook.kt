@@ -105,6 +105,7 @@ internal fun hookPlaylistMenuContext(shelfType: String) {
                 return-object v0
                 :invalid
                 move-exception v0
+                invoke-static {}, $CONTEXT->nativeMenuParseFailed()V
                 :original
                 return-object p0
                 .catch Ljava/lang/Exception; {:parse .. :end} :invalid
