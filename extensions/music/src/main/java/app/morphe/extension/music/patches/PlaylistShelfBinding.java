@@ -49,6 +49,7 @@ public final class PlaylistShelfBinding {
     }
 
     static void refresh(PlaylistTagsProto.Entry entry, String target) {
+        PlaylistMenuContext.refresh(entry);
         for (var holder : new ArrayList<>(bound.keySet())) {
             var b = bound.get(holder);
             if (holder == null || b == null) continue;

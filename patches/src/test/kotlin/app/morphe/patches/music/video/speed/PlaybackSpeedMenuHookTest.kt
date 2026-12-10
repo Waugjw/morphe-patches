@@ -31,6 +31,20 @@ class PlaybackSpeedMenuHookTest {
         val check = patch {
             dependsOn(downloadsPatch, smartDownloadsPatch, manualSongReplacementPatch, playbackSpeedPatch)
             execute {
+                // Native 9.49.51 origin bridges must identify page + original list item,
+                // not the current player or last menu.
+                assertTrue(classDefBy("Lgko;").interfaces.contains(
+                    "Lapp/morphe/extension/music/patches/PlaylistMenuContext\$Page;"))
+                val rowClass = classDefBy("Ladgz;")
+                assertTrue(AccessFlags.FINAL.isSet(rowClass.fields.single { it.name == "a" }.accessFlags))
+                assertTrue(!AccessFlags.FINAL.isSet(rowClass.fields.single { it.type == "[B" }.accessFlags))
+                val rowBridge = rowClass.methods.single { it.name == "patch_playlistOriginalBytes" }
+                assertTrue(rowBridge.implementation!!.instructions.any {
+                    it.getReference<MethodReference>()?.name == "patch_parseNewElement"
+                }, "The original native bytes must bypass replacement hooks")
+                assertTrue(classDefBy("Landroid/support/v7/widget/RecyclerView;").methods.any {
+                    it.name == "patch_refreshPlaylistRows"
+                })
                 MusicMenuBottomSheetItemsFingerprint.clearMatch()
                 RenderedPlayerMenuFingerprint.clearMatch()
                 val menus = listOfNotNull(MusicMenuBottomSheetItemsFingerprint.match(),

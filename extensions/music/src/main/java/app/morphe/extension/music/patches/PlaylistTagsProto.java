@@ -153,28 +153,51 @@ final class PlaylistTagsProto {
         return menuEntry(entries(data, true));
     }
 
-    /** The header and the exact removal action must belong to this same supplied menu. */
-    static Entry menuEntry(byte[] data, String headerVideoId) {
-        if (!GlobalSongMappings.validId(headerVideoId)) return menuEntry(data);
-        if (data == null || data.length > 512 * 1024) return null;
-        Set<Entry> candidates = entries(data, true);
-        try {
-            for (var item : new ProtoMessage(data).repeatedMessageField(1)) {
-                for (int renderer : MENU_RENDERERS) {
-                    var edit = item.messagePath(renderer, 3, PLAYLIST_EDIT_ENDPOINT);
-                    var actions = edit.repeatedMessageField(2);
-                    if (actions.size() != 1 || !isPlaylistId(edit.stringField(1))) continue;
-                    var action = actions.get(0);
-                    // A native remove action may contain only setVideoId, not videoId.
-                    if (action.varintField(6) != REMOVE_VIDEO) continue;
-                    String explicitVideo = action.stringField(17);
-                    if (!explicitVideo.isEmpty() && !headerVideoId.equals(explicitVideo)) return null;
-                    candidates.add(new Entry(edit.stringField(1), action.stringField(3), headerVideoId));
+    static Entry playlistRowEntry(byte[] data, String browseId) {
+        if (browseId == null || !browseId.startsWith("VL")) return null;
+        return rowEntry(data, browseId.substring(2));
+    }
+
+    static boolean menuMatchesRow(Entry entry, String headerId, String displayed) {
+        return headerId != null && (headerId.equals(entry.video()) || headerId.equals(displayed));
+    }
+
+    /** Navigation of this actual row, inheriting only its live page's playlist ID. */
+    static Entry rowEntry(byte[] data, String playlist) {
+        if (!isPlaylistId(playlist)) return null;
+        var candidates = entries(data, true, playlist, true);
+        if (candidates.size() > 4) return null; // Never trust a truncated multi-item source.
+        Entry entry = null;
+        boolean distinctOccurrences = false;
+        for (Entry candidate : candidates) {
+            if (!playlist.equals(candidate.playlist()) || entry != null && !entry.video().equals(candidate.video())) return null;
+            if (entry == null) entry = candidate;
+            else if (!entry.occurrence().equals(candidate.occurrence())) distinctOccurrences = true;
+        }
+        return entry != null && distinctOccurrences ? new Entry(playlist, "", entry.video()) : entry;
+    }
+
+    /** Optional precision for a known row; absence of a remove action never rejects the row. */
+    static Entry withMenuOccurrence(Entry row, byte[] menu) {
+        if (!row.occurrence().isEmpty()) return row;
+        String occurrence = "";
+        for (var item : new ProtoMessage(menu).repeatedMessageField(1)) {
+            for (int renderer : MENU_RENDERERS) {
+                var edit = item.messagePath(renderer, 3, PLAYLIST_EDIT_ENDPOINT);
+                if (!row.playlist().equals(edit.stringField(1))) continue;
+                var actions = edit.repeatedMessageField(2);
+                if (actions.size() != 1) continue;
+                var action = actions.get(0);
+                if (action.varintField(6) != REMOVE_VIDEO || !action.stringField(17).isEmpty()
+                        && !row.video().equals(action.stringField(17))) continue;
+                String candidate = action.stringField(3);
+                if (!candidate.isEmpty()) {
+                    if (!occurrence.isEmpty() && !occurrence.equals(candidate)) return row;
+                    occurrence = candidate;
                 }
             }
-            Entry entry = menuEntry(candidates);
-            return entry != null && headerVideoId.equals(entry.video()) ? entry : null;
-        } catch (IllegalArgumentException malformed) { return null; }
+        }
+        return occurrence.isEmpty() ? row : new Entry(row.playlist(), occurrence, row.video());
     }
 
     private static Entry menuEntry(Set<Entry> entries) {
@@ -240,13 +263,17 @@ final class PlaylistTagsProto {
     }
 
     private static Set<Entry> entries(byte[] data, boolean menu, String playlistContext) {
+        return entries(data, menu, playlistContext, false);
+    }
+
+    private static Set<Entry> entries(byte[] data, boolean menu, String playlistContext, boolean rowOnly) {
         Set<Entry> entries = new LinkedHashSet<>();
         if (data != null && data.length <= 512 * 1024)
-            scanEntries(data, 0, data.length, 0, entries, menu, playlistContext);
+            scanEntries(data, 0, data.length, 0, entries, menu, playlistContext, rowOnly);
         return entries;
     }
 
-    private static void scanEntries(byte[] data, int start, int end, int depth, Set<Entry> entries, boolean menu, String playlistContext) {
+    private static void scanEntries(byte[] data, int start, int end, int depth, Set<Entry> entries, boolean menu, String playlistContext, boolean rowOnly) {
         // A menu may contain both an occurrence-free watch and its exact remove action.
         // At most four compatible partial/exact source/destination candidates can exist.
         int candidateLimit = menu ? 4 : 1;
@@ -263,7 +290,9 @@ final class PlaylistTagsProto {
             int from = reader.readLengthDelimited();
             if (from < 0) return;
             int to = reader.position;
-            if ((key >>> 3) == WATCH_ENDPOINT) {
+            int field = (int) (key >>> 3);
+            if (rowOnly && (field == 66_439_850 || field == 98_150_882 || field == 163_162_354)) continue;
+            if (field == WATCH_ENDPOINT) {
                 String video = readStringField(data, from, to, 1);
                 String playlist = readStringField(data, from, to, 2);
                 String occurrence = readStringField(data, from, to, 13);
@@ -271,7 +300,7 @@ final class PlaylistTagsProto {
                 if (GlobalSongMappings.validId(video) && playlist != null
                         && isPlaylistId(playlist) && (menu || occurrence != null && !occurrence.isEmpty()))
                     entries.add(new Entry(playlist, occurrence == null ? "" : occurrence, video));
-            } else if (menu && (key >>> 3) == PLAYLIST_EDIT_ENDPOINT) {
+            } else if (menu && !rowOnly && (key >>> 3) == PLAYLIST_EDIT_ENDPOINT) {
                 try {
                     var edit = new ProtoMessage(Arrays.copyOfRange(data, from, to));
                     var actions = edit.repeatedMessageField(2);
@@ -299,7 +328,7 @@ final class PlaylistTagsProto {
                         // A malformed queue target cannot provide an identity.
                     }
                 }
-                scanEntries(data, from, to, depth + 1, entries, menu, playlistContext);
+                scanEntries(data, from, to, depth + 1, entries, menu, playlistContext, rowOnly);
             }
         }
     }

@@ -52,9 +52,10 @@ public class PlaylistDisplayTest {
         byte[] queue = field(66_441_108, field(3,
                 app.morphe.extension.music.patches.jam.QueueCommand.encode("UTOZWO1rGzE", false)));
         var addToQueue = app.morphe.extension.shared.innertube.Menu.MenuItem.parseFrom(queue);
-        // Even with entry=null, the actual builder must produce an editor action.
+        var entry = new PlaylistTagsProto.Entry("PL1", "", "UTOZWO1rGzE");
+        byte[] scoped = PlaylistDisplay.scopedMenu(new byte[0], entry, entry.video());
         var replacement = app.morphe.extension.shared.innertube.Menu.MenuItem.parseFrom(
-                PlaylistReplacement.menuItemForPayload(new byte[0], "Replace song"));
+                PlaylistReplacement.menuItemForPayload(scoped, "Replace song"));
         var original = java.util.List.of(before, addToQueue, before);
         var inserted = PlaylistReplacement.insertItem(original, replacement);
         assertEquals(java.util.List.of(before, addToQueue, replacement, before), inserted);

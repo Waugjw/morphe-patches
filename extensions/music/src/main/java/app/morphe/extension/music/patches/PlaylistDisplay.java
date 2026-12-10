@@ -39,11 +39,34 @@ public final class PlaylistDisplay {
             var source = source(payload);
             String headerId = app.morphe.extension.music.patches.components.SongMenuFilter.findLikeButtonVideoId(payload);
             if (source == null) {
-                var entry = PlaylistTagsProto.menuEntry(payload, headerId);
-                return entry != null && PlaylistTagsProto.menuAgreesWith(payload, entry) ? entry : null;
+                var entry = PlaylistTagsProto.menuEntry(payload);
+                return entry != null && (headerId == null || headerId.equals(entry.video()))
+                        && PlaylistTagsProto.menuAgreesWith(payload, entry) ? entry : null;
             }
             if (headerId != null && !source.displayed().equals(headerId)) return null;
             return PlaylistTagsProto.menuAgreesWith(payload, source.entry(), source.displayed()) ? source.entry() : null;
+        } catch (IllegalArgumentException malformed) { return null; }
+    }
+
+    private static final int PLAYLIST_ROW_SCOPE = 500_000_014;
+
+    static byte[] scopedMenu(byte[] menu, PlaylistTagsProto.Entry entry, String displayed) {
+        byte[] marked = markMenu(menu, entry, displayed);
+        var actual = source(marked);
+        if (actual == null || !actual.entry().equals(entry) || !actual.displayed().equals(displayed))
+            return unscopedMenu(menu);
+        return NativePlaylistReplacement.appendBytes(
+                NativePlaylistReplacement.without(marked, PLAYLIST_ROW_SCOPE), PLAYLIST_ROW_SCOPE, new byte[]{1});
+    }
+
+    static byte[] unscopedMenu(byte[] menu) { return NativePlaylistReplacement.without(menu, PLAYLIST_ROW_SCOPE); }
+
+    static PlaylistTagsProto.Entry playlistMenuEntry(byte[] payload) {
+        if (payload == null || payload.length > 512 * 1024) return null;
+        try {
+            if (source(payload) == null || !Arrays.equals(new ProtoMessage(payload)
+                    .messageField(PLAYLIST_ROW_SCOPE).serializedBytes(), new byte[]{1})) return null;
+            return menuEntry(payload);
         } catch (IllegalArgumentException malformed) { return null; }
     }
 
@@ -83,21 +106,58 @@ public final class PlaylistDisplay {
         } catch (IllegalArgumentException malformed) { return bytes; }
     }
 
-    private static byte[] elementRow(byte[] row) {
+    static byte[] elementForPlaylist(byte[] bytes, PlaylistTagsProto.Entry entry) {
+        byte[] result = path(bytes, row -> elementRow(row, entry),
+                ELEMENT_TYPE, COMPONENT_TYPE, COMPONENT_MODEL, RESULT_ROWS, RESULT_ROWS_ITEMS);
+        return path(result, row -> elementRow(row, entry),
+                ELEMENT_TYPE, COMPONENT_TYPE, COMPONENT_MODEL, ROW_SHELF, ROW_SHELF_ITEMS);
+    }
+
+    private static byte[] elementRow(byte[] row) { return elementRow(row, null); }
+
+    private static byte[] elementRow(byte[] row, PlaylistTagsProto.Entry pageEntry) {
+
         var tap = new ProtoMessage(row).messageField(RESULT_TAP);
         var nativeMenu = new ProtoMessage(row).messagePath(RESULT_MENU, INNERTUBE_COMMAND,
                 MENU_ENDPOINT, MENU_CONTENT, MENU);
-        var entry = PlaylistTagsProto.menuEntry(tap.serializedBytes(), nativeMenu.serializedBytes());
-        if (entry == null) return row;
+        var prior = source(nativeMenu.serializedBytes());
+        var navigation = pageEntry == null
+                ? PlaylistTagsProto.menuEntry(tap.serializedBytes(), nativeMenu.serializedBytes())
+                : PlaylistTagsProto.rowEntry(tap.serializedBytes(), pageEntry.playlist());
+        if (navigation == null || pageEntry != null && !PlaylistTagsProto.sameMenuEntry(navigation, pageEntry)) return row;
+        if (prior != null && !prior.entry().video().equals(navigation.video())) return row;
+        final var entry = pageEntry == null ? navigation : pageEntry;
         byte[] identified = path(row, menu -> markMenu(menu, entry),
                 RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
         var selection = PlaylistReplacement.mappings.selection(entry);
         if (selection == null) return identified;
-        byte[] result = path(render(identified, selection.track()),
-                menu -> replacementMenu(menu, entry, selection),
-                RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
+        byte[] result = renderPlaylistRow(identified, entry, selection);
         return PlaylistReplacement.enabled() && selection.equals(PlaylistReplacement.mappings.selection(entry))
                 ? result : identified;
+    }
+
+    static byte[] renderPlaylistRow(byte[] row, PlaylistTagsProto.Entry entry, PlaylistMappings.Selection selection) {
+        var originalMenu = new ProtoMessage(row).messagePath(RESULT_MENU, INNERTUBE_COMMAND,
+                MENU_ENDPOINT, MENU_CONTENT, MENU);
+        var previous = source(originalMenu.serializedBytes());
+        if (previous != null && !PlaylistTagsProto.sameMenuEntry(previous.entry(), entry)) return row;
+        var origin = PlaylistTagsProto.withMenuOccurrence(entry, originalMenu.serializedBytes());
+        byte[] result = path(render(row, selection.track()),
+                command -> replacementWatch(command, origin, selection), RESULT_TAP);
+        return path(result, menu -> replacementMenu(menu, origin, selection),
+                RESULT_MENU, INNERTUBE_COMMAND, MENU_ENDPOINT, MENU_CONTENT, MENU);
+    }
+
+    static byte[] replacementWatch(byte[] command, PlaylistTagsProto.Entry entry, PlaylistMappings.Selection selection) {
+        for (int[] path : new int[][]{{WATCH}, {INNERTUBE_COMMAND, WATCH}}) {
+            command = path(command, watch -> {
+                if (!entry.video().equals(new ProtoMessage(watch).stringField(1))) return watch;
+                byte[] located = NativePlaylistReplacement.appendBytes(
+                        NativePlaylistReplacement.without(watch, 2), 2, utf8(entry.playlist()));
+                return NativePlaylistReplacement.watchAt(selection.renderer(), located, true);
+            }, path);
+        }
+        return command;
     }
 
     static byte[] render(byte[] row, Track t) {

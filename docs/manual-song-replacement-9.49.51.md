@@ -1,38 +1,58 @@
 # Manual replacement: native menu identity on 9.49.51
 
-## Current behavior — 2026-12-10
+## Current behavior — native row/page context, after d31513c4
 
-This section supersedes the historical Video/MV restrictions below.
+The phone log confirmed that d31513c4 opened the editor with `entry=null` even
+though the menu header identified a song. The previous menu payload alone did
+not supply the source playlist. An unconditional editor button also exposed
+unrelated menus. Recognition now starts before the native command resolver.
 
-Manual replacement now accepts all playlist track types, including Official Audio
-and missing native MusicVideoType. PlaylistVideoType and its manual gates are
-removed from menu creation, native/Litho binding, tap selection, WatchNext row
-rewriting, automatic-switch protection and fallback queue scanning. Source menu
-markers retain only original entry A and displayed target B; old type field 5
-is ignored. Native B playback metadata remains intact.
+On stock 9.49.51, `Ladno.c` puts the actual clicked `Ladgz` row into
+`com.google.android.libraries.youtube.innertube.endpoint.tag`; `Laenp.K` obtains
+that row from the native list adapter. The command also contains its sender
+View. Its ancestry is matched to the current `Lgko` BrowseFragment root, then
+`Lhcs.b()` reads the live native browse ID. Only a `VL` playlist page and a
+single-song row qualify. Home/search/player/whole-playlist menus do not receive
+the local page-scope marker needed to create the replacement action. A cached
+menu's scope is stripped and recomputed for each command.
 
-The editor button is built independently of entry recognition and inserted after
-the native Add to Queue action. If the anchor is absent, the existing append
-fallback remains. The native menu hook does not hide the button for unknown
-identity/context, so a menu without a resolvable playlist track may also show it.
-Such a button still opens the link editor. Confirm rejects an unresolved source
-with an explicit localized error before playback, network verification or saving.
-No original ID is guessed from the player or a previous menu. Menu actions retain
-only eight small nullable-source records, not menu payloads.
+The row's immutable source proto `Ladgz.a` supplies A's WatchEndpoint. A small
+native bridge uses the existing raw element-parser clone, bypassing replacement
+hooks; it does not consult the current player, previous menu, or remove action.
+The same menu's stateless like-button header ID must match A or the currently
+rendered B in that exact row. Missing playlist IDs inherit only the live page's
+playlist. All song types are accepted, including Official Audio and read-only
+playlists. Global saving requires A and B IDs, not an occurrence. A native remove
+action may optionally enrich a known A with its occurrence; exact queue changes
+still require strict occurrence identity. Distinct occurrences of the same song
+do not prevent global mapping, while conflicting song identities are rejected.
 
-Recognition still matches IDs from the current header/watch/queue against native
-playlist context. A conflicting Watch/Queue ID is rejected independently of
-classification. Occurrence is optional for menu/global mapping; strict occurrence
-and row identity remain required for exact queue mutations.
+After save/restore/toggle, the existing refresh path re-renders the bound native
+row from its immutable original proto, preserving A and its position while
+applying B's title, artwork, artist, duration, primary playback command and native
+menu. The native render cache is disposed and the existing RecyclerView adapter
+is notified only if bytes changed. Only the rendered byte-buffer field loses
+`final`; the original proto stays final. Weak row/page/view references retain no
+payload or previous-menu ID. Existing local source markers prevent A→B→C.
 
-Tests cover entry-null button creation, insertion directly after native Add to
-Queue and duplicate prevention, header/context conflicts, occurrence-free editor
-identity, all native types and absent classification, metadata preservation,
-duplicates, direct A→B/B→C mappings and rollback. Actual device menu bytes have
-not been captured; the user confirmed 82f10b8da still lacked the button but has no
-new log. Runtime diagnostics read only the current menu: entry, headerId, item
-count and insertion/confirmation result. No additional hook, polling or request
-is added. The full Android dialog/ART behavior still needs a phone check.
+The action remains directly after Add to Queue. Native B actions and exact A
+removal continue to use existing logic. Speed & Pitch, Crossfade, PostGain,
+Spoof Streams, preview guards and mapping storage are unchanged. No network
+query, polling, SQLite, content-type gate or large cache was added. Logs are
+limited to menu/confirmation events and triggered UI updates.
+
+Validation targets only the supplied 9.49.51 arm64 APK with Patcher 2.8.2.
+The targeted JVM suite covers readonly/page scoping, missing occurrence,
+ambiguous IDs, repeated occurrences, all-type identity, five displayed fields,
+native B playback, source A preservation and independent A→B/B→C mappings.
+The real-APK regression also checks the native bridges, final-field handling
+and both shared speed/manual menu register producers. SDK DEX verification and
+static register analysis are recorded in the accompanying artifact report.
+This workspace cannot execute Android/ART. Actual native command context,
+readonly menus, immediate UI updates and native B actions still need phone
+confirmation; static inspection is not evidence of successful device behavior.
+
+## Historical implementation notes (superseded where noted)
 
 
 Base: `99e167b735c2bfe4566139eaf10622b75d9a042f`.

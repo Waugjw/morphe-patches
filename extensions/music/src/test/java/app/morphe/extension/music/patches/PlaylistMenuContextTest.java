@@ -1,0 +1,116 @@
+package app.morphe.extension.music.patches;
+
+import com.google.protobuf.CodedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+/** Native row/page joins; menus deliberately have no playlist-edit/delete endpoint. */
+public final class PlaylistMenuContextTest {
+    private static final String A = "U2do6ndKTDs", B = "bXJl5HbHfI0", C = "UTOZWO1rGzE";
+    private static byte[] field(int id, byte[] bytes) { return NativePlaylistReplacement.appendBytes(new byte[0], id, bytes); }
+    private static byte[] text(int id, String value) { return field(id, value.getBytes(StandardCharsets.UTF_8)); }
+    private static byte[] concat(byte[]... parts) throws Exception {
+        var out = new ByteArrayOutputStream(); for (byte[] b : parts) out.write(b); return out.toByteArray();
+    }
+    private static byte[] number(int field, int value) throws Exception {
+        var bytes = new ByteArrayOutputStream(); var out = CodedOutputStream.newInstance(bytes);
+        out.writeInt32(field, value); out.flush(); return bytes.toByteArray();
+    }
+    private static byte[] watch(String video, String playlist) throws Exception {
+        return field(48_687_757, concat(text(1, video), text(2, playlist)));
+    }
+    private static byte[] menu(String video) throws Exception {
+        byte[] header = field(17, concat(text(1, "like_toggle_button."), text(2, video)));
+        byte[] queue = field(1, field(66_441_108, field(3,
+                app.morphe.extension.music.patches.jam.QueueCommand.encode(video, false))));
+        return concat(header, queue);
+    }
+    private static byte[] row(String id, String playlist, String menuId) throws Exception {
+        return concat(field(4, watch(id, playlist)), text(2, "Original title"), text(3, "Original artist"),
+                field(1, field(1, field(1, text(1, "https://i.ytimg.com/vi/" + id + "/default.jpg")))),
+                field(5, field(169_495_254, field(98_150_882, field(1, field(66_439_850, menu(menuId)))))),
+                number(100, 7));
+    }
+    private static byte[] element(byte[] row) {
+        return field(153_515_154, field(172_660_663, field(1, field(405_953_475, field(6, row)))));
+    }
+    private static byte[] target(String id) throws Exception {
+        return concat(text(10, id), field(7, watch(id, "")), field(19, field(66_439_850, menu(id))));
+    }
+
+    @Test public void readonlyRowUsesItsLivePageWithoutADeleteActionOrOccurrence() throws Exception {
+        byte[] raw = element(row(A, "", A));
+        assertNull(PlaylistDisplay.menuEntry(menu(A))); // The reported failing menu shape.
+        var source = PlaylistTagsProto.playlistRowEntry(raw, "VLPLreadonly");
+        assertEquals(new PlaylistTagsProto.Entry("PLreadonly", "", A), source);
+        assertNull(PlaylistTagsProto.entry(raw)); // Strict queue mutations still require occurrence.
+        assertTrue(PlaylistTagsProto.menuMatchesRow(source, A, null));
+        byte[] scoped = PlaylistDisplay.scopedMenu(menu(A), source, A);
+        assertEquals(source, PlaylistDisplay.playlistMenuEntry(scoped));
+        assertNotNull(PlaylistReplacement.menuItemForPayload(scoped, "Replace song"));
+        assertNull(PlaylistReplacement.menuItemForPayload(menu(A), "Replace song"));
+    }
+
+    @Test public void homeSearchLibraryPlayerAndWholePlaylistAreExcluded() throws Exception {
+        byte[] raw = element(row(A, "PLreadonly", A));
+        for (String page : new String[]{"FEmusic_home", "FEmusic_search", "FEmusic_library_landing", "", "VLOLAK5uyAlbum"})
+            assertNull(PlaylistTagsProto.playlistRowEntry(raw, page));
+        assertNull(PlaylistTagsProto.playlistRowEntry(raw, null));
+        byte[] playlistHeader = field(52_666_186, text(1, "PLreadonly"));
+        assertNull(PlaylistTagsProto.playlistRowEntry(playlistHeader, "VLPLreadonly"));
+        var source = new PlaylistTagsProto.Entry("PLreadonly", "", A);
+        assertFalse(PlaylistTagsProto.menuMatchesRow(source, null, null));
+        assertFalse(PlaylistTagsProto.menuMatchesRow(source, C, B));
+    }
+
+    @Test public void sourceComesFromOriginalRowNavigationNotItsMenuOrAnotherPlaylist() throws Exception {
+        assertEquals(A, PlaylistTagsProto.playlistRowEntry(element(row(A, "", B)), "VLPL1").video());
+        assertNull(PlaylistTagsProto.playlistRowEntry(element(row(A, "PL2", A)), "VLPL1"));
+        byte[] ambiguous = concat(watch(A, "PL1"), watch(C, "PL1"));
+        assertNull(PlaylistTagsProto.playlistRowEntry(ambiguous, "VLPL1"));
+    }
+
+    @Test public void renderUpdatesEveryDisplayFieldAndNativePlaybackWithoutChangingPosition() throws Exception {
+        var entry = new PlaylistTagsProto.Entry("PLreadonly", "", A);
+        byte[] original = row(A, "", A);
+        var track = new PlaylistDisplay.Track("New title", "New artist", "https://i.ytimg.com/vi/" + B + "/default.jpg", 75);
+        var selection = new PlaylistMappings.Selection(B, track, target(B));
+        byte[] rendered = PlaylistDisplay.renderPlaylistRow(original, entry, selection);
+        var result = new ProtoMessage(rendered);
+        assertEquals("New title", result.stringField(2));
+        assertEquals("New artist • 1:15", result.stringField(3));
+        assertEquals(track.artwork(), result.messagePath(1, 1, 1).stringField(1));
+        assertEquals(B, result.messagePath(4, 48_687_757).stringField(1));
+        assertEquals("PLreadonly", result.messagePath(4, 48_687_757).stringField(2));
+        assertTrue(NativePlaylistReplacement.isLocalQueueWatch(result.messagePath(4, 48_687_757).serializedBytes()));
+        assertEquals(7, result.varintField(100));
+        assertEquals("Original title", new ProtoMessage(original).stringField(2));
+        byte[] nativeMenu = result.messagePath(5, 169_495_254, 98_150_882, 1, 66_439_850).serializedBytes();
+        assertEquals(entry, PlaylistDisplay.menuEntry(nativeMenu));
+        assertTrue(PlaylistTagsProto.menuMatchesRow(entry, B, B));
+        // B's own map may be C; it cannot change this already replaced A row into C.
+        var another = new PlaylistTagsProto.Entry("PLreadonly", "", B);
+        assertSame(rendered, PlaylistDisplay.renderPlaylistRow(rendered, another,
+                new PlaylistMappings.Selection(C, track, target(C))));
+    }
+    @Test public void anOrdinarySourceMarkerCannotExposeAnOutOfPageMenu() throws Exception {
+        var entry = new PlaylistTagsProto.Entry("PLreadonly", "", A);
+        byte[] ordinary = PlaylistDisplay.markMenu(menu(A), entry);
+        assertEquals(entry, PlaylistDisplay.menuEntry(ordinary));
+        assertNull(PlaylistReplacement.menuItemForPayload(ordinary, "Replace song"));
+        byte[] scoped = PlaylistDisplay.scopedMenu(ordinary, entry, A);
+        assertNotNull(PlaylistReplacement.menuItemForPayload(scoped, "Replace song"));
+        assertNull(PlaylistReplacement.menuItemForPayload(PlaylistDisplay.unscopedMenu(scoped), "Replace song"));
+    }
+
+    @Test public void globalIdentityCanOmitAmbiguousOccurrencesWhileQueueIdentityCannot() throws Exception {
+        byte[] first = field(48_687_757, concat(text(1, A), text(2, "PL1"), text(13, "first")));
+        byte[] second = field(48_687_757, concat(text(1, A), text(2, "PL1"), text(13, "second")));
+        byte[] sameSource = concat(first, second);
+        assertEquals(new PlaylistTagsProto.Entry("PL1", "", A), PlaylistTagsProto.playlistRowEntry(sameSource, "VLPL1"));
+        assertNull(PlaylistTagsProto.entry(sameSource));
+    }
+
+}

@@ -75,11 +75,12 @@ public final class PlaylistReplacement {
         return menuItemForPayload(PlaylistTagsPatch.serialize(menu), str("morphe_music_replace_song"));
     }
 
-    /** Recognition can fail; it never controls whether the editor button is built. */
+    /** Only a command originating from a native row on its own live playlist page may add this item. */
     static byte[] menuItemForPayload(byte[] payload, String title) {
-        var entry = PlaylistDisplay.menuEntry(payload);
+        var entry = PlaylistDisplay.playlistMenuEntry(payload);
         Logger.printInfo(() -> "Manual replacement menu: entry=" + entry
                 + " " + PlaylistDisplay.menuDiagnostic(payload) + " recognized=" + (entry != null));
+        if (entry == null) return null;
         String menuToken = java.util.UUID.randomUUID().toString();
         synchronized (menuActions) {
             menuActions.put(menuToken, new MenuAction(entry));
