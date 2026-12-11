@@ -64,6 +64,8 @@ public final class QueueOrigin {
     public static Object prepare(Object payload) {
         if (!(payload instanceof Payload parser)) return payload;
         try {
+            var queue = EnableAudioVideoSwitchPatch.capturedQueue();
+            if (queue != null && !queue.patch_atvLocal()) return payload;
             Object cached = parser.patch_queueOriginState();
             Source saved = cached instanceof Source known ? known : null;
             byte[] bytes = saved == null ? PlaylistTagsPatch.serialize(payload) : null;

@@ -23,6 +23,7 @@ import java.util.WeakHashMap;
 import java.util.concurrent.TimeUnit;
 
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.Utils;
 import app.morphe.extension.youtube.settings.Settings;
 import app.morphe.extension.youtube.shared.NavigationBar;
 
@@ -134,6 +135,28 @@ public class DisableAutoFeedRefreshPatch {
      * Page of the Shorts player.
      */
     public interface ShortsPaneFragment {
+    }
+
+    /**
+     * Page that gives the container of the pages the background color the server sends for it.
+     */
+    public interface ServerBackgroundColorPage {
+        /**
+         * Gives the container of the pages the background color the server sends for the page,
+         * as the page does when it resumes.
+         */
+        void patch_setServerBackgroundColor();
+    }
+
+    /**
+     * Search results, which give their search query to the search button of the toolbar.
+     */
+    public interface SearchQueryPage {
+        /**
+         * Gives the search query of the search results to the search button of the toolbar,
+         * as the search results do when they start.
+         */
+        void patch_setSearchQuery();
     }
 
     /**
@@ -476,12 +499,22 @@ public class DisableAutoFeedRefreshPatch {
                 } else if (pageShown instanceof NavigationBar.SearchResultsPage searchResultsPage) {
                     transaction.patch_runOnCommit(searchResultsPage::patch_showSearchResults);
                 }
+                // Other search results that stopped cleared the search query of the search button.
+                if (pageShown instanceof SearchQueryPage searchQueryPage) {
+                    transaction.patch_runOnCommit(searchQueryPage::patch_setSearchQuery);
+                }
                 PaneFragment paneFragment = (PaneFragment) pageShown;
                 TabsBarState tabsBarState = hiddenPageShown.tabsBarState;
                 if (tabsBarState != null) {
                     transaction.patch_runOnCommit(() -> tabsBarState.restore(paneFragment));
                 }
                 transaction.patch_runOnCommit(paneFragment::patch_onShown);
+                // The page style sets the background of the theme while the page is shown, and the page sets
+                // the color of the server after it, as when it resumes.
+                if (pageShown instanceof ServerBackgroundColorPage serverBackgroundColorPage) {
+                    transaction.patch_runOnCommit(() -> Utils.runOnMainThread(
+                            serverBackgroundColorPage::patch_setServerBackgroundColor));
+                }
                 action = "Showing the hidden page again";
             } else if (keepShownPage) {
                 if (backStack == null) {

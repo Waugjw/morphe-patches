@@ -49,7 +49,6 @@ import app.morphe.extension.shared.ui.SheetBottomDialog;
 
 /** Shared player sheet for the overflow and native playback speed actions. */
 final class PlaybackSpeedSheet {
-    private static final int SLIDE_DURATION_MS = 200;
     private static final BigDecimal STEP = new BigDecimal("0.01");
 
     @Nullable
@@ -135,8 +134,7 @@ final class PlaybackSpeedSheet {
                 new LinearLayout.LayoutParams(0, dp(48), 1));
         sheet.addView(actions);
 
-        dialog = SheetBottomDialog.createSlideDialog(activity, sheet,
-                ValueAnimator.areAnimatorsEnabled() ? SLIDE_DURATION_MS : 0);
+        dialog = SheetBottomDialog.createSlideDialog(activity, sheet);
         if (dialog.getWindow() != null) {
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                     | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -250,7 +248,7 @@ final class PlaybackSpeedSheet {
         }
 
         PlaybackSpeedPatch.savePlaybackSettings(speed, pitch, linked);
-        dialog.dismiss();
+        dialog.dismissImmediately();
     }
 
     private static final class FactorRow extends LinearLayout {

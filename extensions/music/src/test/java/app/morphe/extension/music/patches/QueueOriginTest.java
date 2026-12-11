@@ -12,6 +12,7 @@ import static app.morphe.extension.music.patches.PlaylistShelfBatchTest.*;
 public final class QueueOriginTest {
     static final String A="UTOZWO1rGzE", B="bXJl5HbHfI0", C="yfgu1ZJEDR4";
     boolean enabled;
+    Object oldQueue;
     static byte[] track(String id, String playlist, String occurrence, int type) {
         byte[] watch=concat(t(1,id), f(136656028,f(136657325,new byte[]{16,(byte)type})));
         if (!playlist.isEmpty()) watch=concat(watch,t(2,playlist),t(13,occurrence));
@@ -43,11 +44,15 @@ public final class QueueOriginTest {
         mappings.version++;
     }
     @Before public void setup() throws Exception {
-        LyricsTestEnv.bootstrap();enabled=Settings.MANUAL_MUSIC_REPLACEMENT.get();
+        LyricsTestEnv.bootstrap();
+        oldQueue=field(EnableAudioVideoSwitchPatch.class,"queue").get(null);
+        field(EnableAudioVideoSwitchPatch.class,"queue").set(null,new java.lang.ref.WeakReference<>(null));
+        enabled=Settings.MANUAL_MUSIC_REPLACEMENT.get();
         Settings.MANUAL_MUSIC_REPLACEMENT.save(true);PlaylistReplacement.mappings.clear();ManualSongReplacement.settled();
         field(PlaylistReplacement.class,"session").set(null,null);
     }
-    @After public void cleanup() {
+    @After public void cleanup() throws Exception {
+        field(EnableAudioVideoSwitchPatch.class,"queue").set(null,oldQueue);
         ManualSongReplacement.settled();PlaylistReplacement.mappings.clear();Settings.MANUAL_MUSIC_REPLACEMENT.save(enabled);
     }
     @Test public void nativePayloadCommandIsBWhileSourceOccurrenceRemainsA() throws Exception {
@@ -122,6 +127,17 @@ public final class QueueOriginTest {
         assertTrue(ManualSongReplacement.sent(queue,queue.patch_atvItems(),queue.rows.get(0),B,1));
         Object requested=nativePayload(track(B,"PLtest","independent-b",2));
         assertSame(requested,QueueOrigin.prepare(requested));
+    }
+    @Test public void remoteNativeQueuesKeepTheirOriginalPayload() throws Exception {
+        mapping(A,B);
+        var remote=(EnableAudioVideoSwitchPatch.QueueAccess)Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{EnableAudioVideoSwitchPatch.QueueAccess.class},(p,m,a)-> {
+                    if(m.getName().equals("patch_atvLocal"))return false;
+                    throw new UnsupportedOperationException(m.getName());
+                });
+        field(EnableAudioVideoSwitchPatch.class,"queue").set(null,new java.lang.ref.WeakReference<>(remote));
+        Object original=nativePayload(track(A,"PLtest","remote",2));
+        assertSame(original,QueueOrigin.prepare(original));
     }
     @Test public void unmarkedTargetCannotInventAnAmbiguousSourceAfterRestart() throws Exception {
         mapping(A,B);mapping(C,B);

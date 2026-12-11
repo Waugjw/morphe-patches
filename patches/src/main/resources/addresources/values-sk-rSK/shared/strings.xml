@@ -39,6 +39,7 @@ Second \"item\" text"</string>
   <string name="morphe_settings_import_failure_parse">Importovanie zlyhalo: %s</string>
   <string name="morphe_settings_navigate_up">Späť</string>
   <string name="morphe_settings_search_hint">Nastavenia vyhľadávania</string>
+  <string name="morphe_settings_search_bar_hint">%s Hľadať</string>
   <string name="morphe_settings_search_idle_description">Hľadať v nastaveniach Morphe</string>
   <string name="morphe_settings_screen_info_title">O aplikácii</string>
   <string name="morphe_settings_search_no_results_title">Nenašli sa žiadne výsledky pre \'%s\'</string>
@@ -58,6 +59,8 @@ Second \"item\" text"</string>
   <string name="morphe_settings_search_empty_history_title">História vyhľadávania je prázdna</string>
   <string name="morphe_settings_search_empty_history_summary">Pre uloženie do histórie vyhľadávania zadajte vyhľadávací dotaz a stlačte Enter</string>
   <string name="morphe_settings_search_history_title">Zobraziť históriu vyhľadávania v nastaveniach</string>
+  <string name="morphe_settings_search_bar_title">Zobrazovať vyhľadávací panel v nastaveniach</string>
+  <string name="morphe_settings_search_bar_summary">K dispozícii je obrazovka nastavení s vyhľadávacím panelom s tlačidlami Jazyk a O aplikácii namiesto názvu nastavení a tlačidla vyhľadávania</string>
   <string name="morphe_settings_name_title">Názov nastavenia Morphe</string>
   <string name="morphe_settings_name_default_item">Predvolený</string>
   <string name="morphe_settings_name_entry_2">Rozšírenia</string>
@@ -116,6 +119,11 @@ Exportujte nastavenia do súboru, aby ste ich zachovali všetky, alebo kopírujt
   <string name="morphe_settings_about_contributors_period_menu">Obdobie</string>
   <!-- Under the title of the contributors, how many are listed for the period picked. %s is the number -->
   <string name="morphe_settings_about_contributors_count">%s užívateľov</string>
+  <!-- Card that opens when a contributor is tapped, with what they committed in the period picked -->
+  <!-- Beside the name on the card, how many commits they made in the period. %s is the number: the first string is for one, the second for any other number -->
+  <string name="morphe_settings_about_contributor_commits_one">+%s commit</string>
+  <string name="morphe_settings_about_contributor_commits">+%s commitov</string>
+  <string name="morphe_settings_about_contributor_profile">Profil na GitHub</string>
   <!-- People who donate to Morphe -->
   <string name="morphe_settings_about_supporters">Krajníci</string>
   <string name="morphe_settings_about_supporters_summary">Podporovatelia na Open Collective</string>
@@ -320,9 +328,9 @@ Ak sa chcete vyvarovať zbytočným problémom, potom toto radšej &lt;b&gt;odin
   <string name="morphe_settings_ai_search_delete_message">Uvoľní %s. Ak znova vyberiete Gemma Embeddings, sťahujú sa znova cez Wi-Fi.</string>
   <string name="morphe_settings_ai_search_delete_confirm">Odstrániť</string>
   <string name="morphe_settings_ai_search_delete_keep">Ponechať</string>
-  <string name="morphe_settings_assistant_downloading">Príprava Gemini… %d%%</string>
+  <string name="morphe_settings_assistant_downloading">Príprava Gemini… %s%%</string>
   <string name="morphe_settings_assistant_downloading_starting">Príprava Gemini…</string>
-  <string name="morphe_settings_assistant_looking">Hľadanie v %1$s…</string>
+  <string name="morphe_settings_assistant_looking">Hľadám v %s…</string>
   <string name="morphe_settings_assistant_unavailable">Smart odpovede vyžadujú telefón s Gemini Nano. Namiesto toho sa použije vyhľadávanie</string>
   <string name="morphe_settings_assistant_unavailable_download">Tento telefón nemá Gemini Nano. Stiahnite si AI vyhľadávanie, aby ste našli nastavenia podľa toho, čo máte na mysli, alebo používajte vyhľadávanie podľa slov</string>
   <string name="morphe_settings_assistant_model_failed">V tomto telefóne nebolo možné spustiť AI vyhľadávanie. Namiesto toho sa použije vyhľadávanie slov</string>
@@ -331,17 +339,17 @@ Ak sa chcete vyvarovať zbytočným problémom, potom toto radšej &lt;b&gt;odin
   <string name="morphe_settings_assistant_model_download_message">AI vyhľadávanie nájde nastavenia podľa toho, čo máte na mysli, nielen podľa slov, ktoré napíšete. Stiahne si %s raz a spustí sa vo vašom telefóne, takže to, čo napíšete, z neho nikdy neodíde.</string>
   <string name="morphe_settings_assistant_model_download_confirm">Stiahnuť</string>
   <string name="morphe_settings_assistant_model_cancel">Zrušiť sťahovanie</string>
-  <string name="morphe_settings_assistant_model_downloading">Sťahovanie AI vyhľadávania… %d%%</string>
+  <string name="morphe_settings_assistant_model_downloading">Sťahovanie AI vyhľadávania… %s%%</string>
   <string name="morphe_settings_assistant_model_verifying">Kontrola sťahovania…</string>
   <string name="morphe_settings_assistant_model_loading">Spustenie AI vyhľadávania…</string>
-  <string name="morphe_settings_assistant_model_indexing">Príprava AI vyhľadávania… %d%%</string>
+  <string name="morphe_settings_assistant_model_indexing">Príprava AI vyhľadávania… %s%%</string>
   <string name="morphe_settings_assistant_model_download_failed">Stiahnutie zlyhalo. Skontrolujte pripojenie a skúste to znova.</string>
   <string name="morphe_settings_assistant_model_no_space">Nedostatočný úložný priestor. Na stiahnutie je potrebných %s voľného miesta.</string>
   <string name="morphe_settings_assistant_no_match">Morphe to zatiaľ neumie</string>
   <string name="morphe_settings_assistant_reason_match">Zodpovedá výrazu „%s“</string>
-  <string name="morphe_settings_assistant_linked_reason">Vyššie spomenuté %1$s</string>
+  <string name="morphe_settings_assistant_linked_reason">Spomenuté vyššie používateľom %s</string>
   <string name="morphe_settings_assistant_more">Ďalšie nastavenia, ktoré môžu pomôcť</string>
-  <string name="morphe_settings_assistant_builtin_header">Vo vlastných nastaveniach %1$s</string>
-  <string name="morphe_settings_assistant_builtin_help">Ťuknutím otvorte nastavenia %1$s a potom postupujte podľa cesty.</string>
+  <string name="morphe_settings_assistant_builtin_header">V nastaveniach %s</string>
+  <string name="morphe_settings_assistant_builtin_help">Ťuknutím otvorte nastavenia %s a potom postupujte podľa cesty.</string>
   <string name="morphe_settings_assistant_builtin_open_cd">%1$s, otvor nastavenia %2$s</string>
 </resources>

@@ -14,8 +14,8 @@ import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.reddit.layout.glassnav.BottomNavBarFingerprint
 import app.morphe.patches.reddit.misc.extension.sharedExtensionPatch
 import app.morphe.patches.reddit.misc.version.is_2026_24_0_or_greater
+import app.morphe.patches.reddit.misc.version.is_2026_40_0_or_greater
 import app.morphe.patches.reddit.misc.version.is_2026_45_0_or_greater
-import app.morphe.patches.reddit.misc.version.is_2026_47_0_or_greater
 import app.morphe.patches.reddit.misc.version.versionCheckPatch
 
 private const val CONTENT_DRAW_SCOPE_INTERFACE =
@@ -76,6 +76,11 @@ internal val composePatch = patch {
                     return-object v0
                 """
             )
+            addPatchInterface(
+                MODIFIER_INTERFACE,
+                "patch_then",
+                OffsetFingerprint.instructionMatches[1].methodReference
+            )
         }
 
         GetEmptyModifierFingerprint.method.addInstructions(
@@ -95,6 +100,15 @@ internal val composePatch = patch {
                 """
                     new-instance t0, ${weightInit.definingClass}
                     invoke-direct { t0, p0, p1 }, $weightInit
+                    return-object t0
+                """
+            )
+
+            NewRoundedCornerShapeFingerprint.method.addInstructions(
+                0,
+                """
+                    invoke-static { p0 }, ${RoundedCornerShapeFingerprint.originalMethod}
+                    move-result-object t0
                     return-object t0
                 """
             )
@@ -125,8 +139,8 @@ internal val composePatch = patch {
             )
         }
 
-        // Used by 2026.47.0+ code only. 2026.24.0 has no matching mutableStateOf.
-        if (is_2026_47_0_or_greater) {
+        // Used by 2026.40.0+ code only. 2026.24.0 has no matching mutableStateOf.
+        if (is_2026_40_0_or_greater) {
             NewMutableStateFingerprint.method.addInstructions(
                 0,
                 """

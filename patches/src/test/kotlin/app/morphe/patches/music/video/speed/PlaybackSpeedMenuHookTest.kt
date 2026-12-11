@@ -26,6 +26,13 @@ import kotlin.test.assertTrue
 
 class PlaybackSpeedMenuHookTest {
     @Test
+    fun `integrated bundle retains the tested Music target`() {
+        assertTrue(app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC.targets.any {
+            it.version == "9.49.51"
+        })
+    }
+
+    @Test
     fun `menu hooks preserve the list producer after parameter cloning`() {
         val apk = System.getProperty("jamApk")
         assumeTrue(!apk.isNullOrBlank()) { "Pass -PjamApk for the native menu register regression" }

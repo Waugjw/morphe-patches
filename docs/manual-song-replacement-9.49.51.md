@@ -309,3 +309,43 @@ Patcher 2.8.2 applied 68 patches to 9.49.51; 11 DEX, SDK APK/signature checks,
 passed. No ART device is available: actual cold start/process kill, player
 buffering, native preload/Crossfade timing and queue persistence ordering still
 require Android testing.
+
+## Morphe v2.6.0-dev.10 integration
+
+The native-preparation/snapshot changes were committed separately as 4490c8f8e
+on top of c286ca91e. The following integration squashes official dev.10
+59b65a078abc21f04c652ee9b1022f3cbce326c9 without merging its branch history.
+The three conflicting areas retain the shared speed-aware ExoPlayer interface
+and Crossfade release behavior, manual tap selection with the upstream native
+queue endpoint builder, and both manual replacement and new upstream settings.
+PostGain source is unchanged by this integration. The new SheetBottomDialog API
+uses dismissImmediately for Speed/Pitch Apply. Compatibility metadata explicitly
+retains the tested 9.49.51 target (upstream replaced it with 9.49.53); a test now
+checks this target, and final APK validation rejects a successful zero-patch run.
+
+Native payload preparation also leaves a known REMOTE/Cast queue untouched.
+9.49.51's native queue mode has LOCAL/REMOTE values, and its empty local backing
+store reports LOCAL. No extra network request, polling or global payload cache
+was introduced. Stored provenance is bounded per item and follows native payload
+lifetime; wire-size fixture totals above are not RAM benchmarks.
+
+All 3,725 Android-module JVM tests (2,775 Music and 950 YouTube) pass. Patch tests
+have 90 cases, 81 executed successfully and 9 explicitly skipped by their
+platform/APK gates. APK-backed native menu/register/snapshot/preparation tests
+use the supplied 9.49.51 APK. These tests cover payload serialization, duplicate
+occurrences, explicit Video state and retained insertion-receipt/playback-transfer
+regressions; they do not execute Android's queue persistence or player.
+
+Runtime limitations remain: there is no connected Android/ART device or emulator.
+SDK dexdump/D8 and custom DEX analysis cannot prove ART verification, actual first
+player request timing, native preload/Crossfade timing, process-death queue
+restoration, pause/seek transfer or ANR elimination. On the phone, verify a cold
+start and process kill after user reorder/shuffle, duplicate origins sharing B,
+rapid Next with late insertion, repeat/Crossfade and repeated A/B switches both
+playing and paused. An old unmarked B cannot be assigned a source by guessing.
+
+Final integrated APK validation: Patcher 2.8.2 applied 69 patches to the supplied
+9.49.51 APK, with no failed patches. All 11 DEX passed SDK dexdump/D8, cross-DEX
+hierarchy checks and APK/signature validation. Custom static register/access
+analysis covered 912 methods and 512 mutable field writes, and the native menu
+VerifyError regression passed. This remains static/build validation, not ART.

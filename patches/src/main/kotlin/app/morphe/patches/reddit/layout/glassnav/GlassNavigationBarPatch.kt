@@ -26,6 +26,7 @@ import app.morphe.patches.reddit.layout.autoscroll.ScreenAttachFingerprint
 import app.morphe.patches.reddit.layout.autoscroll.ScreenDetachFingerprint
 import app.morphe.patches.reddit.misc.compose.MODIFIER_INTERFACE
 import app.morphe.patches.reddit.misc.compose.ModifierCompanionFingerprint
+import app.morphe.patches.reddit.misc.compose.VerticalAlignmentConstructorFingerprint
 import app.morphe.patches.reddit.misc.compose.composePatch
 import app.morphe.patches.reddit.misc.compose.modifierType
 import app.morphe.patches.reddit.misc.feed.feedHookPatch
@@ -256,12 +257,13 @@ val glassNavigationBarPatch = patch(
         }
 
         if (is_2026_47_0_or_greater) {
+            // Leave the content padding of each screen to Reddit. Screens that end their
+            // content above the navigation bar would otherwise draw lists and sliders
+            // behind the floating bar.
             NavScreenContentStateConstructorFingerprint.method.addInstructions(
                 0,
                 """
                     invoke-static { p1 }, $EXTENSION_CLASS->setShowBottomNav(Z)V
-                    invoke-static { p2 }, $EXTENSION_CLASS->padContentForBottomNav(Z)Z
-                    move-result p2
                 """
             )
 
@@ -345,8 +347,8 @@ val glassNavigationBarPatch = patch(
 
         BottomNavButtonFingerprint.matchAll().forEach { match ->
             match.method.apply {
-                // Hook the space first, so its index stays the same.
-                val spaceIndex = match.instructionMatches[1].index
+                // Hook the space and the content first, so their indexes stay the same.
+                val spaceIndex = match.instructionMatches[3].index
                 val spaceRegister = getInstruction<OneRegisterInstruction>(spaceIndex).registerA
 
                 addInstructions(
@@ -354,6 +356,20 @@ val glassNavigationBarPatch = patch(
                     """
                         invoke-static/range { v$spaceRegister .. v$spaceRegister }, $EXTENSION_CLASS->getBarButtonTopSpace(F)F
                         move-result v$spaceRegister
+                    """
+                )
+
+                // Full modifier of the button. Drawing added at its end wraps the icon and the label,
+                // but not the ripple, which is drawn by an earlier modifier.
+                val contentIndex = match.instructionMatches[2].index
+                val contentRegister = getInstruction<OneRegisterInstruction>(contentIndex).registerA
+
+                addInstructions(
+                    contentIndex + 1,
+                    """
+                        invoke-static/range { v$contentRegister .. v$contentRegister }, $EXTENSION_CLASS->getBarButtonContentModifier($MODIFIER_INTERFACE)Ljava/lang/Object;
+                        move-result-object v$contentRegister
+                        check-cast v$contentRegister, $modifierType
                     """
                 )
 
@@ -499,17 +515,6 @@ val glassNavigationBarPatch = patch(
                     invoke-static/range { p3 .. p3 }, $TOP_TABS_EXTENSION_CLASS->getTabBarModifier($MODIFIER_INTERFACE)Ljava/lang/Object;
                     move-result-object p3
                     check-cast p3, $modifierType
-                """
-            )
-
-            val roundedCornerShapeMethod = TabRowIndicatorFingerprint.instructionMatches[1].methodReference
-
-            NewRoundedCornerShapeFingerprint.method.addInstructions(
-                0,
-                """
-                    invoke-static { p0 }, $roundedCornerShapeMethod
-                    move-result-object t0
-                    return-object t0
                 """
             )
 
