@@ -24,6 +24,7 @@ public final class PlaylistReplacement {
         volatile boolean applied;
         final String tappedOccurrence, tappedVideo;
         volatile boolean switchTapped;
+        volatile Object retryRow;
         final Map<Object, String> attempted = new IdentityHashMap<>();
         volatile long attemptVersion = -1;
         Session(String playlist, String occurrence, String video) {
@@ -210,6 +211,11 @@ public final class PlaylistReplacement {
     private static void scan(Session selected) {
         var queue = capturedQueue();
         if (!active(selected) || queue == null || !queue.patch_atvLocal() || ReplacementPreview.verifying()) return;
+        try {
+            synchronized (AutoSongVersionPatch.queueEditLock) {
+                if (!ManualSongReplacement.reconcile(queue)) return;
+            }
+        } catch (Exception ex) { return; }
         AutoSongVersionPatch.listenToQueue(queue);
         Object[] rows = queue.patch_atvItems();
         int current = queue.patch_atvCurrentIndex();
@@ -222,6 +228,7 @@ public final class PlaylistReplacement {
         }
         for (int i = current; i < Math.min(rows.length, current + LOOK_AHEAD + 1) && active(selected); i++) {
             Object row = rows[i];
+            if (ManualSongReplacement.explicitVideo(queue, row)) continue;
             var previous = ManualSongReplacement.replacedEntry(queue, row);
             byte[] payload = row instanceof Row nativeRow
                     ? PlaylistTagsPatch.serialize(nativeRow.patch_playlistPayload()) : null;
@@ -229,7 +236,7 @@ public final class PlaylistReplacement {
             if (key == null || !selected.playlist.equals(key.playlist()) || !enabled() && previous == null) continue;
             // Saving a mapping never interrupts the item already playing. Only a fresh row tap
             // may switch its exact occurrence after the native playlist has loaded.
-            if (i == current && !(selected.switchTapped && selected.tappedOccurrence.equals(key.occurrence())
+            if (i == current && row != selected.retryRow && !(selected.switchTapped && selected.tappedOccurrence.equals(key.occurrence())
                     && selected.tappedVideo.equals(key.video()))) continue;
             String currentId = queue.patch_atvVideoId(row);
             if (previous == null && !key.video().equals(currentId)) continue;
@@ -256,16 +263,20 @@ public final class PlaylistReplacement {
                 // Re-read after a mutation instead of operating on a stale queue snapshot.
                 if ("Song replaced".equals(result)) {
                     selected.applied = true;
+                    selected.retryRow = null;
                     // A native queue mutation can complete before the player callback.
                     if (i == current && id.equals(VideoInformation.getVideoId())) selected.switchTapped = false;
                     changed.set(true);
-                } else if ("Queue selection changed".equals(result)) {
-                    // Validation can race a native selection change. No confirmed edit to
-                    // remember; the next native event may retry the still-pending tap.
+                } else {
+                    // A failed native transaction is not an applied choice. Retry only
+                    // when an existing queue/player event schedules another scan.
                     selected.attempted.remove(row);
+                    selected.retryRow = row;
                 }
                 return;
-            } catch (Exception ignored) { /* Keep the source when validation fails. */ }
+            } catch (Exception ignored) {
+                selected.attempted.remove(row);
+            }
         }
     }
 }

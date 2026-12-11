@@ -252,8 +252,27 @@ public final class EnableAudioVideoSwitchPatch {
             FoundVideoDot.update();
             observeNativeChoice(id);
         });
+        QueueAccess access = capturedQueue();
+        Object row = access == null ? null : queueItem(access, access.patch_atvCurrentIndex());
+        var manual = row == null ? null : ManualSongReplacement.manualPair(access, row);
+        if (manual != null) {
+            syncManualMode(access, row, manual);
+            return;
+        }
         if (keepVideo && !busy) continueVideo(id);
         if (isBackgroundSearchEnabled()) searchInBackground(id);
+    }
+
+    static void syncManualMode(QueueAccess access, Object row, ManualSongReplacement.Pair pair) {
+        Utils.runOnMainThread(() -> {
+            String id = VideoInformation.getVideoId();
+            if (capturedQueue() != access || queueItem(access, access.patch_atvCurrentIndex()) != row
+                    || !id.equals(currentQueueVideoId(access))) return;
+            AudioVideoModeAccess mode = lastMode.get();
+            if (mode == null) return;
+            if (id.equals(pair.audio()) && !mode.patch_isAudioMode()) mode.patch_setAudioMode();
+            else if (id.equals(pair.video()) && mode.patch_isAudioMode()) mode.patch_restoreVideoMode();
+        });
     }
 
     public static void capture(QueueAccess access) {
@@ -271,6 +290,11 @@ public final class EnableAudioVideoSwitchPatch {
             if (!Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()) return false;
             AudioVideoModeAccess mode = (AudioVideoModeAccess) dispatcher;
             lastMode = new WeakReference<>(mode);
+
+            QueueAccess manualQueue = capturedQueue();
+            Object manualRow = manualQueue == null ? null : queueItem(manualQueue, manualQueue.patch_atvCurrentIndex());
+            if (manualRow != null && ManualSongReplacement.manualPair(manualQueue, manualRow) != null)
+                return switchVersion(mode, false);
 
             // A version switched to here can have no link to the original in the app,
             // so the app would only change the mode instead of returning to the original.
@@ -321,7 +345,10 @@ public final class EnableAudioVideoSwitchPatch {
         if (busy) return true;
 
         final String id = VideoInformation.getVideoId();
-        final boolean toVideo = requestsVideo(id, mode.patch_isAudioMode());
+        QueueAccess currentQueue = capturedQueue();
+        Object currentRow = currentQueue == null ? null : queueItem(currentQueue, currentQueue.patch_atvCurrentIndex());
+        var pair = currentRow == null ? null : ManualSongReplacement.manualPair(currentQueue, currentRow);
+        final boolean toVideo = pair != null ? id.equals(pair.audio()) : requestsVideo(id, mode.patch_isAudioMode());
         final WeakReference<AudioVideoModeAccess> modeRef = new WeakReference<>(mode);
         lastMode = modeRef;
         busy = true;
@@ -335,6 +362,12 @@ public final class EnableAudioVideoSwitchPatch {
                         && Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()
                         && (occurrence == null || queue.get() == access
                             && queueItem(access, access.patch_atvCurrentIndex()) == occurrence);
+                var manual = occurrence == null ? null : ManualSongReplacement.manualPair(access, occurrence);
+                if (manual != null) {
+                    if (!crossfadeBlocksSwitch()) applyVersion(access, id,
+                            toVideo ? manual.video() : manual.audio(), toVideo, modeRef, current);
+                    return;
+                }
                 Counterpart known = switchedVersions.get(id);
                 if (occurrence != null && !crossfadeBlocksSwitch()
                         && known != null && known.video == toVideo && VideoInformation.isVideoId(known.id)) {
@@ -415,6 +448,8 @@ public final class EnableAudioVideoSwitchPatch {
         }
         AudioVideoModeAccess dispatcher = mode.get();
         if (dispatcher == null) return;
+        Object sourceRow = queueItem(access, access.patch_atvCurrentIndex());
+        var manualPair = ManualSongReplacement.manualPair(access, sourceRow);
         PlaybackTransfer[] transfer = new PlaybackTransfer[1];
         boolean wasAudio = dispatcher.patch_isAudioMode();
         AutoSongVersionPatch.keepChosenVersion(target, id);
@@ -425,7 +460,7 @@ public final class EnableAudioVideoSwitchPatch {
                     SystemClock.elapsedRealtime(), active == null ? null : active.getController().getPlaybackState(), session);
             if (toVideo) dispatcher.patch_restoreVideoModeSilent();
             else dispatcher.patch_forceAudioModeSilent();
-        })) {
+        }, manualPair != null)) {
             if (transfer[0] != null && current.ok()) {
                 if (wasAudio) dispatcher.patch_forceAudioModeSilent();
                 else dispatcher.patch_restoreVideoModeSilent();
@@ -435,6 +470,8 @@ public final class EnableAudioVideoSwitchPatch {
             });
             return;
         }
+        if (manualPair != null) ManualSongReplacement.transfer(access, sourceRow,
+                queueItem(access, access.patch_atvCurrentIndex()), manualPair, toVideo);
         if (await(() -> target.equals(VideoInformation.getVideoId()), MAX_WAIT_FOR_OTHER_VERSION_MILLISECONDS)
                 && queue.get() == access && target.equals(currentQueueVideoId(access))) {
             Object selected = queueItem(access, access.patch_atvCurrentIndex());
@@ -765,16 +802,26 @@ public final class EnableAudioVideoSwitchPatch {
         long length = VideoInformation.getVideoLength();
         if (transfer.position >= MIN_POSITION_TO_RESTORE_MILLISECONDS
                 && VideoInformation.getVideoTime() < transfer.position
-                && (length <= 0 || !VideoInformation.seekTo(Math.min(transfer.position, Math.max(0, length - MIN_TIME_BEFORE_END_MILLISECONDS))))) {
+                && (length <= 0 || !VideoInformation.seekTo(playbackSeekTarget(transfer.position, length)))) {
             Utils.runOnMainThreadDelayed(() -> restorePlayback(transfer, current, switchTime), SEEK_RETRY_MILLISECONDS);
             return;
         }
-        if (ready != null && transfer.state != null && stablePlayback(transfer.state.getState())
-                && ready.getState() != transfer.state.getState() && transfer.revision == transportRevision.get()) {
-            var controls = session.getController().getTransportControls();
-            if (transfer.state.getState() == PlaybackState.STATE_PAUSED) controls.pause();
-            else controls.play();
+        if (ready != null && transfer.state != null) {
+            int action = playbackStateToRestore(transfer.state.getState(), ready.getState(),
+                    transfer.revision, transportRevision.get());
+            if (action == PlaybackState.STATE_PAUSED) session.getController().getTransportControls().pause();
+            else if (action == PlaybackState.STATE_PLAYING) session.getController().getTransportControls().play();
         }
+    }
+
+    static long playbackSeekTarget(long position, long length) {
+        // VideoInformation treats a seek at <=500 ms from the end as skip-to-end.
+        return Math.min(position, Math.max(0, length - MIN_TIME_BEFORE_END_MILLISECONDS - 1));
+    }
+
+    static int playbackStateToRestore(int saved, int ready, long savedRevision, long currentRevision) {
+        return stablePlayback(saved) && saved != ready && savedRevision == currentRevision
+                ? saved : PlaybackState.STATE_NONE;
     }
 
     static boolean stablePlayback(int state) {
@@ -868,6 +915,10 @@ public final class EnableAudioVideoSwitchPatch {
         if (access == null || !access.patch_atvLocal()) return false;
         Executor executor = access.patch_atvExecutor();
         if (executor == null) return false;
+        if (allowDuplicate) {
+            try { if (!ManualSongReplacement.reconcile(access)) return false; }
+            catch (Exception ex) { return false; }
+        }
         int[] slot = {-1};
         Object[][] before = new Object[1][];
         Object[] target = new Object[1];
@@ -884,6 +935,7 @@ public final class EnableAudioVideoSwitchPatch {
                 }
                 before[0] = items.clone();
                 slot[0] = index;
+                if (allowDuplicate && !ManualSongReplacement.sent(access, before[0], items[index], targetId, index + 1)) return;
                 access.patch_atvEnqueue(command);
             });
             int index = slot[0];
@@ -905,17 +957,30 @@ public final class EnableAudioVideoSwitchPatch {
                 if (capturedQueue() != access || !access.patch_atvLocal()
                         || access.patch_atvCurrentIndex() != index + 1
                         || !onlyInserted(before[0], access.patch_atvItems(), index, target[0])) return;
+                if (allowDuplicate) {
+                    Object[] expected = before[0].clone(); expected[index] = target[0];
+                    ManualSongReplacement.removing(expected);
+                }
+                var manual = allowDuplicate ? ManualSongReplacement.manualPair(access, before[0][index]) : null;
                 access.patch_atvRemove(before[0][index]);
+                if (allowDuplicate) ManualSongReplacement.transfer(access, before[0][index], target[0],
+                        manual, manual != null && targetId.equals(manual.video()));
                 removed[0] = true;
             });
-            return removed[0] && await(() -> capturedQueue() == access
+            boolean confirmed = removed[0] && await(() -> capturedQueue() == access
                     && access.patch_atvCurrentIndex() == index && queueItem(access, index) == target[0]
                     && onlyReplaced(before[0], access.patch_atvItems(), index), MAX_WAIT_FOR_OTHER_VERSION_MILLISECONDS);
+            if (allowDuplicate && confirmed) ManualSongReplacement.settled();
+            return confirmed;
         } catch (Exception ex) {
             Logger.printException(() -> "switchInQueue failure", ex);
             return false;
         } finally {
             int index = slot[0];
+            if (allowDuplicate && index >= 0 && !removed[0]) {
+                try { ManualSongReplacement.reconcile(access); }
+                catch (Exception ex) { Logger.printException(() -> "manual enqueue reconciliation failed", ex); }
+            }
             if (index >= 0 && !removed[0]) {
                 try {
                     runOnQueueExecutor(executor, () -> {
@@ -924,7 +989,9 @@ public final class EnableAudioVideoSwitchPatch {
                                 && access.patch_atvCurrentIndex() == index && inserted != null
                                 && targetId.equals(access.patch_atvVideoId(inserted))
                                 && onlyInserted(before[0], access.patch_atvItems(), index, inserted)) {
+                            if (allowDuplicate) ManualSongReplacement.removing(before[0]);
                             access.patch_atvRemove(inserted);
+
                         }
                     });
                 } catch (Exception ex) {

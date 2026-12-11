@@ -203,3 +203,58 @@ restore/toggle and independent mappings. The APK-backed hook regression passes
 on stock 9.49.51. An additional check of 28 captured native queue renderers
 confirms all five target metadata fields and byte-identical source watch
 commands/IDs/occurrences. These checks do not replace Android/ART device testing.
+
+## Manual insertion receipts and mapped Audio/Video pairs — based on 2f2e09f8a
+
+Manual enqueue now retains one outstanding receipt across its bounded wait. A
+failed wait does not authorize another enqueue. Existing native queue/player
+events reconcile the full item identity snapshot, including insertions arriving
+at a different index after Next. Rollback removes only the proven added item;
+if that item is playing, cleanup waits, or completes replacement only when B
+lands in A's exact original slot. Removal has its own expected snapshot: a void
+native remove call alone does not settle the receipt. A lane change discards the
+old receipt. Ambiguous changes keep the receipt pending instead of guessing a
+row or sending another B. There is no new polling, listener, timeout increase or
+unbounded retry. Failed attempts no longer permanently consume `attempted`, and
+a pending upcoming occurrence can still be replaced after it becomes current.
+
+Manual A/V pairing reads the same row's native watch config and persisted target
+renderer. Stock 9.49.51 `aoos.<clinit>` confirms ATV=1, OMV=2 and UGC=3. Only a
+proven video A → ATV B gets a manual pair; two videos do not. The existing switch
+handler chooses this pair before network/picker lookup and uses the existing
+native queue replacement and PlaybackTransfer. The pair is scoped to native
+row/lane identity, retains the source occurrence across both directions and is
+invalidated by a changed target mapping. Viewing A explicitly does not change
+the mapping and is protected from manual scan/automatic version selection.
+Pill state is published only when player ID and selected native queue item agree.
+Known manual pairs skip background version search; Crossfade restrictions stay.
+
+The existing transfer captures position, transport revision and MediaSession
+state before dispatch. It restores only after the target is confirmed, with the
+existing seek bounds/deadline and user-command cancellation. Two small pure
+calculations were extracted without changing those bounds or timings so the JVM
+suite can check duration clamp and pause/play decisions. Guard tests run the
+production restore method with an intervening command or selection change.
+Actual Android MediaSession seek/play/pause effects still need device testing.
+
+Validation before packaging: 2,723 music JVM tests pass; no failures/skips. New
+cases cover late insertion, repeated retry requests, changed insertion position,
+selected late B, deferred cleanup, asynchronous removal receipt, rapid Next,
+six A/B native switches preserving occurrence and mapping, Video→Video exclusion,
+position bounds and transport revision. APK-backed menu/bridge regression remains
+part of the final build. No Android/ART instance is available in this workspace.
+
+The duration clamp now leaves 501 ms before the target's end: VideoInformation
+uses <=500 ms to mean skip-to-end. This fixes the boundary when B is shorter
+than A, without increasing the seek timeout. Native completion records source
+identity before its worker acknowledges success; duplicate acknowledgements are
+idempotent and cannot replace A's occurrence with B's fresh endpoint.
+
+Final artifact validation: stock package 9.49.51 (94951240), arm64-v8a,
+SHA-256 4c39bbf9fd40c1b7a6894e28d313100039730c1cd5a94eb06e922a713c215c5d.
+Patcher 2.8.2 applied 68 patches; 11 DEX files passed dexdump/D8 and cross-DEX
+hierarchy validation, followed by Android SDK APK/signature checks. Static
+register/access analysis covered 881 methods and 506 field writes, including the
+menu VerifyError regression. The final DEX contains the 501-ms clamp in
+EnableAudioVideoSwitchPatch.playbackSeekTarget, not just the JVM test output.
+These are build/static checks, not an ART execution claim.

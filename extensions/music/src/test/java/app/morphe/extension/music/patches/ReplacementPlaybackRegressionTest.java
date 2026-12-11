@@ -37,6 +37,8 @@ public final class ReplacementPlaybackRegressionTest {
         @Override public Object patch_playlistPayload() {
             byte[] watch = NativePlaylistReplacement.appendBytes(text(1, id), 2, "PLtest".getBytes(StandardCharsets.UTF_8));
             watch = NativePlaylistReplacement.appendBytes(watch, 13, occurrence.getBytes(StandardCharsets.UTF_8));
+            watch = NativePlaylistReplacement.appendBytes(watch, 136656028,
+                    NativePlaylistReplacement.appendBytes(new byte[0], 136657325, new byte[]{16, 2}));
             byte[] command = NativePlaylistReplacement.appendBytes(new byte[0], 48687757, watch);
             byte[] data = NativePlaylistReplacement.appendBytes(text(10, id), 7, command);
             if (wrapped) data = NativePlaylistReplacement.appendBytes(new byte[0], 1,
@@ -49,10 +51,16 @@ public final class ReplacementPlaybackRegressionTest {
         final List<Object> rows = new ArrayList<>(List.of(new Row(A, "tap"), new Row(C, "next")));
         int index, enqueues, switches;
         boolean confirmPlayer = true;
+        boolean advanceDuringEnqueue, deferRemoval;
+        Object removalPending;
         String playing = C;
         public void patch_atvEnqueue(byte[] bytes) {
             enqueues++;
             rows.add(index + 1, new Row(QueueCommand.decode(bytes)[0], "insert" + enqueues));
+            if (advanceDuringEnqueue) { index += 2; playing = patch_atvVideoId(rows.get(index));
+                try { field(VideoInformation.class, "videoId").set(null, playing); }
+                catch (Exception e) { throw new AssertionError(e); }
+            }
         }
         void next() {
             switches++; index++;
@@ -66,6 +74,7 @@ public final class ReplacementPlaybackRegressionTest {
         public Object[] patch_atvItems() { return rows.toArray(); }
         public String patch_atvVideoId(Object row) { return ((Row)row).id(); }
         public void patch_atvRemove(Object row) {
+            if (deferRemoval) { removalPending = row; return; }
             int at = ManualQueue.index(rows.toArray(), row); rows.remove(at); if (at < index) index--;
         }
         public void patch_atvMove(int from, int to) { rows.add(to, rows.remove(from)); }
@@ -91,6 +100,7 @@ public final class ReplacementPlaybackRegressionTest {
     }
     @After public void teardown() throws Exception {
         field(PlaylistReplacement.class, "session").set(null, null);
+        ManualSongReplacement.settled();
         field(Utils.class, "context").set(null, oldContext);
         field(VideoInformation.class, "videoId").set(null, oldVideo);
         PlaylistReplacement.mappings.clear();
@@ -169,6 +179,128 @@ public final class ReplacementPlaybackRegressionTest {
         queue.rows.add(new Row(A, "tap"));
         assertFalse(PlaylistReplacement.beginQueueTap("PLtest", "tap", A));
         assertNull(field(PlaylistReplacement.class, "session").get(null));
+    }
+
+    @Test public void lateInsertionBlocksRetryUntilExactReceiptAndRemovesOnlyAddedIdentity() throws Exception {
+        tapWithMapping();
+        Object source = queue.rows.get(0);
+        Object[] before = queue.patch_atvItems();
+        assertTrue(ManualSongReplacement.sent(queue, before, source, B, 1));
+        for (int i = 0; i < 5; i++) {
+            assertFalse(ManualSongReplacement.reconcile(queue));
+            assertFalse(ManualSongReplacement.sent(queue, before, source, B, 1));
+        }
+        assertEquals(0, queue.enqueues);
+        Object late = new Row(B, "late");
+        queue.rows.add(1, late);
+        // User advanced past insertion before the worker got its native event.
+        queue.index = 2;
+        assertTrue(ManualSongReplacement.reconcile(queue));
+        assertArrayEquals(before, queue.patch_atvItems());
+        assertEquals(1, queue.index);
+        assertTrue(ManualSongReplacement.sent(queue, before, source, B, 1));
+    }
+
+    @Test public void nativeRemovalReceiptMustArriveBeforeRetryIsUnblocked() throws Exception {
+        tapWithMapping(); Object[] before = queue.patch_atvItems();
+        assertTrue(ManualSongReplacement.sent(queue, before, before[0], B, 1));
+        Object late = new Row(B, "late"); queue.rows.add(1, late);
+        queue.deferRemoval = true;
+        assertFalse(ManualSongReplacement.reconcile(queue));
+        assertSame(late, queue.removalPending);
+        assertFalse(ManualSongReplacement.reconcile(queue));
+        assertFalse(ManualSongReplacement.sent(queue, before, before[0], B, 1));
+        queue.deferRemoval = false; queue.patch_atvRemove(queue.removalPending);
+        assertTrue(ManualSongReplacement.reconcile(queue));
+        assertArrayEquals(before, queue.patch_atvItems());
+        assertEquals(0, queue.enqueues);
+    }
+
+    @Test public void selectedLateBCompletesOneReplacementWithoutDeletingPlayingItem() throws Exception {
+        tapWithMapping();
+        Object source = queue.rows.get(0);
+        assertTrue(ManualSongReplacement.sent(queue, queue.patch_atvItems(), source, B, 1));
+        Object late = new Row(B, "late"); queue.rows.add(1, late); queue.index = 1;
+        field(VideoInformation.class, "videoId").set(null, B);
+        assertTrue(ManualSongReplacement.reconcile(queue));
+        assertEquals(2, queue.rows.size()); assertSame(late, queue.rows.get(0));
+        assertEquals(0, queue.index);
+        assertEquals("tap", ManualSongReplacement.replacedEntry(queue, late).occurrence());
+    }
+
+    @Test public void lateInsertionAtDifferentNativePositionIsMatchedByFullIdentity() throws Exception {
+        tapWithMapping();
+        Object[] before = queue.patch_atvItems();
+        assertTrue(ManualSongReplacement.sent(queue, before, before[0], B, 1));
+        queue.rows.add(new Row(B, "late-after-next"));
+        assertTrue(ManualSongReplacement.reconcile(queue));
+        assertArrayEquals(before, queue.patch_atvItems());
+    }
+
+    @Test public void selectedDistantInsertionDefersRollbackUntilNativeSelectionLeavesIt() throws Exception {
+        tapWithMapping();
+        queue.rows.add(new Row(A, "far")); Object[] before = queue.patch_atvItems();
+        assertTrue(ManualSongReplacement.sent(queue, before, before[2], B, 1));
+        Object late = new Row(B, "late"); queue.rows.add(1, late); queue.index = 1;
+        assertFalse(ManualSongReplacement.reconcile(queue));
+        assertSame(late, queue.rows.get(queue.index));
+        assertFalse(ManualSongReplacement.sent(queue, before, before[2], B, 1));
+        queue.index = 2;
+        assertTrue(ManualSongReplacement.reconcile(queue));
+        assertArrayEquals(before, queue.patch_atvItems());
+    }
+
+    @Test public void rapidNextRollsBackOnlyInsertedItemAndRetriesCurrentOccurrence() throws Exception {
+        Object session = tapWithMapping();
+        queue.rows.clear(); queue.rows.add(new Row(C, "first")); queue.rows.add(new Row(A, "tap"));
+        queue.advanceDuringEnqueue = true;
+        scan(session);
+        assertEquals(2, queue.rows.size());
+        assertEquals(C, queue.patch_atvVideoId(queue.rows.get(0)));
+        assertEquals(A, queue.patch_atvVideoId(queue.rows.get(1)));
+        assertEquals(1, queue.index);
+        assertTrue(((Map<?,?>)field(session.getClass(), "attempted").get(session)).isEmpty());
+        queue.advanceDuringEnqueue = false;
+        scan(session); // existing native event, no timer/retry loop
+        assertEquals(B, queue.playing);
+        assertEquals(2, queue.rows.size());
+        assertEquals(C, queue.patch_atvVideoId(queue.rows.get(0)));
+        assertEquals(B, queue.patch_atvVideoId(queue.rows.get(1)));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test public void manualPairPreservesOccurrenceAcrossRepeatedNativeSwitches() throws Exception {
+        tapWithMapping();
+        var choices = (Map<String, PlaylistMappings.Selection>)field(PlaylistMappings.class, "decoded").get(PlaylistReplacement.mappings);
+        byte[] renderer = NativePlaylistReplacement.appendBytes(text(10, B), 7,
+                NativePlaylistReplacement.appendBytes(new byte[0], 48687757,
+                        NativePlaylistReplacement.appendBytes(text(1, B), 136656028,
+                                NativePlaylistReplacement.appendBytes(new byte[0], 136657325, new byte[]{16, 1}))));
+        choices.put(A, new PlaylistMappings.Selection(B, new PlaylistDisplay.Track("B", "artist", "cover", 120), renderer));
+        Object row = queue.rows.get(0);
+        var pair = ManualSongReplacement.manualPair(queue, row);
+        assertNotNull(pair); assertEquals(A, pair.video()); assertEquals(B, pair.audio());
+        var entry = PlaylistTagsProto.entry(PlaylistTagsPatch.serialize(((PlaylistReplacement.Row)row).patch_playlistPayload()));
+        for (int i = 0; i < 6; i++) {
+            String from = queue.patch_atvVideoId(row), to = from.equals(A) ? B : A;
+            field(VideoInformation.class, "videoId").set(null, from);
+            assertTrue(EnableAudioVideoSwitchPatch.switchManualInQueue(Utils.getContext(), queue, from, to));
+            Object next = queue.rows.get(0);
+            ManualSongReplacement.transfer(queue, row, next, pair, to.equals(A));
+            assertEquals(to, queue.playing);
+            assertEquals(entry, ManualSongReplacement.replacedEntry(queue, next));
+            assertEquals(pair, ManualSongReplacement.manualPair(queue, next));
+            assertEquals(to.equals(A), ManualSongReplacement.explicitVideo(queue, next));
+            assertEquals(B, PlaylistReplacement.mappings.get(A));
+            assertEquals(2, queue.rows.size()); row = next;
+        }
+        choices.put(A, new PlaylistMappings.Selection(B, new PlaylistDisplay.Track("B", "artist", "cover", 120),
+                NativePlaylistReplacement.appendBytes(text(10, B), 7,
+                        NativePlaylistReplacement.appendBytes(new byte[0], 48687757,
+                            NativePlaylistReplacement.appendBytes(text(1, B), 136656028,
+                                NativePlaylistReplacement.appendBytes(new byte[0], 136657325, new byte[]{16, 2}))))));
+        // An unrelated fresh row with video target type must never be treated as an A/V pair.
+        assertNull(ManualSongReplacement.manualPair(queue, new Row(A, "other")));
     }
 
     @Test public void earlyQueueThenPlayerConfirmationPreservesTapAndSwitchesExactlyOnce() throws Exception {
