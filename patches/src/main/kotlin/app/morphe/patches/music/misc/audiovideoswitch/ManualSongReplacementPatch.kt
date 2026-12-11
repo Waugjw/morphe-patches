@@ -69,9 +69,18 @@ val manualSongReplacementPatch = patch(
         val implementations = QueueItemImplementationFingerprint.matchAll()
             .map { it.originalClassDef }.distinctBy { it.type }
         val constructor = QueueItemConstructorFingerprint.originalMethod
-        val proto = constructor.parameterTypes[1].toString()
+        // Both plain renderer items (J, renderer, Z) and counterpart wrappers
+        // (J, wrapper, factory) retain their constructor payload. Reading only
+        // the wrapper type silently excludes plain items from manual switching.
         val payloads = implementations.mapNotNull { impl ->
-            val field = impl.fields.singleOrNull { it.type == proto && !AccessFlags.STATIC.isSet(it.accessFlags) }
+            val payloadTypes = impl.methods.filter {
+                it.name == "<init>" && it.parameterTypes.size == 3 &&
+                    it.parameterTypes[0].toString() == "J" &&
+                    it.parameterTypes[1].toString().startsWith("L")
+            }.map { it.parameterTypes[1].toString() }.distinct()
+            val field = impl.fields.singleOrNull {
+                it.type in payloadTypes && !AccessFlags.STATIC.isSet(it.accessFlags)
+            }
             field?.let { impl.type to it }
         }
         require(payloads.any { (type, _) -> type == constructor.definingClass }) {
@@ -84,6 +93,7 @@ val manualSongReplacementPatch = patch(
                 "iget-object v0, p0, $field\nreturn-object v0",
             )
         }
+        hookReplacementQueueDisplay(payloads.map { it.first })
         hookPlaylistShelfBatches(
             PlaylistShelfExtension.instructionMatches.first().instruction.getReference<TypeReference>()!!.type,
             WrappedPlaylistShelfBind.instructionMatches.first().fieldReference,

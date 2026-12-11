@@ -36,6 +36,35 @@ class PlaybackSpeedMenuHookTest {
                 // not the current player or last menu.
                 assertTrue(classDefBy("Lgko;").interfaces.contains(
                     "Lapp/morphe/extension/music/patches/PlaylistMenuContext\$Page;"))
+                // 9.49.51 has plain and counterpart queue items. Both must expose
+                // their ORIGINAL native payload to occurrence-aware replacement.
+                for ((type, payload) in listOf("Lhyk;" to "Lapju;", "Lhym;" to "Lapkb;")) {
+                    val item = classDefBy(type)
+                    assertTrue(item.interfaces.contains(
+                        "Lapp/morphe/extension/music/patches/PlaylistReplacement\$Row;"))
+                    val getter = item.methods.single { it.name == "patch_playlistPayload" }
+                    val read = getter.implementation!!.instructions.first()
+                        .getReference<com.android.tools.smali.dexlib2.iface.reference.FieldReference>()!!
+                    assertEquals(type, read.definingClass)
+                    assertEquals("a", read.name)
+                    assertEquals(payload, read.type)
+                }
+                for ((type, methods) in listOf("Lhyk;" to listOf("<init>", "u"), "Lhym;" to listOf("z", "w"))) {
+                    val item = classDefBy(type)
+                    assertTrue(item.interfaces.contains(
+                        "Lapp/morphe/extension/music/patches/ReplacementQueueDisplay\$Item;"))
+                    for (name in methods) assertTrue(item.methods.single { it.name == name }
+                        .implementation!!.instructions.any { instruction ->
+                            instruction.getReference<MethodReference>()?.let {
+                                it.definingClass.endsWith("/ReplacementQueueDisplay;") && it.name == "prepare"
+                            } == true
+                        }, "$type->$name must prepare metadata before any holder is bound")
+                }
+                assertTrue(classDefBy("Ljhf;").methods.flatMap {
+                    it.implementation?.instructions?.toList().orEmpty()
+                }.any { it.getReference<MethodReference>()?.let { ref ->
+                    ref.definingClass.endsWith("/ReplacementQueueDisplay;") && ref.name == "display"
+                } == true })
                 val rowClass = classDefBy("Ladgz;")
                 assertTrue(AccessFlags.FINAL.isSet(rowClass.fields.single { it.name == "a" }.accessFlags))
                 assertTrue(!AccessFlags.FINAL.isSet(rowClass.fields.single { it.type == "[B" }.accessFlags))

@@ -172,3 +172,34 @@ fixtures, not a captured payload from this device. No new native hook or other
 feature change was introduced. The menu log now also reports headerId. If it is
 null while the later SongMenuFilter log has an ID, the header is unavailable at
 this hook stage; this fallback must not guess an ID or playlist/type in that case.
+
+## Plain queue items, queue taps and display batches — after a11e753f4
+
+Stock 9.49.51 uses both `hyk(J, apju, Z)` plain items and `hym(J, apkb,
+ hcq)` counterpart wrappers. The old payload bridge selected only fields of
+`apkb`, so `hyk` failed `instanceof PlaylistReplacement.Row` and scan skipped
+it before attempting a native switch. Both implementations now expose their
+original constructor payload; neither playback identity nor WatchNext is rewritten.
+
+Up Next watch commands also carry `params`. The playlist-page tap heuristic is
+unchanged. Manual queue taps additionally require exactly one matching native
+playlist/occurrence/video tuple and the actual queue video ID. Duplicate IDs with
+different occurrences remain valid; absent or ambiguous occurrences cannot arm a
+switch. A single debug line records the accepted tap and its origin.
+
+Native renderer writes (`hyk` constructor/update and `hym.z/w`) prepare a display
+copy for every newly materialized mapped item, including continuation batches.
+The UI binder consumes this cached copy. Only title, short/long byline, artwork
+and duration change; the actual native queue item and its selection command stay
+untouched until the existing native replacement transaction switches playback.
+The cache lives on the native item, with no global holder list, listener, scroll
+scan or metadata request. There is no four-item display limit. Mapping revision,
+enabled state and native renderer identity invalidate the copy when needed.
+
+Validation: 2,711 music JVM tests pass, including resolver → session → native
+queue/player selection with plain/wrapped rows and playlist/queue commands,
+ambiguous occurrences, 25-item display batches and 10-item continuation,
+restore/toggle and independent mappings. The APK-backed hook regression passes
+on stock 9.49.51. An additional check of 28 captured native queue renderers
+confirms all five target metadata fields and byte-identical source watch
+commands/IDs/occurrences. These checks do not replace Android/ART device testing.

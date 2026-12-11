@@ -32,11 +32,15 @@ public final class ReplacementPlaybackRegressionTest {
     static byte[] text(int field, String value) {
         return NativePlaylistReplacement.appendBytes(new byte[0], field, value.getBytes(StandardCharsets.UTF_8));
     }
-    record Row(String id, String occurrence) implements PlaylistReplacement.Row {
+    record Row(String id, String occurrence, boolean wrapped) implements PlaylistReplacement.Row {
+        Row(String id, String occurrence) { this(id, occurrence, false); }
         @Override public Object patch_playlistPayload() {
             byte[] watch = NativePlaylistReplacement.appendBytes(text(1, id), 2, "PLtest".getBytes(StandardCharsets.UTF_8));
             watch = NativePlaylistReplacement.appendBytes(watch, 13, occurrence.getBytes(StandardCharsets.UTF_8));
-            byte[] data = NativePlaylistReplacement.appendBytes(new byte[0], 48687757, watch);
+            byte[] command = NativePlaylistReplacement.appendBytes(new byte[0], 48687757, watch);
+            byte[] data = NativePlaylistReplacement.appendBytes(text(10, id), 7, command);
+            if (wrapped) data = NativePlaylistReplacement.appendBytes(new byte[0], 1,
+                    NativePlaylistReplacement.appendBytes(new byte[0], 51779701, data));
             try { return app.morphe.extension.shared.innertube.Menu.MenuRenderer.parseFrom(data); }
             catch (Exception e) { throw new AssertionError(e); }
         }
@@ -106,6 +110,65 @@ public final class ReplacementPlaybackRegressionTest {
     }
     private static void scan(Object session) throws Exception {
         call(PlaylistReplacement.class, "scan", new Class<?>[]{session.getClass()}, session);
+    }
+
+    private record Command(byte[] watch) implements PlaylistTrackTapPatch.Command {
+        public Object patch_getWatchEndpoint() { return watch; }
+        public byte[] patch_serializeWatchEndpoint(Object endpoint) { return (byte[])endpoint; }
+        public Object patch_createSingleTrackCommand(Object endpoint) { throw new AssertionError(); }
+        public Object patch_createReplacementTrackCommand(byte[] endpoint) { throw new AssertionError(); }
+        public Object patch_createQueueAddCommand(byte[] endpoint) { throw new AssertionError(); }
+    }
+
+    @Test public void resolverToNativeSwitchHandlesPlainAndWrappedRows() throws Exception {
+        var oldAction = Settings.PLAYLIST_TRACK_TAP_ACTION.get();
+        Settings.PLAYLIST_TRACK_TAP_ACTION.save(PlaylistTrackTapPatch.TapAction.DEFAULT);
+        try {
+            for (boolean wrapped : new boolean[]{false, true}) {
+                for (String params : new String[]{"", "OAHyAQIIAQ%3D%3D"}) {
+                    queue.rows.clear(); queue.rows.add(new Row(A, "tap", wrapped));
+                    queue.rows.add(new Row(C, "next", wrapped)); queue.index = 0;
+                    tapWithMapping(); field(PlaylistReplacement.class, "session").set(null, null);
+                    var command = new Command(PlaylistShelfBatchTest.concat(text(1, A), text(2, "PLtest"),
+                            text(5, params), text(13, "tap")));
+                    assertSame(command, PlaylistTrackTapPatch.overrideCommand(command));
+                    Object selected = field(PlaylistReplacement.class, "session").get(null);
+                    assertNotNull(selected);
+                    field(VideoInformation.class, "videoId").set(null, A);
+                    int switches = queue.switches;
+                    scan(selected);
+                    assertEquals(B, queue.playing);
+                    assertEquals(B, queue.patch_atvVideoId(queue.rows.get(0)));
+                    assertEquals(switches + 1, queue.switches);
+                }
+            }
+        } finally { Settings.PLAYLIST_TRACK_TAP_ACTION.save(oldAction); }
+    }
+
+    @Test public void queueTapUsesExactOccurrenceAndThenSwitchesActualPlayer() throws Exception {
+        tapWithMapping();
+        field(PlaylistReplacement.class, "session").set(null, null);
+        assertFalse(PlaylistReplacement.beginQueueTap("PLother", "tap", A));
+        assertFalse(PlaylistReplacement.beginQueueTap("PLtest", "missing", A));
+        assertFalse(PlaylistReplacement.beginQueueTap("PLtest", "tap", B));
+        assertNull(field(PlaylistReplacement.class, "session").get(null));
+        queue.rows.add(new Row(A, "different")); // Duplicate video IDs are valid, occurrences differ.
+        assertTrue(PlaylistReplacement.beginQueueTap("PLtest", "tap", A));
+        Object session = field(PlaylistReplacement.class, "session").get(null);
+        field(VideoInformation.class, "videoId").set(null, A);
+        scan(session);
+        assertEquals(B, queue.playing);
+        assertEquals(B, queue.patch_atvVideoId(queue.rows.get(0)));
+        assertEquals(A, queue.patch_atvVideoId(queue.rows.get(2)));
+        assertEquals(1, queue.switches);
+    }
+
+    @Test public void ambiguousQueueOccurrenceDoesNotArmReplacement() throws Exception {
+        tapWithMapping();
+        field(PlaylistReplacement.class, "session").set(null, null);
+        queue.rows.add(new Row(A, "tap"));
+        assertFalse(PlaylistReplacement.beginQueueTap("PLtest", "tap", A));
+        assertNull(field(PlaylistReplacement.class, "session").get(null));
     }
 
     @Test public void earlyQueueThenPlayerConfirmationPreservesTapAndSwitchesExactlyOnce() throws Exception {

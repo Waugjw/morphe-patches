@@ -55,6 +55,25 @@ public final class PlaylistReplacement {
         listenForToggle();
         session = enabled() && PlaylistTagsProto.isPlaylistId(playlist) ? new Session(playlist, occurrence, video) : null;
     }
+    /** Queue taps carry params; accept only an exact, unambiguous native occurrence. */
+    static boolean beginQueueTap(String playlist, String occurrence, String video) {
+        if (!enabled() || occurrence.isEmpty() || !PlaylistTagsProto.isPlaylistId(playlist)) return false;
+        var queue = capturedQueue();
+        if (queue == null || !queue.patch_atvLocal()) return false;
+        Object[] rows = queue.patch_atvItems();
+        if (rows == null) return false;
+        int matches = 0;
+        for (Object row : rows) {
+            if (!(row instanceof Row nativeRow)) continue;
+            var entry = PlaylistTagsProto.entry(PlaylistTagsPatch.serialize(nativeRow.patch_playlistPayload()));
+            if (entry != null && playlist.equals(entry.playlist()) && occurrence.equals(entry.occurrence())
+                    && video.equals(entry.video()) && video.equals(queue.patch_atvVideoId(row))) matches++;
+        }
+        if (matches != 1) return false;
+        begin(playlist, occurrence, video);
+        return true;
+    }
+
     static boolean active(Object token) {
         Session selected = session;
         return token != null && token == selected && (enabled() || selected.applied);

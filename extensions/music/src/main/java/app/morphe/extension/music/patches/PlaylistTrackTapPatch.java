@@ -138,8 +138,15 @@ public final class PlaylistTrackTapPatch {
 
             byte[] watchBytes = command.patch_serializeWatchEndpoint(watchEndpoint);
             WatchEndpointFields fields = parseWatchEndpoint(watchBytes);
-            if (PlaylistReplacement.enabled() && isPlaylistTrackTap(fields)) {
-                PlaylistReplacement.begin(action == TapAction.DEFAULT || !isPlaylistTrackTap(fields) ? fields.playlistId : "", fields.playlistSetVideoId, fields.videoId);
+            if (PlaylistReplacement.enabled()) {
+                boolean playlistTap = isPlaylistTrackTap(fields);
+                boolean queueTap = !fields.params.isEmpty() && PlaylistReplacement.beginQueueTap(
+                        fields.playlistId, fields.playlistSetVideoId, fields.videoId);
+                if (playlistTap) PlaylistReplacement.begin(action == TapAction.DEFAULT ? fields.playlistId : "",
+                        fields.playlistSetVideoId, fields.videoId);
+                if (playlistTap || queueTap) Logger.printDebug(() -> "manual replacement tap: video="
+                        + fields.videoId + " occurrence=" + fields.playlistSetVideoId
+                        + " origin=" + (queueTap ? "queue" : "playlist"));
             }
             if (action == TapAction.DEFAULT) return command;
             if (!isPlaylistTrackTap(fields)) return command;
