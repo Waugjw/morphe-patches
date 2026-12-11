@@ -87,6 +87,7 @@ val manualSongReplacementPatch = patch(
             "Missing or ambiguous native playlist payload on ${constructor.definingClass}"
         }
         payloads.forEach { (type, field) ->
+            installQueueOrigin(type, field)
             mutableClassDefBy(type).addPatchInterface(
                 "Lapp/morphe/extension/music/patches/PlaylistReplacement\$Row;",
                 "patch_playlistPayload",

@@ -258,3 +258,54 @@ register/access analysis covered 881 methods and 506 field writes, including the
 menu VerifyError regression. The final DEX contains the 501-ms clamp in
 EnableAudioVideoSwitchPatch.playbackSeekTarget, not just the JVM test output.
 These are build/static checks, not an ART execution claim.
+
+## Native preload and durable source identity — based on c286ca91e
+
+The actual payload is prepared before native hyk/hym construction and native
+payload updates. For an exact playlist entry with validated saved metadata, the
+native renderer and its playback command become B together. A wrapper keeps its
+native identity/position but replaces its main renderer and stale counterparts;
+B's endpoint stays standalone, never B plus A's playlist/occurrence endpoint.
+Ordinary prepared items therefore require no enqueue/move/remove transaction.
+The existing insertion receipts and playback transfer remain for explicit A/V
+switches and legacy items that were already materialized.
+
+A private protobuf field on the native payload carries the original payload A,
+exact playlist/occurrence and the chosen target/temporary Video state. Native
+Lgnt persistence copies the whole payload; Lgkd restoration recreates the list in
+its saved order. The preparation hook does not change the native UID argument,
+queue index, saved position, shuffle state or list membership. An already
+prepared B returns its existing payload rather than inserting B again. Restoring
+or disabling the mapping can reconstruct the original payload without a metadata
+request. The saved original is bounded to 64 KiB; oversized input is left intact
+by the preparation hook. Parsed provenance is cached on the immutable native
+protobuf itself, and is collected with that native data.
+
+A/V resolves the exact source from this payload after RAM choices are gone,
+including different sources targeting the same B. It does not reverse-search
+mapping values. Temporary viewing of A survives serialization; updating A's
+mapped target retains that Video choice. Unmarked standalone B cached by older
+releases cannot safely reveal its lost source/occurrence; it is left untouched
+until native playlist context supplies the original entry again.
+
+The supplied ANR stack proves main holds ibs and waits for abrm; thread 22's stack
+is unavailable. The old patch snapshot used Labri.o -> abrm.subList -> backing
+store, the opposite order. AV/manual and Jam snapshots now share one native
+backing-store snapshot bridge and never acquire the observable lane monitor.
+This removes that patch-owned lock-order path; it is not a claim that all ANRs
+have been reproduced or eliminated on Android.
+
+Phase validation: 2,728 music JVM tests pass, including persisted payload
+roundtrip with RAM associations cleared, edited native order, duplicate IDs and
+multiple A -> B origins, restore/toggle, independent A -> B/B -> C, explicit Video,
+and retained receipt/rapid-Next/Crossfade/transfer regression coverage. The
+APK-backed test checks constructor payload arguments without modifying native
+UID registers, both item classes and the backing-store snapshot bridge.
+56 real plain/wrapped renderer fixtures retain exact A/playlist/occurrence while
+both native video ID and playback endpoint are B (636,434 source bytes;
+1,346,570 marked bytes across those fixtures; not an Android heap measurement).
+Patcher 2.8.2 applied 68 patches to 9.49.51; 11 DEX, SDK APK/signature checks,
+915-method/512-field-write static analysis and the menu VerifyError regression
+passed. No ART device is available: actual cold start/process kill, player
+buffering, native preload/Crossfade timing and queue persistence ordering still
+require Android testing.

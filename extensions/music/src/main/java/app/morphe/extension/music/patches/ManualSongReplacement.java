@@ -27,7 +27,7 @@ final class ManualSongReplacement {
             this(row, original, entry, null, false);
         }
     }
-    private static int type(byte[] payload) {
+    static int type(byte[] payload) {
         if (payload == null) return 0;
         var proto = new ProtoMessage(payload);
         if (proto.stringField(10).isEmpty()) proto = proto.messagePath(1, 51779701);
@@ -37,7 +37,8 @@ final class ManualSongReplacement {
         if (entry == null || !(row instanceof PlaylistReplacement.Row source)) return null;
         var selection = PlaylistReplacement.mappings.selection(entry);
         if (selection == null) return null;
-        int sourceType = type(PlaylistTagsPatch.serialize(source.patch_playlistPayload()));
+        var saved = QueueOrigin.source(row);
+        int sourceType = type(saved == null ? PlaylistTagsPatch.serialize(source.patch_playlistPayload()) : saved.original());
         return (sourceType == 2 || sourceType == 3) && type(selection.renderer()) == 1
                 ? new Pair(entry.video(), selection.target()) : null;
     }
@@ -48,6 +49,9 @@ final class ManualSongReplacement {
                 return choice.pair != null && choice.pair.audio.equals(PlaylistReplacement.mappings.get(choice.original))
                         ? choice.pair : null;
             }
+        var saved = QueueOrigin.source(row);
+        if (saved != null) return saved.target().equals(PlaylistReplacement.mappings.get(saved.entry().video()))
+                ? pair(row, saved.entry()) : null;
         Insertion tx = insertion;
         if (tx != null && tx.queue == queue && tx.owner == queue.patch_atvPrimaryLane() && row != tx.source
                 && tx.target.equals(queue.patch_atvVideoId(row))) {
@@ -62,7 +66,8 @@ final class ManualSongReplacement {
     static boolean explicitVideo(QueueAccess queue, Object row) {
         if (queue.patch_atvPrimaryLane() == lane.get())
             for (var choice : originals) if (choice.row.get() == row) return choice.explicitVideo;
-        return false;
+        var saved = QueueOrigin.source(row);
+        return saved != null && saved.video();
     }
     static void transfer(QueueAccess queue, Object before, Object after, Pair pair, boolean video) {
         // Native completion and its worker may both acknowledge the same item.
@@ -77,6 +82,13 @@ final class ManualSongReplacement {
         }
         originals.removeIf(choice -> choice.row.get() == null || choice.row.get() == before);
         originals.add(new Choice(new WeakReference<>(after), entry.video(), entry, pair, video));
+        if (after instanceof PlaylistReplacement.Row targetRow) {
+            var saved = QueueOrigin.source(before);
+            byte[] original = saved == null ? QueueOrigin.payload(before) : saved.original();
+            String mapped = PlaylistReplacement.mappings.get(entry.video());
+            if (original != null && mapped != null) targetRow.patch_setPlaylistPayload(
+                    QueueOrigin.mark(QueueOrigin.payload(after), original, mapped, video));
+        }
         if (pair != null) EnableAudioVideoSwitchPatch.syncManualMode(queue, after, pair);
     }
     private static final CopyOnWriteArrayList<Choice> originals = new CopyOnWriteArrayList<>();
@@ -95,7 +107,8 @@ final class ManualSongReplacement {
     static PlaylistTagsProto.Entry replacedEntry(QueueAccess queue, Object row) {
         if (lane.get() == queue.patch_atvPrimaryLane())
             for (var choice : originals) if (choice.row.get() == row) return choice.entry;
-        return null;
+        var saved = QueueOrigin.source(row);
+        return saved == null ? null : saved.entry();
     }
 
     static boolean protectedAt(QueueAccess queue, int index) {
@@ -113,6 +126,11 @@ final class ManualSongReplacement {
                              String target, int at) {}
     private static volatile Insertion insertion;
     private static Object[] expectedAfterRemoval;
+
+    static boolean requestedTarget(String id) {
+        Insertion tx = insertion;
+        return tx != null && tx.target.equals(id);
+    }
 
     static boolean sent(QueueAccess queue, Object[] before, Object source, String target, int at) {
         if (insertion != null) return false;

@@ -12,7 +12,10 @@ import app.morphe.extension.shared.Logger;
 import static app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch.capturedQueue;
 
 public final class PlaylistReplacement {
-    public interface Row { Object patch_playlistPayload(); }
+    public interface Row {
+        Object patch_playlistPayload();
+        default boolean patch_setPlaylistPayload(byte[] bytes) { return false; }
+    }
     static final PlaylistMappings mappings = new PlaylistMappings();
     private static final AtomicBoolean running = new AtomicBoolean();
     private static final AtomicBoolean changed = new AtomicBoolean();

@@ -48,6 +48,16 @@ class PlaybackSpeedMenuHookTest {
                     assertEquals(type, read.definingClass)
                     assertEquals("a", read.name)
                     assertEquals(payload, read.type)
+                    val ctor = item.methods.single { it.name == "<init>" }
+                    assertEquals("patch_prepareQueuePayload", ctor.implementation!!.instructions.first()
+                        .getReference<MethodReference>()?.name)
+                    val prepareCall = ctor.implementation!!.instructions.first() as RegisterRangeInstruction
+                    assertEquals(1, prepareCall.registerCount)
+                    assertEquals(ctor.implementation!!.registerCount - 2, prepareCall.startRegister,
+                        "Only the payload parameter may change; preserve native UID and constructor flags")
+                    assertTrue(item.methods.any { it.name == "patch_setPlaylistPayload" })
+                    assertTrue(classDefBy(payload).interfaces.contains(
+                        "Lapp/morphe/extension/music/patches/QueueOrigin\$Payload;"))
                 }
                 for ((type, methods) in listOf("Lhyk;" to listOf("<init>", "u"), "Lhym;" to listOf("z", "w"))) {
                     val item = classDefBy(type)
@@ -65,6 +75,19 @@ class PlaybackSpeedMenuHookTest {
                 }.any { it.getReference<MethodReference>()?.let { ref ->
                     ref.definingClass.endsWith("/ReplacementQueueDisplay;") && ref.name == "display"
                 } == true })
+                val queueSnapshot = classDefBy("Labri;").methods.single { it.name == "patch_queueSnapshot" }
+                val snapshotCode = queueSnapshot.implementation!!.instructions.toList()
+                assertTrue(snapshotCode.any { it.opcode == Opcode.MONITOR_ENTER })
+                assertTrue(snapshotCode.none { it.getReference<MethodReference>()?.let { ref ->
+                    ref.name == "subList" || ref.definingClass == "Labrm;"
+                } == true }, "Patch snapshots must not acquire the observable lane monitor")
+                assertTrue(snapshotCode.any { it.getReference<MethodReference>()?.let { ref ->
+                    ref.definingClass == "Labre;" && ref.name == "O"
+                } == true })
+                assertTrue(classDefBy("Liby;").methods.single { it.name == "patch_atvItems" }
+                    .implementation!!.instructions.any {
+                        it.getReference<MethodReference>()?.name == "patch_queueSnapshot"
+                    })
                 val rowClass = classDefBy("Ladgz;")
                 assertTrue(AccessFlags.FINAL.isSet(rowClass.fields.single { it.name == "a" }.accessFlags))
                 assertTrue(!AccessFlags.FINAL.isSet(rowClass.fields.single { it.type == "[B" }.accessFlags))
