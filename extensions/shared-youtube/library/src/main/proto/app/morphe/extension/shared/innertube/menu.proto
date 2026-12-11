@@ -61,6 +61,7 @@ message MenuNavigationItemRenderer {
     optional string morpheSmartDownloadsPinVideoId = 536870905;
     // Marks the local playback speed and pitch item.
     optional bool morphePlaybackSpeed = 536870904;
+    optional string morpheReplacementToken = 536870880;
 }
 
 message MenuText {
