@@ -48,6 +48,60 @@ public final class PlaylistDisplay {
         } catch (IllegalArgumentException malformed) { return null; }
     }
 
+    private static final int LOCAL_UNAVAILABLE_MENU = 500_000_018;
+
+    // The patch disables this capability for native layouts before 9.50.
+    static boolean supportsUnavailableRows() { return true; }
+
+    static boolean unavailable(byte[] row) {
+        if (!supportsUnavailableRows()) return false;
+        var message = new ProtoMessage(row);
+        // Native MusicTwoRowItemRenderer style 2 is rendered at 0.4 alpha on 9.50.51.
+        return message.varintField(20) == 2 && message.messageField(SHELF_ITEM_MENU).isEmpty();
+    }
+
+    static byte[] unavailableTap(byte[] row, PlaylistTagsProto.Entry entry) {
+        var message = new ProtoMessage(row);
+        byte[] primary = message.messageField(SHELF_ITEM_TAP).serializedBytes();
+        var primaryWatch = new ProtoMessage(primary).messageField(48_687_757);
+        if (entry.video().equals(primaryWatch.stringField(1))
+                && entry.playlist().equals(primaryWatch.stringField(2))) return primary;
+        byte[] secondary = message.messageField(10).serializedBytes();
+        var watch = new ProtoMessage(secondary).messageField(48_687_757);
+        if (!entry.video().equals(watch.stringField(1)) || !entry.playlist().equals(watch.stringField(2))
+                || watch.stringField(13).isEmpty() && watch.varintField(3, -1) < 0) return null;
+        // Keep the native A/playlist occurrence for queue construction. Only the
+        // separate player-fetch descriptor is changed to B's standalone command.
+        return secondary;
+    }
+
+    static byte[] scopeUnavailableMenu(byte[] menu, String browseId) {
+        if (menu == null || browseId == null) return null;
+        var marker = source(menu);
+        if (marker == null || !browseId.equals("VL" + marker.entry().playlist())
+                || !Arrays.equals(new ProtoMessage(menu).messageField(LOCAL_UNAVAILABLE_MENU).serializedBytes(), new byte[]{1}))
+            return null;
+        return playlistMenuEntry(menu) == null ? null : menu;
+    }
+
+    static byte[] markUnavailableMenu(byte[] menu) {
+        return NativePlaylistReplacement.appendBytes(NativePlaylistReplacement.without(menu, LOCAL_UNAVAILABLE_MENU),
+                LOCAL_UNAVAILABLE_MENU, new byte[]{1});
+    }
+
+    static byte[] unavailableMenu(PlaylistTagsProto.Entry entry, String title) {
+        byte[] menu = withOriginalTitle(scopedMenu(new byte[0], entry, entry.video()), title);
+        menu = markUnavailableMenu(menu);
+        var item = app.morphe.extension.shared.innertube.Menu.MenuItem.newBuilder()
+                .setMenuNavigationItemRenderer(app.morphe.extension.shared.innertube.Menu.MenuNavigationItemRenderer.newBuilder()
+                        .setText(app.morphe.extension.shared.innertube.Menu.MenuText.newBuilder()
+                                .addRuns(app.morphe.extension.shared.innertube.Menu.MenuTextRun.newBuilder()
+                                        .setText(app.morphe.extension.shared.StringRef.str("morphe_music_replace_song"))))
+                        .setMorpheReplacementToken("pending"))
+                .build().toByteArray();
+        return NativePlaylistReplacement.appendBytes(menu, 1, item);
+    }
+
     private static final int ORIGINAL_TITLE = 500_000_015;
 
     static String originalTitle(byte[] menu) { return new ProtoMessage(menu).stringField(ORIGINAL_TITLE); }
@@ -89,11 +143,15 @@ public final class PlaylistDisplay {
 
     static PlaylistTagsProto.Entry shelfEntry(ProtoMessage row, byte[] menu, String browseId) {
         var tap = PlaylistTagsProto.playlistRowEntry(row.messageField(SHELF_ITEM_TAP).serializedBytes(), browseId);
+        if (tap == null && source(menu) != null)
+            tap = PlaylistTagsProto.playlistRowEntry(row.serializedBytes(), browseId);
         if (tap == null) return null;
         var marker = source(menu);
         String displayed = marker == null ? tap.video() : marker.displayed();
         String header = menuVideo(menu);
-        if (!displayed.equals(header)) return null;
+        boolean localUnavailable = marker != null && row.varintField(20) == 2
+                && Arrays.equals(new ProtoMessage(menu).messageField(LOCAL_UNAVAILABLE_MENU).serializedBytes(), new byte[]{1});
+        if (!displayed.equals(header) && !(header == null && localUnavailable)) return null;
         if (marker == null) return PlaylistTagsProto.withMenuOccurrence(tap, menu);
         var original = marker.entry();
         if (!original.playlist().equals(tap.playlist())

@@ -1,5 +1,10 @@
 package app.morphe.patches.music.misc.audiovideoswitch
 
+import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.fieldAccess
+import app.morphe.patcher.methodCall
+import app.morphe.patches.music.interaction.playlisttracktap.CommandResolverFingerprint
+import app.morphe.patches.music.misc.playservice.is_9_50_or_greater
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.util.addMethod
@@ -33,6 +38,23 @@ internal fun installQueueOrigin(type: String, field: FieldReference) {
         move-result-object v0
         return-object v0
     """)
+    }
+    if (is_9_50_or_greater && item.methods.any { it.name == "<init>" &&
+            it.parameterTypes == listOf("J", payload.type, "Z") }) {
+        val commandType = CommandResolverFingerprint.originalMethod.parameterTypes.first().toString()
+        val eligibility = Fingerprint(
+            parameters = listOf(payload.type), returnType = "Z",
+            filters = listOf(
+                fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = payload.type, type = commandType),
+                methodCall(parameters = listOf(commandType), returnType = "Z")
+            )
+        )
+        check(AccessFlags.STATIC.isSet(eligibility.originalMethod.accessFlags))
+        eligibility.method.addInstructions(0, """
+            invoke-static { p0 }, Lapp/morphe/extension/music/patches/QueueOrigin;->beforeEligibility(Ljava/lang/Object;)Ljava/lang/Object;
+            move-result-object p0
+            check-cast p0, ${payload.type}
+        """)
     }
     val updater = item.methods.single { method -> method.parameterTypes == listOf(payload.type) &&
         method.returnType == "V" && method.implementation?.instructions?.any {

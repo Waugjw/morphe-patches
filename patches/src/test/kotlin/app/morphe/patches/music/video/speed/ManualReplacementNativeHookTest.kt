@@ -55,6 +55,19 @@ class ManualReplacementNativeHookTest {
                     assertEquals(1, bridges["patch_prepareShelfBatch"])
                     assertTrue((bridges["patch_nativePlaylistMenu"] ?: 0) > 0)
                     assertEquals(1, bridges["patch_queueSnapshot"])
+                    var eligibilityHooks = 0
+                    classDefForEach { cls ->
+                        cls.methods.forEach { method ->
+                            if (method.implementation?.instructions?.firstOrNull()
+                                    ?.getReference<MethodReference>()?.name == "beforeEligibility") {
+                                eligibilityHooks++
+                                assertEquals("Z", method.returnType)
+                                assertEquals(1, method.parameterTypes.size)
+                                assertTrue(AccessFlags.STATIC.isSet(method.accessFlags))
+                            }
+                        }
+                    }
+                    assertEquals(1, eligibilityHooks)
                     var openers = 0
                     classDefForEach { cls ->
                         cls.methods.filter { it.name == "patch_nativePlaylistMenu" }.forEach { helper ->

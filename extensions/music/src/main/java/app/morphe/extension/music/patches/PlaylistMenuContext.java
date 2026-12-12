@@ -66,8 +66,10 @@ public final class PlaylistMenuContext {
         Page page = pageOf(sender);
         String browseId = page == null ? null : page.patch_playlistBrowseId();
         try {
-            byte[] scoped = browseId == null ? null : PlaylistDisplay.scopeShelfMenu(
-                    PlaylistTagsPatch.serialize(row), PlaylistTagsPatch.serialize(menu), browseId);
+            byte[] menuBytes = PlaylistTagsPatch.serialize(menu);
+            byte[] scoped = browseId == null ? null : row == null
+                    ? PlaylistDisplay.scopeUnavailableMenu(menuBytes, browseId)
+                    : PlaylistDisplay.scopeShelfMenu(PlaylistTagsPatch.serialize(row), menuBytes, browseId);
             Logger.printDebug(() -> "Manual replacement native-open: row=" + kind(row)
                     + " page=" + browseId + " scoped=" + (scoped != null));
             return scoped == null ? null : PlaylistReplacement.injectMenu(scoped);

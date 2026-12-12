@@ -54,6 +54,8 @@ public final class PlaylistShelfBinding {
             if (candidate != null && playlist.equals(candidate.playlist())
                     && candidate.video().equals(tap.messageField(48_687_757).stringField(1))) entry = candidate;
         }
+        if (entry == null && PlaylistDisplay.unavailable(bytes))
+            entry = PlaylistTagsProto.playlistRowEntry(bytes, "VL" + playlist);
         if (entry == null) return null;
         State state = new State(item, entry);
         item.patch_shelfState(state);
@@ -76,6 +78,17 @@ public final class PlaylistShelfBinding {
                     rendered = state.original.patch_parseShelf(render(original, state.entry, choice));
                     if (!(rendered instanceof Item changed)) return row;
                     changed.patch_shelfState(state);
+                }
+                if (choice == null && enabled) {
+                    byte[] original = PlaylistTagsPatch.serialize(state.original);
+                    if (PlaylistDisplay.unavailable(original)) {
+                        String title = textRuns(new ProtoMessage(original).messageField(SHELF_ITEM_TITLE));
+                        byte[] menu = PlaylistDisplay.unavailableMenu(state.entry, title);
+                        byte[] changed = appendBytes(original, SHELF_ITEM_MENU, appendBytes(new byte[0], MENU, menu));
+                        rendered = state.original.patch_parseShelf(changed);
+                        if (!(rendered instanceof Item changedItem)) return row;
+                        changedItem.patch_shelfState(state);
+                    }
                 }
                 state.rendered = rendered;
                 state.revision = revision;
@@ -129,6 +142,16 @@ public final class PlaylistShelfBinding {
         byte[] result = bytes;
         result = path(result, m -> PlaylistDisplay.withOriginalTitle(PlaylistDisplay.replacementMenu(m, entry, selection), title),
                 SHELF_ITEM_MENU, MENU);
+        if (PlaylistDisplay.unavailable(bytes)) {
+            byte[] menu = PlaylistDisplay.replacementMenu(new byte[0], entry, selection);
+            menu = PlaylistDisplay.markUnavailableMenu(
+                    PlaylistDisplay.withOriginalTitle(PlaylistDisplay.scopedMenu(menu, entry, selection.target()), title));
+            result = appendBytes(result, SHELF_ITEM_MENU, appendBytes(new byte[0], MENU, menu));
+            byte[] tap = PlaylistDisplay.unavailableTap(bytes, entry);
+            if (tap != null) {
+                result = appendBytes(without(result, 20, SHELF_ITEM_TAP), SHELF_ITEM_TAP, tap);
+            }
+        }
         var track = selection.track();
         result = appendBytes(without(result, SHELF_ITEM_TITLE), SHELF_ITEM_TITLE, text(track.title()));
         byte[] subtitle = text(track.subtitle());
@@ -140,7 +163,8 @@ public final class PlaylistShelfBinding {
             byte[] url = track.artwork().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             thumbnails = appendBytes(new byte[0], 1, appendBytes(new byte[0], 1, url));
         }
-        byte[] imageRenderer = row.messagePath(SHELF_ITEM_IMAGE, THUMBNAIL).serializedBytes();
+        byte[] imageRenderer = PlaylistDisplay.unavailable(bytes) ? new byte[0]
+                : row.messagePath(SHELF_ITEM_IMAGE, THUMBNAIL).serializedBytes();
         imageRenderer = appendBytes(without(imageRenderer, THUMBNAIL_CONTENTS), THUMBNAIL_CONTENTS, thumbnails);
         return appendBytes(without(result, SHELF_ITEM_IMAGE), SHELF_ITEM_IMAGE,
                 appendBytes(new byte[0], THUMBNAIL, imageRenderer));

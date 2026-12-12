@@ -12,6 +12,7 @@ import static org.junit.Assert.*;
 public class PlaylistShelfBatchTest {
     private static final String B = "bXJl5HbHfI0";
     private boolean enabled;
+    private Object originalReplaceLabel;
     private final Counts counts = new Counts();
     static class Counts { int serialized, parsed; }
     static byte[] f(int field, byte[] bytes) { return NativePlaylistReplacement.appendBytes(new byte[0], field, bytes); }
@@ -65,12 +66,18 @@ public class PlaylistShelfBatchTest {
         var f = type.getDeclaredField(name); f.setAccessible(true); return f;
     }
     @Before public void setup() throws Exception {
-        LyricsTestEnv.bootstrap(); enabled = Settings.MANUAL_MUSIC_REPLACEMENT.get();
+        LyricsTestEnv.bootstrap();
+        var labels = (Map<String, app.morphe.extension.shared.StringRef>) field(app.morphe.extension.shared.StringRef.class,"strings").get(null);
+        originalReplaceLabel = labels.put("morphe_music_replace_song", app.morphe.extension.shared.StringRef.constant("Replace song"));
+        enabled = Settings.MANUAL_MUSIC_REPLACEMENT.get();
         Settings.MANUAL_MUSIC_REPLACEMENT.save(true);
         field(PlaylistReplacement.class, "session").set(null, null);
         PlaylistReplacement.mappings.clear();
     }
     @After public void cleanup() throws Exception {
+        var labels = (Map<String, app.morphe.extension.shared.StringRef>) field(app.morphe.extension.shared.StringRef.class,"strings").get(null);
+        if (originalReplaceLabel == null) labels.remove("morphe_music_replace_song");
+        else labels.put("morphe_music_replace_song", (app.morphe.extension.shared.StringRef) originalReplaceLabel);
         ((Map<?,?>)field(PlaylistShelfBinding.class, "owners").get(null)).clear();
         PlaylistReplacement.mappings.clear(); Settings.MANUAL_MUSIC_REPLACEMENT.save(enabled);
     }
@@ -81,7 +88,7 @@ public class PlaylistShelfBatchTest {
         ((GlobalSongMappings)field(PlaylistMappings.class, "cache").get(mappings)).put(source, target);
         ((Map<String,PlaylistMappings.Selection>)field(PlaylistMappings.class, "decoded").get(mappings)).put(source,
                 new PlaylistMappings.Selection(target, new PlaylistDisplay.Track("Target " + target, "Artist", "https://cover", 123),
-                        f(19, f(66439850, menu(target)))));
+                        concat(t(10,target),f(7,f(48687757,t(1,target))), f(19, f(66439850, menu(target))))));
         mappings.version++;
     }
     List<Object> batch(int start, int size, boolean wrapped) throws Exception {
@@ -108,6 +115,63 @@ public class PlaylistShelfBatchTest {
         assertEquals("Target " + B, rendered.messagePath(3, 1).stringField(1));
         assertArrayEquals(tap, rendered.messageField(5).serializedBytes());
         assertTrue(rendered.messageField(9).isEmpty());
+    }
+    @Test public void unavailableRowGetsOnlyLocalOverflowAndRestoresOriginalWhenDisabled() throws Exception {
+        String id = "UTOZWO1rGzE";
+        byte[] original = concat(NativePlaylistReplacement.without(row(id,"unavailable-occurrence","PLtest"),9),
+                new byte[]{(byte)160,1,2});
+        Object source = nativeRow(original, counts);
+        Object rendered = PlaylistShelfBinding.prepare(source,"PLtest");
+        byte[] changed = bytes(rendered);
+        assertArrayEquals(original, NativePlaylistReplacement.without(changed,9));
+        assertEquals(2,new ProtoMessage(changed).varintField(20));
+        byte[] menu = new ProtoMessage(changed).messagePath(9,66439850).serializedBytes();
+        byte[] scoped = PlaylistDisplay.scopeShelfMenu(changed,menu,"VLPLtest");
+        assertNotNull(scoped);
+        assertNotNull(PlaylistDisplay.scopeUnavailableMenu(menu,"VLPLtest"));
+        assertNull(PlaylistDisplay.scopeUnavailableMenu(menu,"VLPLother"));
+        assertNull(PlaylistDisplay.scopeUnavailableMenu(menu,"FEhome"));
+        byte[] opened = PlaylistReplacement.injectMenu(scoped,"Replace song");
+        assertFalse(Arrays.equals(menu,opened));
+        assertEquals(1,new ProtoMessage(opened).repeatedMessageField(1).size());
+        String token = new ProtoMessage(opened).messagePath(1,66441155).stringField(536870880);
+        assertNotEquals("pending",token);
+        assertFalse(token.isEmpty());
+        assertNull(PlaylistDisplay.scopeShelfMenu(changed,menu,"FEhome"));
+        mapping(id,B);
+        Object replaced = PlaylistShelfBinding.prepare(rendered,"PLtest");
+        byte[] replacement = bytes(replaced);
+        assertEquals("Target " + B,new ProtoMessage(replacement).messagePath(3,1).stringField(1));
+        assertEquals(0,new ProtoMessage(replacement).varintField(20));
+        byte[] replacementMenu = new ProtoMessage(replacement).messagePath(9,66439850).serializedBytes();
+        assertNotNull(PlaylistDisplay.scopeShelfMenu(replacement,replacementMenu,"VLPLtest"));
+        assertNotNull(PlaylistDisplay.scopeUnavailableMenu(replacementMenu,"VLPLtest"));
+        assertEquals(id,PlaylistDisplay.menuEntry(replacementMenu).video());
+        PlaylistReplacement.mappings.clear();
+        Object restored = PlaylistShelfBinding.prepare(replaced,"PLtest");
+        assertArrayEquals(original,NativePlaylistReplacement.without(bytes(restored),9));
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+        assertArrayEquals(original,bytes(PlaylistShelfBinding.prepare(restored,"PLtest")));
+    }
+    @Test public void unavailableRowWithNoPrimaryActionUsesItsExactNativeSecondaryOccurrence() throws Exception {
+        String id = "UTOZWO1rGzE";
+        byte[] available = row(id,"unavailable-exact-occurrence","PLtest");
+        byte[] secondary = new ProtoMessage(available).messageField(5).serializedBytes();
+        byte[] original = concat(NativePlaylistReplacement.without(available,5,9),f(10,secondary),
+                new byte[]{(byte)160,1,2});
+        Object source = nativeRow(original,counts);
+        Object localMenu = PlaylistShelfBinding.prepare(source,"PLtest");
+        assertTrue(new ProtoMessage(bytes(localMenu)).messageField(5).isEmpty());
+        assertEquals(2,new ProtoMessage(bytes(localMenu)).varintField(20));
+        mapping(id,B);
+        Object replaced = PlaylistShelfBinding.prepare(localMenu,"PLtest");
+        assertArrayEquals(secondary,new ProtoMessage(bytes(replaced)).messageField(5).serializedBytes());
+        assertEquals(0,new ProtoMessage(bytes(replaced)).varintField(20));
+        assertNull(PlaylistDisplay.unavailableTap(concat(f(10,f(48687757,t(1,id))),
+                new byte[]{(byte)160,1,2}),new PlaylistTagsProto.Entry("PLtest","",id)));
+        PlaylistReplacement.mappings.clear();
+        assertArrayEquals(original,NativePlaylistReplacement.without(bytes(
+                PlaylistShelfBinding.prepare(replaced,"PLtest")),9));
     }
     @Test public void disabledFreshBatchDoesNotParseNativeRows() {
         Settings.MANUAL_MUSIC_REPLACEMENT.save(false);

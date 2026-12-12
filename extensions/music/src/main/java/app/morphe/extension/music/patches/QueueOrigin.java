@@ -22,8 +22,9 @@ public final class QueueOrigin {
         String video = row.stringField(10);
         // Native queue payloads can omit playlist context. Their own video ID is
         // sufficient for a global mapping. Native item UID remains the queue identity.
+        String endpointVideo = navigation.messageField(48_687_757).stringField(1);
         if (!GlobalSongMappings.validId(video)
-                || !video.equals(navigation.messageField(48_687_757).stringField(1))) return null;
+                || !endpointVideo.isEmpty() && !video.equals(endpointVideo)) return null;
         var entry = PlaylistTagsProto.menuEntry(navigation.serializedBytes());
         return entry == null ? new PlaylistTagsProto.Entry("", "", video) : entry;
     }
@@ -69,6 +70,12 @@ public final class QueueOrigin {
             return decoded;
         }
         return source(PlaylistTagsPatch.serialize(payload));
+    }
+
+    /** The native eligibility check can run before any queue item exists. */
+    public static Object beforeEligibility(Object payload) {
+        // A persisted B must also restore A before eligibility when the feature is off.
+        return prepare(payload);
     }
 
     /** Called before a native item consumes its payload, including native cold restore. */

@@ -78,6 +78,13 @@ public final class PlaylistReplacement {
         return true;
     }
 
+    static boolean freshTap(PlaylistTagsProto.Entry entry) {
+        Session selected = session;
+        return selected != null && selected.switchTapped && selected.playlist.equals(entry.playlist())
+                && selected.tappedVideo.equals(entry.video())
+                && !selected.tappedOccurrence.isEmpty() && selected.tappedOccurrence.equals(entry.occurrence());
+    }
+
     static boolean active(Object token) {
         Session selected = session;
         return token != null && token == selected && (enabled() || selected.applied);
@@ -116,7 +123,17 @@ public final class PlaylistReplacement {
                 if (tag == 10) {
                     byte[] item = input.readByteArray();
                     var row = new ProtoMessage(item);
-                    if (!row.messageField(66_441_155).stringField(MENU_ACTION_TOKEN).isEmpty()) return payload;
+                    String existingToken = row.messageField(66_441_155).stringField(MENU_ACTION_TOKEN);
+                    if (!existingToken.isEmpty() && !"pending".equals(existingToken)) return payload;
+                    if ("pending".equals(existingToken)) {
+                        // A cached row's placeholder must get a token for this menu opening.
+                        return PlaylistDisplay.path(payload, existing -> {
+                            if (new ProtoMessage(existing).messageField(66_441_155)
+                                    .stringField(MENU_ACTION_TOKEN).isEmpty()) return existing;
+                            byte[] fresh = menuItemForPayload(payload, title);
+                            return fresh == null ? existing : fresh;
+                        }, 1);
+                    }
                     if (anchor < 0 && PlaylistDisplay.isAddToQueue(row)) anchor = input.getTotalBytesRead();
                 } else if (!input.skipField(tag)) return payload;
             }

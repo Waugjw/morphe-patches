@@ -208,6 +208,102 @@ public final class QueueOriginTest {
         Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
         assertArrayEquals(original,bytes(QueueOrigin.prepare(prepared)));
     }
+    @Test public void unavailablePayloadGetsPlayableBAtItsNativePositionBeforeEligibility() throws Exception {
+        mapping(A,B);
+        byte[] original = NativePlaylistReplacement.without(track(A,"PLtest","unavailable",2),7);
+        Object payload = nativePayload(original);
+        var prepared = QueueOrigin.beforeEligibility(payload);
+        assertEquals(B,QueueOrigin.renderer(bytes(prepared)).stringField(10));
+        assertEquals(B,QueueOrigin.renderer(bytes(prepared)).messagePath(7,48687757).stringField(1));
+        assertArrayEquals(original,QueueOrigin.source(bytes(prepared)).original());
+        assertEquals(A,QueueOrigin.source(bytes(prepared)).entry().video());
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+        assertSame(payload,QueueOrigin.beforeEligibility(payload));
+        assertArrayEquals(original,bytes(QueueOrigin.beforeEligibility(prepared)));
+    }
+    static final class PlaybackDescriptor implements ManualPlaybackDispatch.Descriptor {
+        final byte[] command;
+        int copies;
+        PlaybackDescriptor(byte[] command) { this.command = command; }
+        public byte[] patch_manualWatchCommand() { return command; }
+        public Object patch_manualPlayback(byte[] watch) {
+            copies++;
+            return new PlaybackDescriptor(f(48687757,watch));
+        }
+    }
+
+    @Test public void mediaLoadUsesBWithoutSendingAPlaylistOrOccurrenceAndKeepsResumePosition() throws Exception {
+        mapping(A,B); mapping(B,C);
+        byte[] command = new ProtoMessage(track(A,"PLtest","second-A",2)).messageField(7).serializedBytes();
+        command = PlaylistDisplay.path(command, watch -> concat(watch,new byte[]{61,0,0,40,66}),48687757);
+        byte[] before = command.clone();
+        var original = new PlaybackDescriptor(command);
+        var replacement = (PlaybackDescriptor)ManualPlaybackDispatch.prepare(original);
+        assertEquals(1, original.copies);
+        assertEquals(A,new ProtoMessage(original.command).messageField(48687757).stringField(1));
+        var target = new ProtoMessage(replacement.command).messageField(48687757);
+        assertEquals(B,target.stringField(1));
+        assertEquals("",target.stringField(2));
+        assertEquals("",target.stringField(13));
+        assertArrayEquals(before,original.command);
+        assertSame(replacement,ManualPlaybackDispatch.prepare(replacement));
+        assertEquals(0,replacement.copies);
+        assertArrayEquals(new byte[]{61,0,0,40,66},java.util.Arrays.copyOfRange(
+                target.serializedBytes(),target.serializedBytes().length-5,target.serializedBytes().length));
+    }
+
+    @Test public void standaloneVideoIntentDoesNotGetForcedBackToManualAudio() throws Exception {
+        mapping(A,B);
+        var original = new PlaybackDescriptor(new ProtoMessage(track(A,"","",2)).messageField(7).serializedBytes());
+        assertSame(original,ManualPlaybackDispatch.prepare(original));
+        assertEquals(0,original.copies);
+    }
+
+    @Test public void persistedVideoChoiceSurvivesPlayerFetchButNewExactTapCanChooseReplacement() throws Exception {
+        mapping(A,B);
+        byte[] original = track(A,"PLtest","exact-a",2);
+        Object payload = nativePayload(QueueOrigin.mark(original,original,B,true));
+        PlaylistReplacement.Row row = () -> payload;
+        Object owner = new Object();
+        Object queue = Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{EnableAudioVideoSwitchPatch.QueueAccess.class},(proxy,method,args) -> switch(method.getName()) {
+                    case "patch_atvLocal" -> true;
+                    case "patch_atvCurrentIndex" -> 0;
+                    case "patch_atvItems" -> new Object[]{row};
+                    case "patch_atvVideoId" -> A;
+                    case "patch_atvPrimaryLane" -> owner;
+                    default -> throw new AssertionError(method.getName());
+                });
+        field(EnableAudioVideoSwitchPatch.class,"queue").set(null,new java.lang.ref.WeakReference<>(queue));
+        var descriptor = new PlaybackDescriptor(new ProtoMessage(original).messageField(7).serializedBytes());
+        assertSame(descriptor,ManualPlaybackDispatch.prepare(descriptor));
+        assertEquals(0,descriptor.copies);
+        PlaylistReplacement.begin("PLtest","exact-a",A);
+        assertNotSame(descriptor,ManualPlaybackDispatch.prepare(descriptor));
+        assertEquals(1,descriptor.copies);
+    }
+
+    @Test public void explicitStandaloneCommandIsNotOverriddenByPlaylistDataInDescriptor() throws Exception {
+        mapping(A,B);
+        byte[] standalone = new ProtoMessage(track(A,"","",2)).messageField(7).serializedBytes();
+        byte[] playlist = new ProtoMessage(track(A,"PLtest","exact-a",2)).messageField(7).serializedBytes();
+        ManualPlaybackDispatch.Descriptor descriptor = new ManualPlaybackDispatch.Descriptor() {
+            public byte[] patch_manualOriginalCommand() { return standalone; }
+            public byte[] patch_manualWatchCommand() { return playlist; }
+            public Object patch_manualPlayback(byte[] watch) { throw new AssertionError("explicit intent overridden"); }
+        };
+        assertSame(descriptor,ManualPlaybackDispatch.prepare(descriptor));
+    }
+
+    @Test public void disabledPlaybackDispatchDoesNotReadTheDescriptor() {
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+        ManualPlaybackDispatch.Descriptor descriptor = new ManualPlaybackDispatch.Descriptor() {
+            public byte[] patch_manualWatchCommand() { throw new AssertionError("disabled descriptor access"); }
+            public Object patch_manualPlayback(byte[] watch) { throw new AssertionError("disabled copy"); }
+        };
+        assertSame(descriptor,ManualPlaybackDispatch.prepare(descriptor));
+    }
+
     @Test public void unmarkedTargetCannotInventAnAmbiguousSourceAfterRestart() throws Exception {
         mapping(A,B);mapping(C,B);
         assertNull(QueueOrigin.source(track(B,"","",1)));

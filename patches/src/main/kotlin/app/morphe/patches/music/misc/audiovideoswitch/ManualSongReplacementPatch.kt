@@ -8,6 +8,8 @@ import app.morphe.patcher.opcode
 import app.morphe.patcher.string
 import com.android.tools.smali.dexlib2.Opcode
 import app.morphe.patcher.util.getReference
+import app.morphe.patcher.util.returnEarly
+import app.morphe.patches.music.misc.playservice.is_9_50_or_greater
 import app.morphe.patches.music.interaction.downloads.MenuItemClickFingerprint
 import app.morphe.patches.shared.misc.fix.proto.fixProtoLibraryPatch
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
@@ -57,6 +59,8 @@ val manualSongReplacementPatch = patch(
     )
     compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
     execute {
+        Fingerprint(definingClass = "Lapp/morphe/extension/music/patches/PlaylistDisplay;",
+            name = "supportsUnavailableRows").method.returnEarly(is_9_50_or_greater)
         hookPlaylistMenuContext()
         hookElement("Lapp/morphe/extension/music/patches/PlaylistDisplay;->element")
         PreferenceScreen.PLAYER.addPreferences(
@@ -107,4 +111,6 @@ val manualSongReplacementPatch = patch(
             """)
         }
     }
+    finalize { hookManualPlayback() }
+
 }
