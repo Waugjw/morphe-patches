@@ -1,6 +1,6 @@
 /*
  * Copyright 2026 Morphe.
- * https://github.com/MorpheApp/morphe-patches
+ * https://github.com/MorpheApp/morphe-patches/pull/6278
  *
  * See the included NOTICE file for GPLv3 Section 7 terms that apply to this code.
  */
@@ -13,7 +13,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.animation.LinearInterpolator;
 
-/** Vector glyphs shared by the sheet and the player confirmation. */
+/** Animated icons of the playback speed sheet. */
 final class PlaybackSpeedGlyphs {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF bounds = new RectF();
@@ -32,10 +32,6 @@ final class PlaybackSpeedGlyphs {
 
     static float lerp(float start, float end, float progress) {
         return start + (end - start) * progress;
-    }
-
-    static float phase(float progress, float start, float end) {
-        return Math.max(0f, Math.min(1f, (progress - start) / (end - start)));
     }
 
     static float ease(float progress) {

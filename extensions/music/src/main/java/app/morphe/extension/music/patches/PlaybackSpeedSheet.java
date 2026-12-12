@@ -1,6 +1,6 @@
 /*
  * Copyright 2026 Morphe.
- * https://github.com/MorpheApp/morphe-patches
+ * https://github.com/MorpheApp/morphe-patches/pull/6278
  *
  * See the included NOTICE file for GPLv3 Section 7 terms that apply to this code.
  */
@@ -15,7 +15,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -29,9 +28,9 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.text.method.DigitsKeyListener;
 import android.view.Gravity;
-import android.view.inputmethod.EditorInfo;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -42,6 +41,8 @@ import android.widget.TextView;
 import androidx.annotation.Nullable;
 
 import java.math.BigDecimal;
+import java.util.Locale;
+import java.util.function.Consumer;
 
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.theme.ThemeUtils;
@@ -181,7 +182,7 @@ final class PlaybackSpeedSheet {
         return button;
     }
 
-    private static void onTextChange(EditText input, java.util.function.Consumer<CharSequence> changed) {
+    private static void onTextChange(EditText input, Consumer<CharSequence> changed) {
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
@@ -192,7 +193,7 @@ final class PlaybackSpeedSheet {
     }
 
     private static String formatFactor(float factor) {
-        return factor == 1f ? "1.00" : Float.toString(factor);
+        return String.format(Locale.US, "%.2f", factor);
     }
 
     private void updateLink(boolean animate) {
@@ -206,9 +207,9 @@ final class PlaybackSpeedSheet {
     private void reset() {
         link.setChecked(false);
         speedInput.setError(null);
-        speedInput.setText("1.00");
+        speedInput.setText(formatFactor(PlaybackSpeedPatch.DEFAULT_FACTOR));
         pitchInput.setError(null);
-        pitchInput.setText("1.00");
+        pitchInput.setText(formatFactor(PlaybackSpeedPatch.DEFAULT_FACTOR));
         if (resetMotion != null) resetMotion.cancel();
         if (!ValueAnimator.areAnimatorsEnabled()) return;
         resetMotion = PlaybackSpeedGlyphs.timeline(460);
@@ -221,13 +222,12 @@ final class PlaybackSpeedSheet {
 
     @Nullable
     private static Float readFactor(EditText input) {
-        try {
-            return Settings.parsePlaybackFactor(input.getText().toString());
-        } catch (IllegalArgumentException ex) {
+        Float factor = PlaybackSpeedPatch.parseFactor(input.getText().toString());
+        if (factor == null) {
             input.setError(str("morphe_music_playback_factor_error"));
             input.requestFocus();
-            return null;
         }
+        return factor;
     }
 
     private void apply() {
@@ -237,17 +237,15 @@ final class PlaybackSpeedSheet {
         boolean linked = link.isChecked();
         Float pitch;
         if (linked) {
-            try {
-                pitch = Settings.parsePlaybackFactor(independentPitch);
-            } catch (IllegalArgumentException ex) {
-                pitch = Settings.PLAYBACK_PITCH.get();
-            }
+            // Keep the pitch to use when the speed and pitch are not linked anymore.
+            pitch = PlaybackSpeedPatch.parseFactor(independentPitch);
+            if (pitch == null) pitch = Settings.PLAYBACK_PITCH.get();
         } else {
             pitch = readFactor(pitchInput);
             if (pitch == null) return;
         }
 
-        PlaybackSpeedPatch.savePlaybackSettings(speed, pitch, linked);
+        PlaybackSpeedPatch.saveSettings(speed, pitch, linked);
         dialog.dismissImmediately();
     }
 
@@ -306,11 +304,9 @@ final class PlaybackSpeedSheet {
             values.addView(input, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
             values.addView(up, new LayoutParams(dp(48), dp(48)));
             onTextChange(input, text -> {
-                try {
-                    icon.update(Settings.parsePlaybackFactor(text.toString()));
-                } catch (IllegalArgumentException ignored) {
-                    // Keep the last valid preview while editing a partial value.
-                }
+                // Keep the last valid preview while a partial value is typed.
+                Float factor = PlaybackSpeedPatch.parseFactor(text.toString());
+                if (factor != null) icon.update(factor);
             });
         }
 
@@ -327,8 +323,8 @@ final class PlaybackSpeedSheet {
             if (current == null) return;
             BigDecimal value = new BigDecimal(Float.toString(current))
                     .add(increase ? STEP : STEP.negate())
-                    .max(new BigDecimal(Float.toString(Settings.MIN_PLAYBACK_FACTOR)))
-                    .min(new BigDecimal(Float.toString(Settings.MAX_PLAYBACK_FACTOR)));
+                    .max(new BigDecimal(Float.toString(PlaybackSpeedPatch.MIN_FACTOR)))
+                    .min(new BigDecimal(Float.toString(PlaybackSpeedPatch.MAX_FACTOR)));
             input.setError(null);
             input.setText(value.toPlainString());
             input.setSelection(input.length());

@@ -537,7 +537,12 @@ val videoInformationPatch = patch(
     }
 }
 
-internal fun addExoPlayerHooks(extensionClass: String, usePlayerParameters: Boolean = false) {
+/**
+ * @param overridePlaybackParameters If the extension class overrides the speed and pitch of each player with
+ * `float[] overridePlaybackParameters(ExoPlayerInterface, float, float)`, which returns null to keep them.
+ * Otherwise it has `float overridePlaybackSpeed(float)` and `float overridePlaybackPitch(float, float)`.
+ */
+internal fun addExoPlayerHooks(extensionClass: String, overridePlaybackParameters: Boolean = false) {
     val playbackParametersType = PlaybackParametersToStringFingerprint.classDef.type
 
     // The PlaybackParameters primary constructor with 2 arguments (speed, pitch).
@@ -559,20 +564,20 @@ internal fun addExoPlayerHooks(extensionClass: String, usePlayerParameters: Bool
 
     // Every speed the app sets passes through here, including when a new track loads.
     // Need to construct new PlaybackParameters instance as it has final fields.
-    val overrideInstructions = if (usePlayerParameters) {
+    val overrideInstructions = if (overridePlaybackParameters) {
         """
             iget v0, p1, $playbackParametersSpeedField
             iget v1, p1, $playbackParametersPitchField
             invoke-static { p0, v0, v1 }, $extensionClass->overridePlaybackParameters(${EXTENSION_EXOPLAYER_INTERFACE}FF)[F
-            move-result-object v1
-            if-eqz v1, :native_parameters
+            move-result-object t0
+            if-eqz t0, :app_parameters
             const/4 v0, 0x0
-            aget v0, v1, v0
-            const/4 p1, 0x1
-            aget v1, v1, p1
+            aget v0, t0, v0
+            const/4 v1, 0x1
+            aget v1, t0, v1
             new-instance p1, $playbackParametersType
             invoke-direct { p1, v0, v1 }, $playbackParametersConstructorReference
-            :native_parameters
+            :app_parameters
             nop
         """
     } else {

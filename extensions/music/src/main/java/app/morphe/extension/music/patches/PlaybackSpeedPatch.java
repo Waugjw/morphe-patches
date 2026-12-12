@@ -7,161 +7,178 @@
 
 package app.morphe.extension.music.patches;
 
-import android.content.SharedPreferences;
-
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.regex.Pattern;
 
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.ExoPlayerInterface;
-import app.morphe.extension.shared.settings.Setting;
 
 @SuppressWarnings("unused")
 public final class PlaybackSpeedPatch {
-    private static final float DEFAULT_FACTOR = 1f;
+
+    static final float DEFAULT_FACTOR = 1.0f;
+    static final float MIN_FACTOR = 0.25f;
+    static final float MAX_FACTOR = 3.0f;
 
     /**
-     * Crossfade and Audio/Video Switch can keep multiple players alive.
-     * Synchronize on the map and keep no strong references to players.
+     * A decimal number with a dot or comma, optionally followed by a factor sign.
+     */
+    private static final Pattern FACTOR_PATTERN = Pattern.compile("(\\d+([.,]\\d*)?|[.,]\\d+)\\s*[xX×]?");
+
+    /**
+     * Parameters of each player. More than one player can be alive at the same time,
+     * such as when crossfading. Synchronized on itself.
      */
     private static final Map<ExoPlayerInterface, PlayerState> players = new WeakHashMap<>();
 
-    // Only set on the main thread when the sheet saves its values together.
-    private static boolean savingPlaybackSettings;
-
-    private static final SharedPreferences.OnSharedPreferenceChangeListener settingsListener = (prefs, key) -> {
-        if (key == null || Settings.PLAYBACK_SPEED.key.equals(key)
-                || Settings.PLAYBACK_PITCH.key.equals(key)
-                || Settings.PLAYBACK_SPEED_CHANGE_PITCH.key.equals(key)) {
-            Utils.runOnMainThreadNowOrLater(() -> {
-                if (!savingPlaybackSettings) applySettings();
-            });
-        }
-    };
-
-    static {
-        if (Settings.PLAYBACK_SPEED_ACTIVE) {
-            Setting.preferences.preferences.registerOnSharedPreferenceChangeListener(settingsListener);
-        }
+    private static final class PlayerState {
+        /**
+         * Speed and pitch the app last set.
+         */
+        float appSpeed = DEFAULT_FACTOR;
+        float appPitch = DEFAULT_FACTOR;
+        /**
+         * Speed and pitch the player uses.
+         */
+        float speed = DEFAULT_FACTOR;
+        float pitch = DEFAULT_FACTOR;
     }
 
     private PlaybackSpeedPatch() {
     }
 
     /**
-     * Injection point.
+     * @return The factor of the text, or null if the text is not a factor in the supported range.
      */
-    public static void initializeExoPlayer(ExoPlayerInterface player) {
-        if (!Settings.PLAYBACK_SPEED_ACTIVE) return;
+    @Nullable
+    static Float parseFactor(String text) {
+        String trimmed = text.trim();
+        if (!FACTOR_PATTERN.matcher(trimmed).matches()) return null;
 
-        synchronized (players) {
-            players.putIfAbsent(player, new PlayerState());
-        }
-        // Let the constructor finish before calling its playback parameter setter.
-        Utils.runOnMainThread(() -> applySettings(player));
+        String number = trimmed.replaceAll("[\\sxX×]", "").replace(',', '.');
+        float factor = Float.parseFloat(number);
+        return factor >= MIN_FACTOR && factor <= MAX_FACTOR ? factor : null;
+    }
+
+    private static boolean isOverride(float factor) {
+        return factor != DEFAULT_FACTOR && factor >= MIN_FACTOR && factor <= MAX_FACTOR;
+    }
+
+    private static float resolveSpeed(float appSpeed) {
+        final float speed = Settings.PLAYBACK_SPEED.get();
+        // At the default speed keep what the app sets, such as the podcast playback speed.
+        return isOverride(speed) ? speed : appSpeed;
+    }
+
+    private static float resolvePitch(float speed, float appPitch) {
+        if (Settings.PLAYBACK_SPEED_CHANGE_PITCH.get()) return speed;
+        final float pitch = Settings.PLAYBACK_PITCH.get();
+        return isOverride(pitch) ? pitch : appPitch;
     }
 
     /**
      * Injection point.
-     * A null result lets the original setter use its existing PlaybackParameters object.
+     */
+    public static void initializeExoPlayer(ExoPlayerInterface player) {
+        if (!Settings.PLAYBACK_SPEED_ENABLED.get()) return;
+
+        try {
+            synchronized (players) {
+                players.computeIfAbsent(player, key -> new PlayerState());
+            }
+            // After the constructor has finished.
+            Utils.runOnMainThread(() -> applySettings(player));
+        } catch (Exception ex) {
+            Logger.printException(() -> "initializeExoPlayer failure", ex);
+        }
+    }
+
+    /**
+     * Injection point.
+     * Every speed the app sets passes through here, including when a new track loads.
+     *
+     * @return The speed and pitch to use, or null to use the parameters of the app.
      */
     @Nullable
     public static float[] overridePlaybackParameters(ExoPlayerInterface player, float speed, float pitch) {
-        if (!Settings.PLAYBACK_SPEED_ACTIVE) return null;
+        if (!Settings.PLAYBACK_SPEED_ENABLED.get()) return null;
 
-        synchronized (players) {
-            PlayerState state = players.computeIfAbsent(player, ignored -> new PlayerState());
-            state.nativeSpeed = speed;
-            state.nativePitch = pitch;
-            state.appliedSpeed = resolveSpeed(speed);
-            state.appliedPitch = resolvePitch(state.appliedSpeed, pitch);
-            return state.appliedSpeed == speed && state.appliedPitch == pitch
-                    ? null
-                    : new float[]{state.appliedSpeed, state.appliedPitch};
+        try {
+            synchronized (players) {
+                PlayerState state = players.computeIfAbsent(player, key -> new PlayerState());
+                state.appSpeed = speed;
+                state.appPitch = pitch;
+                state.speed = resolveSpeed(speed);
+                state.pitch = resolvePitch(state.speed, pitch);
+
+                return state.speed == speed && state.pitch == pitch
+                        ? null
+                        : new float[]{state.speed, state.pitch};
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "overridePlaybackParameters failure", ex);
+            return null;
         }
     }
 
+    /**
+     * @param mediaTimeMs A duration of the media, such as the time left of a track.
+     * @return How long it takes to play the duration at the speed of the player.
+     */
     static long toPlaybackTimeMs(ExoPlayerInterface player, long mediaTimeMs) {
-        if (!Settings.PLAYBACK_SPEED_ACTIVE) return mediaTimeMs;
         synchronized (players) {
             PlayerState state = players.get(player);
-            if (state == null || state.appliedSpeed == DEFAULT_FACTOR) return mediaTimeMs;
+            if (state == null || state.speed == DEFAULT_FACTOR) return mediaTimeMs;
 
-            return Math.round(mediaTimeMs / (double) state.appliedSpeed);
+            return Math.round(mediaTimeMs / (double) state.speed);
         }
     }
 
-    private static float resolveSpeed(float nativeSpeed) {
-        float speed = Settings.PLAYBACK_SPEED.get();
-        return isOverride(speed) ? speed : nativeSpeed;
-    }
+    /**
+     * Saves the settings and applies them to the players.
+     * Must be called on the main thread.
+     */
+    static void saveSettings(float speed, float pitch, boolean changePitch) {
+        Settings.PLAYBACK_SPEED.save(speed);
+        Settings.PLAYBACK_PITCH.save(pitch);
+        Settings.PLAYBACK_SPEED_CHANGE_PITCH.save(changePitch);
 
-    private static float resolvePitch(float speed, float nativePitch) {
-        if (Settings.PLAYBACK_SPEED_CHANGE_PITCH.get()) return speed;
-        float pitch = Settings.PLAYBACK_PITCH.get();
-        return isOverride(pitch) ? pitch : nativePitch;
-    }
-
-    private static boolean isOverride(float factor) {
-        return factor >= Settings.MIN_PLAYBACK_FACTOR && factor <= Settings.MAX_PLAYBACK_FACTOR
-                && factor != DEFAULT_FACTOR;
-    }
-
-    static void savePlaybackSettings(float speed, float pitch, boolean linked) {
-        savingPlaybackSettings = true;
-        try {
-            Settings.PLAYBACK_SPEED.save(speed);
-            Settings.PLAYBACK_PITCH.save(pitch);
-            Settings.PLAYBACK_SPEED_CHANGE_PITCH.save(linked);
-        } finally {
-            savingPlaybackSettings = false;
-        }
-        applySettings();
-    }
-
-    private static void applySettings() {
         List<ExoPlayerInterface> activePlayers;
         synchronized (players) {
             activePlayers = new ArrayList<>(players.keySet());
         }
         for (ExoPlayerInterface player : activePlayers) {
-            try {
-                applySettings(player);
-            } catch (Exception ex) {
-                Logger.printException(() -> "Could not update playback parameters", ex);
-            }
+            applySettings(player);
         }
     }
 
     private static void applySettings(ExoPlayerInterface player) {
-        final float speed;
-        final float pitch;
-        synchronized (players) {
-            PlayerState state = players.get(player);
-            if (state == null) return;
+        try {
+            final float appSpeed;
+            final float appPitch;
+            synchronized (players) {
+                PlayerState state = players.get(player);
+                if (state == null) return;
 
-            speed = state.nativeSpeed;
-            pitch = state.nativePitch;
-            float newSpeed = resolveSpeed(speed);
-            if (newSpeed == state.appliedSpeed && resolvePitch(newSpeed, pitch) == state.appliedPitch) {
-                return;
+                appSpeed = state.appSpeed;
+                appPitch = state.appPitch;
+                final float speed = resolveSpeed(appSpeed);
+                if (speed == state.speed && resolvePitch(speed, appPitch) == state.pitch) return;
             }
-        }
-        // This re-enters the hooked setter with native values so returning to 1x
-        // can always give control back to the app (for example, in podcasts).
-        player.patch_setPlaybackParameters(speed, pitch);
-    }
 
-    private static final class PlayerState {
-        float nativeSpeed = DEFAULT_FACTOR;
-        float nativePitch = DEFAULT_FACTOR;
-        float appliedSpeed = DEFAULT_FACTOR;
-        float appliedPitch = DEFAULT_FACTOR;
+            // Set the parameters of the app again. The setter hook then applies the settings,
+            // and at the default speed the app gets control back, such as in podcasts.
+            Logger.printDebug(() -> "Applying playback parameters to player: " + player);
+            player.patch_setPlaybackParameters(appSpeed, appPitch);
+        } catch (Exception ex) {
+            Logger.printException(() -> "applySettings failure", ex);
+        }
     }
 }

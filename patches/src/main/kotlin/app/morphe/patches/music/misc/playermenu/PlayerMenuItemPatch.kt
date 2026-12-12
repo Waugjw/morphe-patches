@@ -21,7 +21,6 @@ import app.morphe.util.findInstructionIndicesReversedOrThrow
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
-import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 
 internal val playerMenuItemPatch = patch(
     description = "Hooks the items of the player menu.",
@@ -38,8 +37,8 @@ internal val playerMenuItemPatch = patch(
  * - `List add<name>MenuItem(List, Object)`: the items with the parsed item added.
  * - `void onMenuItemClick(Object)`: called with the item renderer of every clicked menu item.
  */
-internal fun addPlayerMenuItem(extensionClass: String, name: String): MethodReference {
-    val insert = PlayerMenuAppItemsFingerprint.let {
+internal fun addPlayerMenuItem(extensionClass: String, name: String) {
+    PlayerMenuAppItemsFingerprint.let {
         // Another item can have changed the method already.
         it.clearMatch()
 
@@ -80,7 +79,6 @@ internal fun addPlayerMenuItem(extensionClass: String, name: String): MethodRefe
                 )
             }
         }
-        addMenuItemMethod
     }
 
     // The item has no command, so the app only closes the menu when it is clicked.
@@ -95,5 +93,4 @@ internal fun addPlayerMenuItem(extensionClass: String, name: String): MethodRefe
             """
         )
     }
-    return insert
 }
