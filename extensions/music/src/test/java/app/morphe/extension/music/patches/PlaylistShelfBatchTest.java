@@ -97,6 +97,18 @@ public class PlaylistShelfBatchTest {
     static byte[] bytes(Object row) {
         return ((MessageLite)(row instanceof Wrapped w ? w.row : row)).toByteArray();
     }
+    @Test public void menuFreePlaylistCardRetainsNativePositionAndOccurrence() throws Exception {
+        String source = "UTOZWO1rGzE";
+        mapping(source, B);
+        byte[] tap = f(48687757, concat(t(1, source), t(2, "PLtest"), t(13, "second"),
+                new byte[]{61, 0, 0, 40, 66}));
+        Object card = nativeRow(concat(f(3, f(1, t(1, "Original"))), f(5, tap)), counts);
+        assertSame(card, PlaylistShelfBinding.prepare(card, "PLother"));
+        var rendered = new ProtoMessage(bytes(PlaylistShelfBinding.prepare(card, "PLtest")));
+        assertEquals("Target " + B, rendered.messagePath(3, 1).stringField(1));
+        assertArrayEquals(tap, rendered.messageField(5).serializedBytes());
+        assertTrue(rendered.messageField(9).isEmpty());
+    }
     @Test public void disabledFreshBatchDoesNotParseNativeRows() {
         Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
         Object row = nativeRow(row("UTOZWO1rGzE", "disabled", "PLtest"), counts);

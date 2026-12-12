@@ -94,6 +94,7 @@ public final class QueueOrigin {
             if (saved != null && saved.target.equals(selection.target())) return payload;
             byte[] target = selection.renderer();
             if (!NativePlaylistReplacement.validRenderer(selection.target(), target)) return payload;
+            target = resumeAt(target, row);
             boolean wrapped = new ProtoMessage(original).stringField(10).isEmpty();
             byte[] replaced = wrapped ? appendBytes(without(original, 1, 2, ORIGIN), 1,
                     appendBytes(new byte[0], 51779701, target)) : target;

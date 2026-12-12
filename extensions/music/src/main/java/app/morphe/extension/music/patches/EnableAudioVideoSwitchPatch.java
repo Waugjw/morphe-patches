@@ -270,8 +270,9 @@ public final class EnableAudioVideoSwitchPatch {
                     || !id.equals(currentQueueVideoId(access))) return;
             AudioVideoModeAccess mode = lastMode.get();
             if (mode == null) return;
-            if (id.equals(pair.audio()) && !mode.patch_isAudioMode()) mode.patch_setAudioMode();
-            else if (id.equals(pair.video()) && mode.patch_isAudioMode()) mode.patch_restoreVideoMode();
+            // B is already selected. Broadcasting the mode here can stop it again.
+            if (id.equals(pair.audio()) && !mode.patch_isAudioMode()) mode.patch_forceAudioModeSilent();
+            else if (id.equals(pair.video()) && mode.patch_isAudioMode()) mode.patch_restoreVideoModeSilent();
         });
     }
 

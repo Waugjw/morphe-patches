@@ -41,6 +41,21 @@ public final class PlaylistMenuContextTest {
         return concat(text(10, id), field(7, watch(id, "")), field(19, field(66_439_850, menu(id))));
     }
 
+    @Test public void episodeMenuRequiresMatchingQueueTargetAndPage() throws Exception {
+        byte[] action = field(1, field(66_441_108, field(3,
+                app.morphe.extension.music.patches.jam.QueueCommand.encode(A, false))));
+        byte[] row = concat(field(5, watch(A, "PLtest")), field(9, field(66_439_850, action)));
+        byte[] scoped = PlaylistDisplay.scopeShelfMenu(row, action, "VLPLtest");
+        assertNotNull(scoped);
+        var items = new ProtoMessage(PlaylistReplacement.injectMenu(scoped, "Replace song")).repeatedMessageField(1);
+        assertEquals(2, items.size());
+        assertTrue(PlaylistDisplay.isAddToQueue(items.get(0)));
+        assertNull(PlaylistDisplay.scopeShelfMenu(row, action, "FEhome"));
+        assertNull(PlaylistDisplay.scopeShelfMenu(concat(field(5, watch(B, "PLtest")),
+                field(9, field(66_439_850, action))), action, "VLPLtest"));
+        assertNull(PlaylistDisplay.menuVideo(concat(action, action)));
+    }
+
     @Test public void readonlyRowUsesItsLivePageWithoutADeleteActionOrOccurrence() throws Exception {
         byte[] raw = element(row(A, "", A));
         assertNull(PlaylistDisplay.menuEntry(menu(A))); // The reported failing menu shape.

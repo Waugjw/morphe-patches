@@ -1,5 +1,7 @@
 package app.morphe.extension.music.patches;
 
+import org.json.JSONObject;
+import org.json.JSONException;
 import android.content.Context;
 import android.content.SharedPreferences;
 import app.morphe.extension.shared.Utils;
@@ -85,6 +87,50 @@ final class PlaylistMappings {
         version++;
         PlaylistReplacement.queueChanged();
         Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(row, null));
+    }
+
+    synchronized JSONObject backup() throws JSONException {
+        load();
+        JSONObject songs = new JSONObject();
+        if (prefs != null) for (var item : prefs.getAll().entrySet()) {
+            String id = item.getKey();
+            if (!(item.getValue() instanceof String target) || !GlobalSongMappings.validPair(id, target)) continue;
+            songs.put(id, new JSONObject().put("target", target)
+                    .put("metadata", prefs.getString("meta." + id, null))
+                    .put("renderer", prefs.getString("native." + id, null)));
+        }
+        return new JSONObject().put("version", 1).put("songs", songs);
+    }
+
+    synchronized void restore(JSONObject backup) throws JSONException {
+        if (!Integer.valueOf(1).equals(backup.get("version"))) throw new JSONException("Unknown replacement format");
+        JSONObject songs = backup.getJSONObject("songs");
+        load();
+        if (prefs == null) throw new JSONException("Replacement storage unavailable");
+        var editor = prefs.edit();
+        boolean changed = false;
+        for (var ids = songs.keys(); ids.hasNext();) {
+            String id = ids.next();
+            var song = songs.getJSONObject(id);
+            if (!(song.get("target") instanceof String target) || !GlobalSongMappings.validPair(id, target)
+                    || !(song.get("metadata") instanceof String metadata)
+                    || !(song.get("renderer") instanceof String renderer)
+                    || ReplacementMetadata.decode(target, metadata) == null
+                    || !NativePlaylistReplacement.hasMenu(NativePlaylistReplacement.decode(target, renderer)))
+                throw new JSONException("Invalid song replacement");
+            if (target.equals(cache.get(id)) && metadata.equals(prefs.getString("meta." + id, null))
+                    && renderer.equals(prefs.getString("native." + id, null))) continue;
+            editor.putString(id, target).putString("meta." + id, metadata).putString("native." + id, renderer);
+            changed = true;
+        }
+        if (!changed) return;
+        editor.apply();
+        cache.load(prefs.getAll());
+        decoded.clear();
+        version++;
+        PlaylistReplacement.editRevision.incrementAndGet();
+        Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(null, null));
+        PlaylistReplacement.queueChanged();
     }
 
     synchronized void clear() {

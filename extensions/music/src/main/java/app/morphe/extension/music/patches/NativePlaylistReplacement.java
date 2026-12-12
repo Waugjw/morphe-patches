@@ -78,6 +78,13 @@ public final class NativePlaylistReplacement {
     static byte[] without(byte[] bytes, int... excluded) {
         return filter(bytes, excluded, false);
     }
+    // WatchEndpoint field 7 is the native start position in seconds.
+    static byte[] resumeAt(byte[] target, ProtoMessage source) {
+        byte[] position = filter(source.messagePath(NAV, WATCH).serializedBytes(), new int[]{7}, true);
+        if (position.length != 5 || position[0] != 61) return target;
+        return PlaylistDisplay.path(target, watch -> appendFields(without(watch, 7), position, new int[]{7}), NAV, WATCH);
+    }
+
     private static byte[] appendFields(byte[] base, byte[] source, int[] fields) {
         byte[] kept = filter(source, fields, true);
         var out = new ByteArrayOutputStream(base.length + kept.length);

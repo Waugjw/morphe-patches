@@ -55,6 +55,31 @@ public final class QueueOriginTest {
         field(EnableAudioVideoSwitchPatch.class,"queue").set(null,oldQueue);
         ManualSongReplacement.settled();PlaylistReplacement.mappings.clear();Settings.MANUAL_MUSIC_REPLACEMENT.save(enabled);
     }
+    @Test public void settingsBackupRestoresIndependentSelectionsAndIgnoresOlderBackups() throws Exception {
+        var store = PlaylistReplacement.mappings;
+        var entry = new PlaylistTagsProto.Entry("PLtest", "one", A);
+        var track = new PlaylistDisplay.Track("Song", "Artist", "https://example.org/art", 100);
+        assertTrue(store.put(entry,B,track,track(B,"","",1)));
+        var second = new PlaylistTagsProto.Entry("PLtest", "two", B);
+        assertTrue(store.put(second,C,track,track(C,"","",1)));
+        String exported = app.morphe.extension.shared.settings.Setting.exportToJson(null);
+        assertTrue(exported.contains("music_replacement_backup"));
+        store.clear();
+        app.morphe.extension.shared.settings.Setting.importFromJSON(null, exported);
+        assertEquals(B,store.selection(entry).target());
+        assertEquals(track,store.selection(entry).track());
+        assertEquals(C,store.selection(second).target());
+        assertEquals(1,ManualSongReplacement.type(store.selection(entry).renderer()));
+        long version = store.version;
+        store.restore(store.backup());
+        assertEquals(version,store.version);
+        app.morphe.extension.shared.settings.Setting.importFromJSON(null, "{}");
+        assertEquals(B,store.get(A));
+        var invalid = store.backup();
+        invalid.getJSONObject("songs").getJSONObject(A).put("target", A);
+        assertThrows(org.json.JSONException.class, () -> store.restore(invalid));
+        assertEquals(B,store.get(A));
+    }
     @Test public void disabledKnownUnmarkedPayloadDoesNotSerialize() {
         Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
         Object payload = Proxy.newProxyInstance(getClass().getClassLoader(),
@@ -64,6 +89,19 @@ public final class QueueOriginTest {
                     throw new AssertionError("Disabled hook accessed " + m.getName());
                 });
         assertSame(payload, QueueOrigin.prepare(payload));
+    }
+    @Test public void resumeKeepsSecondsAndOccurrenceWithoutReplayingOriginal() throws Exception {
+        mapping(A,B);
+        byte[] position = {61, 0, 0, 40, 66};
+        byte[] original = PlaylistDisplay.path(track(A,"PLtest","second",2),
+                watch -> concat(watch, position), 7, 48687757);
+        Object result = prepared(wrap(original));
+        var command = QueueOrigin.renderer(bytes(result)).messagePath(7,48687757);
+        assertEquals(B,command.stringField(1));
+        assertArrayEquals(concat(new ProtoMessage(track(B,"","",1)).messagePath(7,48687757).serializedBytes(),
+                position), command.serializedBytes());
+        assertEquals("second", QueueOrigin.source(bytes(result)).entry().occurrence());
+        assertSame(result, QueueOrigin.prepare(result));
     }
     @Test public void nativePayloadCommandIsBWhileSourceOccurrenceRemainsA() throws Exception {
         mapping(A,B);

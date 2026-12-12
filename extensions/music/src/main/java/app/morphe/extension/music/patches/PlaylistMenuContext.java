@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.WeakHashMap;
-import app.morphe.extension.music.patches.components.SongMenuFilter;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 
@@ -150,7 +149,7 @@ public final class PlaylistMenuContext {
             for (int[] path : MENU_PATHS) {
                 byte[] menu = new ProtoMessage(bytes).messagePath(path).serializedBytes();
                 if (menu.length == 0) continue;
-                String id = SongMenuFilter.findLikeButtonVideoId(menu);
+                String id = PlaylistDisplay.menuVideo(menu);
                 if (!PlaylistTagsProto.menuMatchesRow(entry, id, painted == null ? null : painted.video())) {
                     Logger.printDebug(() -> "Manual replacement row: result=header-mismatch entry=" + entry
                             + " headerId=" + id + " painted=" + painted);

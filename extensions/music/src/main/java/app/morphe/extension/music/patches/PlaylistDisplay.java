@@ -92,7 +92,7 @@ public final class PlaylistDisplay {
         if (tap == null) return null;
         var marker = source(menu);
         String displayed = marker == null ? tap.video() : marker.displayed();
-        String header = app.morphe.extension.music.patches.components.SongMenuFilter.findLikeButtonVideoId(menu);
+        String header = menuVideo(menu);
         if (!displayed.equals(header)) return null;
         if (marker == null) return PlaylistTagsProto.withMenuOccurrence(tap, menu);
         var original = marker.entry();
@@ -253,6 +253,24 @@ public final class PlaylistDisplay {
             }
         }
         return false;
+    }
+
+    // Episode menus can omit the Like button. Require a single native video target.
+    static String menuVideo(byte[] menu) {
+        String header = app.morphe.extension.music.patches.components.SongMenuFilter.findLikeButtonVideoId(menu);
+        if (header != null) return header;
+        String id = null;
+        for (var item : new ProtoMessage(menu).repeatedMessageField(1)) {
+            for (int renderer : MENU_COMMAND_RENDERERS) {
+                var endpoint = item.messagePath(renderer, 3, 163_162_354);
+                if (endpoint.varintField(2) != 2) continue;
+                var target = endpoint.messageField(1);
+                if (id != null || !target.stringField(2).isEmpty()) return null;
+                id = target.stringField(1);
+                if (!GlobalSongMappings.validId(id)) return null;
+            }
+        }
+        return id;
     }
 
     static boolean isAddToQueue(ProtoMessage row) {

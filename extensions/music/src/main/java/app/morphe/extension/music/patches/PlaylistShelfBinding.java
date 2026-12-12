@@ -47,6 +47,13 @@ public final class PlaylistShelfBinding {
         if (bytes == null) return null;
         var proto = new ProtoMessage(bytes);
         var entry = PlaylistDisplay.shelfEntry(proto, proto.messagePath(SHELF_ITEM_MENU, MENU).serializedBytes(), "VL" + playlist);
+        // A resume card can have a playlist watch action without a song menu.
+        if (entry == null && proto.messageField(SHELF_ITEM_MENU).isEmpty()) {
+            var tap = proto.messageField(SHELF_ITEM_TAP);
+            var candidate = PlaylistTagsProto.entry(tap.serializedBytes());
+            if (candidate != null && playlist.equals(candidate.playlist())
+                    && candidate.video().equals(tap.messageField(48_687_757).stringField(1))) entry = candidate;
+        }
         if (entry == null) return null;
         State state = new State(item, entry);
         item.patch_shelfState(state);

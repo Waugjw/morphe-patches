@@ -3,6 +3,8 @@ package app.morphe.patches.music.video.speed
 import app.morphe.patcher.Patcher
 import app.morphe.patcher.PatcherConfig
 import app.morphe.patcher.patch.classDefBy
+import app.morphe.patcher.patch.classDefForEach
+import app.morphe.patcher.patch.packageMetadata
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.getReference
 import app.morphe.patches.music.interaction.downloads.MusicMenuBottomSheetItemsFingerprint
@@ -33,12 +35,28 @@ class ManualReplacementNativeHookTest {
     }
 
     @Test
-    fun `native replacement bridges preserve queue and menu identity on 94951`() {
+    fun `native replacement bridges preserve queue and menu identity`() {
         val apk = System.getProperty("jamApk")
         assumeTrue(!apk.isNullOrBlank()) { "Pass -PjamApk for the native menu register regression" }
         val check = patch {
             dependsOn(downloadsPatch, smartDownloadsPatch, manualSongReplacementPatch)
             execute {
+                if (packageMetadata.versionName != "9.49.51") {
+                    val bridges = mutableMapOf<String, Int>()
+                    classDefForEach { cls ->
+                        for (method in cls.methods) {
+                            if (method.implementation != null && method.name.startsWith("patch_")) {
+                                bridges[method.name] = (bridges[method.name] ?: 0) + 1
+                            }
+                        }
+                    }
+                    assertEquals(2, bridges["patch_prepareQueuePayload"])
+                    assertEquals(2, bridges["patch_playlistPayload"])
+                    assertEquals(1, bridges["patch_prepareShelfBatch"])
+                    assertTrue((bridges["patch_nativePlaylistMenu"] ?: 0) > 0)
+                    assertEquals(1, bridges["patch_queueSnapshot"])
+                    return@execute
+                }
                 // Native 9.49.51 origin bridges must identify page + original list item,
                 // not the current player or last menu.
                 assertTrue(classDefBy("Lgko;").interfaces.contains(
