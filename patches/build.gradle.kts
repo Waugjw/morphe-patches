@@ -220,6 +220,16 @@ tasks {
         }
     }
 
+    val managerBundle = named<Jar>("jar").flatMap { it.archiveFile }
+    register<JavaExec>("verifyAndroidBundle") {
+        description = "Checks Android DEX and patch discovery in the final Manager bundle"
+        dependsOn("testClasses", "buildAndroid")
+        // Load patch holders from the artifact, not the main compilation output.
+        classpath = files(sourceSets["test"].output, configurations.testRuntimeClasspath)
+        mainClass.set("app.morphe.patches.util.AndroidBundleVerifier")
+        doFirst { setArgs(listOf(managerBundle.get().asFile.absolutePath)) }
+    }
+
     // The check task already runs it, but buildAndroid does not depend on check.
     named("buildAndroid") {
         dependsOn("animalsnifferMain")

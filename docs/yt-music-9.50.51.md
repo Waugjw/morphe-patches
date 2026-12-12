@@ -1,5 +1,7 @@
 # YouTube Music 9.50.51 integration
 
+> Superseded delivery: the exported c5609d6d7 bundle was overwritten by the JVM jar task after buildAndroid and lacked root patch DEX. The APK/JVM checks below did not establish Android bundle loading. See [the Manager dev.11 correction](manager-dev11-compatibility.md).
+
 Target: YouTube Music 9.50.51, version code 95051240, arm64-v8a, Android 9+.
 Input APK SHA-256:
 `63d6a062fdc9913d36f2459b3adb47e6af75fa8f31c9531d03ca0c7ec161c7b5`.

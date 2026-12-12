@@ -64,7 +64,7 @@ class ReplacementQueueDisplayHookTest {
                 assertEquals(bind.p0Register + 2, display.registerD)
             }
         }
-        Patcher(PatcherConfig(apk, createTempDirectory("queue-renderer-regression").toFile())).use { patcher ->
+        Patcher(PatcherConfig(apk, createTempDirectory("queue-renderer-regression").toFile(), validate = true)).use { patcher ->
             patcher += setOf(check)
             runBlocking { patcher().collect { result ->
                 assertEquals(null, result.exception, result.exception?.stackTraceToString())

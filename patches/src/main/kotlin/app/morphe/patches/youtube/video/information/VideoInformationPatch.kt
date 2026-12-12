@@ -311,7 +311,7 @@ val videoInformationPatch = patch(
                     addInstructions(
                         2,
                         """
-                            invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->setPlaybackSpeedMenu($EXTENSION_PLAYBACK_SPEED_MENU_INTERFACE)V                            
+                            invoke-static { p0 }, $EXTENSION_CLASS->setPlaybackSpeedMenu($EXTENSION_PLAYBACK_SPEED_MENU_INTERFACE)V
                             iput-object v$playerControllerClassRegister, p0, $playerControllerField
                         """
                     )
@@ -437,7 +437,7 @@ val videoInformationPatch = patch(
                 # Get object instance to invoke setQuality method.
                 iget-object v0, p0, $onQualityItemClickListenerField
                 iget-object v0, v0, $setQualityField
-                
+
                 invoke-static { p1, v0, p2 }, $EXTENSION_CLASS->setVideoQuality([${EXTENSION_VIDEO_QUALITY_INTERFACE}${EXTENSION_VIDEO_QUALITY_MENU_INTERFACE}I)I
                 move-result p2
             """
@@ -642,7 +642,7 @@ private fun addPlayerInterfaceMethods(
         instructions += if (returnsBoolean) {
             """
                 move-result p1
-                return p1                
+                return p1
             """
         } else {
             "return-void"
@@ -655,7 +655,7 @@ private fun addPlayerInterfaceMethods(
         EXTENSION_PLAYER_INTERFACE,
         "patch_getVideoTime",
         """
-            invoke-virtual { p0 }, ${targetClass.type}->$getVideoTimeMethodName()J 
+            invoke-virtual { p0 }, ${targetClass.type}->$getVideoTimeMethodName()J
             move-result-wide v0
             return-wide v0
         """
@@ -735,7 +735,7 @@ fun playerStatusHook(targetMethodClass: String, targetMethodName: String) {
         val insertIndex = indexOfFirstInstructionOrThrow(Opcode.SGET_OBJECT) + 1
         addInstruction(
             insertIndex,
-            "invoke-static/range { p1 .. p1 }, $targetMethodClass->$targetMethodName(Ljava/lang/Enum;)V"
+            "invoke-static { p1 }, $targetMethodClass->$targetMethodName(Ljava/lang/Enum;)V"
         )
     }
 }
@@ -749,7 +749,7 @@ fun playerStatusOverrideHook(targetMethodClass: String, targetMethodName: String
         addInstructions(
             indexOfFirstInstructionOrThrow(Opcode.SGET_OBJECT),
             """
-                invoke-static/range { p1 .. p1 }, $targetMethodClass->$targetMethodName(Ljava/lang/Enum;)Z
+                invoke-static { p1 }, $targetMethodClass->$targetMethodName(Ljava/lang/Enum;)Z
                 move-result t0
                 if-eqz t0, :continue
                 return-void
