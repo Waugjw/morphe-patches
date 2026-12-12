@@ -102,14 +102,16 @@ public class NavigationBarPatch {
      * Injection point.
      * Adds the Settings button after the other buttons of the navigation bar.
      *
-     * @param buttons Proto messages of the navigation buttons.
+     * @param buttonFactory The object that holds the list of navigation buttons. Since 9.50 it
+     *                      also creates the navigation button protos.
+     * @param buttons       Proto messages of the navigation buttons.
      */
-    public static List<Object> addSettingsNavigationButton(List<Object> buttons) {
+    public static List<Object> addSettingsNavigationButton(Object buttonFactory, List<Object> buttons) {
         if (!SHOW_NAVIGATION_BAR_SETTINGS_BUTTON) return buttons;
 
         try {
             List<Object> newButtons = new ArrayList<>(buttons);
-            newButtons.add(createNavigationButton(SETTINGS_BUTTON_BROWSE_ID,
+            newButtons.add(createNavigationButton(buttonFactory, SETTINGS_BUTTON_BROWSE_ID,
                     str(SETTINGS_LABEL_STRING_NAME), YTIconType.SETTINGS_VALUE));
             return newButtons;
         } catch (Exception ex) {
@@ -120,9 +122,10 @@ public class NavigationBarPatch {
 
     /**
      * Method is modified during patching to create the navigation button proto with the factory of the app.
+     * Before 9.50 the factory is static and buttonFactory is not used.
      */
-    @SuppressWarnings("SameParameterValue")
-    private static Object createNavigationButton(String browseId, String label, int iconType) {
+    @SuppressWarnings({"SameParameterValue", "unused"})
+    private static Object createNavigationButton(Object buttonFactory, String browseId, String label, int iconType) {
         throw new UnsupportedOperationException();
     }
 
