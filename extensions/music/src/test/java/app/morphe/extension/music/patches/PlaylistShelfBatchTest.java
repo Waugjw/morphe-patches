@@ -104,6 +104,32 @@ public class PlaylistShelfBatchTest {
     static byte[] bytes(Object row) {
         return ((MessageLite)(row instanceof Wrapped w ? w.row : row)).toByteArray();
     }
+    @Test public void preparedEpisodeMenuSurvivesMissingNativeRowWithoutWideningPageScope() throws Exception {
+        String a = "UTOZWO1rGzE";
+        byte[] add = f(1, f(77258115, f(3,
+                app.morphe.extension.music.patches.jam.QueueCommand.encode(a, false))));
+        byte[] original = concat(f(3, f(1, t(1, "Episode"))),
+                f(5, f(48687757, concat(t(1, a), t(13, "occ")))), f(9, f(66439850, add)));
+        Object source = nativeRow(original, counts);
+        Object painted = PlaylistShelfBinding.prepare(source, "PLreadonly");
+        byte[] preparedMenu = new ProtoMessage(bytes(painted)).messagePath(9,66439850).serializedBytes();
+        assertEquals(a, PlaylistDisplay.playlistMenuEntry(preparedMenu).video());
+        assertArrayEquals(add, NativePlaylistReplacement.without(preparedMenu,500000012,500000014,500000015));
+        assertNotNull(PlaylistDisplay.scopePreparedMenu(preparedMenu,"VLPLreadonly"));
+        assertNull(PlaylistDisplay.scopePreparedMenu(preparedMenu,"VLPLother"));
+        assertNull(PlaylistDisplay.scopePreparedMenu(preparedMenu,"FEhome"));
+        assertNull(PlaylistDisplay.scopePreparedMenu(add,"VLPLreadonly"));
+        assertNull(PlaylistDisplay.scopeShelfMenu(row(B,"other","PLreadonly"),preparedMenu,"VLPLreadonly"));
+        byte[] injected = PlaylistReplacement.injectMenu(preparedMenu,"Replace song");
+        var items = new ProtoMessage(injected).repeatedMessageField(1);
+        assertEquals(2,items.size());
+        assertTrue(PlaylistDisplay.isAddToQueue(items.get(0)));
+        assertArrayEquals(injected,PlaylistReplacement.injectMenu(injected,"Replace song"));
+        assertSame(painted,PlaylistShelfBinding.prepare(painted,"PLreadonly"));
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+        assertArrayEquals(original,bytes(PlaylistShelfBinding.prepare(painted,"PLreadonly")));
+    }
+
     @Test public void menuFreePlaylistCardRetainsNativePositionAndOccurrence() throws Exception {
         String source = "UTOZWO1rGzE";
         mapping(source, B);
@@ -128,9 +154,9 @@ public class PlaylistShelfBatchTest {
         byte[] menu = new ProtoMessage(changed).messagePath(9,66439850).serializedBytes();
         byte[] scoped = PlaylistDisplay.scopeShelfMenu(changed,menu,"VLPLtest");
         assertNotNull(scoped);
-        assertNotNull(PlaylistDisplay.scopeUnavailableMenu(menu,"VLPLtest"));
-        assertNull(PlaylistDisplay.scopeUnavailableMenu(menu,"VLPLother"));
-        assertNull(PlaylistDisplay.scopeUnavailableMenu(menu,"FEhome"));
+        assertNotNull(PlaylistDisplay.scopePreparedMenu(menu,"VLPLtest"));
+        assertNull(PlaylistDisplay.scopePreparedMenu(menu,"VLPLother"));
+        assertNull(PlaylistDisplay.scopePreparedMenu(menu,"FEhome"));
         byte[] opened = PlaylistReplacement.injectMenu(scoped,"Replace song");
         assertFalse(Arrays.equals(menu,opened));
         assertEquals(1,new ProtoMessage(opened).repeatedMessageField(1).size());
@@ -145,7 +171,7 @@ public class PlaylistShelfBatchTest {
         assertEquals(0,new ProtoMessage(replacement).varintField(20));
         byte[] replacementMenu = new ProtoMessage(replacement).messagePath(9,66439850).serializedBytes();
         assertNotNull(PlaylistDisplay.scopeShelfMenu(replacement,replacementMenu,"VLPLtest"));
-        assertNotNull(PlaylistDisplay.scopeUnavailableMenu(replacementMenu,"VLPLtest"));
+        assertNotNull(PlaylistDisplay.scopePreparedMenu(replacementMenu,"VLPLtest"));
         assertEquals(id,PlaylistDisplay.menuEntry(replacementMenu).video());
         PlaylistReplacement.mappings.clear();
         Object restored = PlaylistShelfBinding.prepare(replaced,"PLtest");
@@ -216,14 +242,20 @@ public class PlaylistShelfBatchTest {
         Object other = nativeRow(row(c, "other", "PL1"), counts);
         var owner = new Owner("PL1", new ArrayList<>(List.of(first, other, second)));
         PlaylistShelfBinding.register(owner); // Cache path: there was no new batch callback.
-        assertEquals(List.of(0, 2), owner.changed); assertSame(other, owner.rows.get(1));
+        assertEquals(List.of(0, 1, 2), owner.changed); // Initial batch also scopes unmapped menus.
+        Object untouched = owner.rows.get(1);
         owner.changed.clear();
         var entry = new PlaylistTagsProto.Entry("PL1", "one", a);
         PlaylistReplacement.mappings.remove(entry);
         PlaylistShelfBinding.refresh(entry, null);
         assertEquals(List.of(0, 2), owner.changed);
-        assertSame(first, owner.rows.get(0)); assertSame(second, owner.rows.get(2));
-        assertSame(first, owner.sources.get(0)); assertSame(second, owner.sources.get(2));
+        assertSame(untouched,owner.rows.get(1));
+        for (int i : new int[]{0,2}) {
+            byte[] restored = PlaylistDisplay.path(bytes(owner.rows.get(i)),
+                    menu -> NativePlaylistReplacement.without(menu,500000012,500000014,500000015),9,66439850);
+            assertArrayEquals(bytes(i == 0 ? first : second),restored);
+            assertSame(owner.rows.get(i),owner.sources.get(i));
+        }
     }
     @Test public void independentMappingsNeverChainOnCachedNativeRows() throws Exception {
         String a = "UTOZWO1rGzE", c = "yfgu1ZJEDR4";
@@ -245,6 +277,7 @@ public class PlaylistShelfBatchTest {
         var one = new Owner("PL1", new ArrayList<>(List.of(first)));
         var two = new Owner("PL2", new ArrayList<>(List.of(new Wrapped(second))));
         PlaylistShelfBinding.register(one); PlaylistShelfBinding.register(two);
+        one.changed.clear(); two.changed.clear();
         mapping(a, B);
         PlaylistShelfBinding.refresh(new PlaylistTagsProto.Entry("PL1", "one", a), null);
         assertEquals(List.of(0), one.changed); assertEquals(List.of(0), two.changed);

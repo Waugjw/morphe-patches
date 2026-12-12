@@ -56,6 +56,23 @@ public final class PlaylistMenuContextTest {
         assertNull(PlaylistDisplay.menuVideo(concat(action, action)));
     }
 
+    @Test public void headerlessEpisodeMenuUsesItsOwnRowAndPreservesAllNativeSections() throws Exception {
+        byte[] body = field(1,field(66441108,field(3,field(48687626,text(2,"FEpodcast")))));
+        byte[] sections = concat(field(17,text(1,"Native episode header")),field(253602307,text(1,"Actions")));
+        byte[] menu = concat(body,sections);
+        byte[] source = concat(field(5,watch(A,"PLreadonly")),field(9,field(66439850,menu)));
+        byte[] scoped = PlaylistDisplay.scopeShelfMenu(source,menu,"VLPLreadonly");
+        assertNotNull(scoped);
+        byte[] result = PlaylistReplacement.injectMenu(scoped,"Replace song");
+        assertEquals(2,new ProtoMessage(result).repeatedMessageField(1).size());
+        for (int field : new int[]{17,253602307}) assertArrayEquals(
+                new ProtoMessage(menu).messageField(field).serializedBytes(),
+                new ProtoMessage(result).messageField(field).serializedBytes());
+        assertArrayEquals(result,PlaylistReplacement.injectMenu(result,"Replace song"));
+        assertNull(PlaylistDisplay.scopeShelfMenu(source,menu,"FEhome"));
+        assertNull(PlaylistDisplay.scopePreparedMenu(menu,"VLPLreadonly"));
+    }
+
     @Test public void readonlyRowUsesItsLivePageWithoutADeleteActionOrOccurrence() throws Exception {
         byte[] raw = element(row(A, "", A));
         assertNull(PlaylistDisplay.menuEntry(menu(A))); // The reported failing menu shape.

@@ -75,7 +75,8 @@ public final class PlaylistShelfBinding {
                 Object rendered = state.original;
                 if (choice != null) {
                     byte[] original = PlaylistTagsPatch.serialize(state.original);
-                    rendered = state.original.patch_parseShelf(render(original, state.entry, choice));
+                    byte[] changedBytes = scopeMenu(render(original, state.entry, choice), state.entry, choice.target());
+                    rendered = state.original.patch_parseShelf(changedBytes);
                     if (!(rendered instanceof Item changed)) return row;
                     changed.patch_shelfState(state);
                 }
@@ -88,6 +89,13 @@ public final class PlaylistShelfBinding {
                         rendered = state.original.patch_parseShelf(changed);
                         if (!(rendered instanceof Item changedItem)) return row;
                         changedItem.patch_shelfState(state);
+                    } else {
+                        byte[] changed = scopeMenu(original, state.entry, state.entry.video());
+                        if (!java.util.Arrays.equals(original, changed)) {
+                            rendered = state.original.patch_parseShelf(changed);
+                            if (!(rendered instanceof Item changedItem)) return row;
+                            changedItem.patch_shelfState(state);
+                        }
                     }
                 }
                 state.rendered = rendered;
@@ -100,6 +108,13 @@ public final class PlaylistShelfBinding {
             app.morphe.extension.shared.Logger.printException(() -> "Could not prepare playlist replacement row", malformed);
             return row;
         }
+    }
+    private static byte[] scopeMenu(byte[] bytes, PlaylistTagsProto.Entry entry, String displayed) {
+        String title = textRuns(new ProtoMessage(bytes).messageField(SHELF_ITEM_TITLE));
+        return path(bytes, menu -> PlaylistDisplay.withOriginalTitle(
+                PlaylistDisplay.scopedMenu(menu, entry, displayed),
+                PlaylistDisplay.originalTitle(menu).isEmpty() ? title : PlaylistDisplay.originalTitle(menu)),
+                SHELF_ITEM_MENU, MENU);
     }
     /** The supplied list contains only this freshly loaded native batch, not previous pages. */
     public static List<Object> batch(List<Object> rows, String playlist) {

@@ -75,13 +75,11 @@ public final class PlaylistDisplay {
         return secondary;
     }
 
-    static byte[] scopeUnavailableMenu(byte[] menu, String browseId) {
+    /** Provenance was attached to this exact menu during the native playlist batch. */
+    static byte[] scopePreparedMenu(byte[] menu, String browseId) {
         if (menu == null || browseId == null) return null;
-        var marker = source(menu);
-        if (marker == null || !browseId.equals("VL" + marker.entry().playlist())
-                || !Arrays.equals(new ProtoMessage(menu).messageField(LOCAL_UNAVAILABLE_MENU).serializedBytes(), new byte[]{1}))
-            return null;
-        return playlistMenuEntry(menu) == null ? null : menu;
+        var entry = playlistMenuEntry(menu);
+        return entry != null && browseId.equals("VL" + entry.playlist()) ? menu : null;
     }
 
     static byte[] markUnavailableMenu(byte[] menu) {
@@ -130,7 +128,8 @@ public final class PlaylistDisplay {
     static byte[] scopeShelfMenu(byte[] rowBytes, byte[] menu, String browseId) {
         if (rowBytes == null || menu == null || browseId == null || !browseId.startsWith("VL")) return null;
         var row = new ProtoMessage(rowBytes);
-        if (!Arrays.equals(row.messagePath(SHELF_ITEM_MENU, MENU).serializedBytes(), menu)) return null;
+        if (!Arrays.equals(row.messagePath(SHELF_ITEM_MENU, MENU).serializedBytes(), menu)
+                && scopePreparedMenu(menu, browseId) == null) return null;
         var entry = shelfEntry(row, menu, browseId);
         if (entry == null) return null;
         var marker = source(menu);
@@ -151,7 +150,8 @@ public final class PlaylistDisplay {
         String header = menuVideo(menu);
         boolean localUnavailable = marker != null && row.varintField(20) == 2
                 && Arrays.equals(new ProtoMessage(menu).messageField(LOCAL_UNAVAILABLE_MENU).serializedBytes(), new byte[]{1});
-        if (!displayed.equals(header) && !(header == null && localUnavailable)) return null;
+        if (!displayed.equals(header) && !(header == null && (localUnavailable
+                || PlaylistTagsProto.menuAgreesWith(menu, tap, displayed)))) return null;
         if (marker == null) return PlaylistTagsProto.withMenuOccurrence(tap, menu);
         var original = marker.entry();
         if (!original.playlist().equals(tap.playlist())

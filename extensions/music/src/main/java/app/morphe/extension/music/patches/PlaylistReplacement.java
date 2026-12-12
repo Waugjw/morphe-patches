@@ -117,7 +117,7 @@ public final class PlaylistReplacement {
         if (PlaylistDisplay.playlistMenuEntry(payload) == null) return payload;
         try {
             var input = com.google.protobuf.CodedInputStream.newInstance(payload);
-            int anchor = -1;
+            int anchor = -1, lastItem = -1;
             while (!input.isAtEnd()) {
                 int tag = input.readTag();
                 if (tag == 10) {
@@ -134,9 +134,13 @@ public final class PlaylistReplacement {
                             return fresh == null ? existing : fresh;
                         }, 1);
                     }
-                    if (anchor < 0 && PlaylistDisplay.isAddToQueue(row)) anchor = input.getTotalBytesRead();
+                    lastItem = input.getTotalBytesRead();
+                    if (anchor < 0 && PlaylistDisplay.isAddToQueue(row)) anchor = lastItem;
                 } else if (!input.skipField(tag)) return payload;
             }
+            // Some scoped episode menus have no Add to queue action. Append only to
+            // their existing body; header/action-row fields are never flattened.
+            if (anchor < 0) anchor = lastItem;
             if (anchor < 0) return payload;
             byte[] item = menuItemForPayload(payload, title);
             if (item == null) return payload;

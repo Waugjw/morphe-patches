@@ -5,6 +5,9 @@ import app.morphe.patcher.PatcherConfig
 import app.morphe.patcher.patch.classDefBy
 import app.morphe.patcher.patch.classDefForEach
 import app.morphe.patcher.patch.packageMetadata
+import app.morphe.patcher.patch.mutableClassDefBy
+import com.android.tools.smali.dexlib2.iface.ClassDef
+import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.getReference
 import app.morphe.patches.music.interaction.downloads.MusicMenuBottomSheetItemsFingerprint
@@ -38,12 +41,18 @@ class ManualReplacementNativeHookTest {
     fun `native replacement bridges preserve queue and menu identity`() {
         val apk = System.getProperty("jamApk")
         assumeTrue(!apk.isNullOrBlank()) { "Pass -PjamApk for the native menu register regression" }
+        var playbackStart: ClassDef? = null
+        var requirePlayback = false
         val check = patch {
             dependsOn(downloadsPatch, smartDownloadsPatch, manualSongReplacementPatch)
             execute {
                 if (packageMetadata.versionName != "9.49.51") {
+                    requirePlayback = packageMetadata.versionName == "9.50.51"
                     val bridges = mutableMapOf<String, Int>()
                     classDefForEach { cls ->
+                        if (cls.methods.any { method -> method.implementation?.instructions?.any {
+                            it.getReference<StringReference>()?.string?.startsWith("PlaybackStartDescriptor:") == true
+                        } == true }) playbackStart = mutableClassDefBy(cls)
                         for (method in cls.methods) {
                             if (method.implementation != null && method.name.startsWith("patch_")) {
                                 bridges[method.name] = (bridges[method.name] ?: 0) + 1
@@ -207,6 +216,27 @@ class ManualReplacementNativeHookTest {
                 patcher().collect { result ->
                     assertEquals(null, result.exception, result.exception?.stackTraceToString())
                 }
+            }
+            if (requirePlayback) assertTrue(playbackStart != null, "Native playback descriptor must resolve")
+            playbackStart?.let { cls ->
+                val helper = cls.methods.single { it.name == "patch_manualPlayback" }
+                val body = helper.implementation!!.instructions.toList()
+                val constructors = body.mapNotNull { it.getReference<MethodReference>() }
+                    .filter { it.name == "<init>" }
+                val contextCtor = constructors.single { it.definingClass != cls.type }
+                assertEquals(List(5) { "Lj$/util/Optional;" }, contextCtor.parameterTypes.map { it.toString() },
+                    "The synthetic no-argument context constructor throws null on 9.50.51")
+                val nativeCtor = constructors.single { it.definingClass == cls.type }
+                val mediaTypes = setOf(nativeCtor.parameterTypes[0].toString(), nativeCtor.parameterTypes[2].toString())
+                for (field in cls.fields.filter { !AccessFlags.STATIC.isSet(it.accessFlags) &&
+                        !AccessFlags.FINAL.isSet(it.accessFlags) && it.type !in mediaTypes }) {
+                    assertTrue(body.any { it.opcode in listOf(Opcode.IPUT, Opcode.IPUT_OBJECT, Opcode.IPUT_BOOLEAN) &&
+                        it.getReference<com.android.tools.smali.dexlib2.iface.reference.FieldReference>()?.toString() == field.toString() },
+                        "Native request state must survive: $field")
+                }
+                assertTrue(cls.methods.single { it.name == "patch_manualWatchCommand" }
+                    .implementation!!.instructions.any { it.opcode == Opcode.IF_NEZ },
+                    "The embedded watch command is nullable")
             }
         }
     }

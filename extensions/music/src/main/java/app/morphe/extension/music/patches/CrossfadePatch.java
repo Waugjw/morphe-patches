@@ -3689,6 +3689,7 @@ public class CrossfadePatch {
     }
 
     private static void tryAttachLongPressNow() {
+        if (!CROSSFADE_ENABLED || !Settings.CROSSFADE_SESSION_CONTROL.get()) return;
         try {
             Activity activity = Utils.getActivity();
             if (activity == null || activity.getWindow() == null) return;
@@ -3697,39 +3698,16 @@ public class CrossfadePatch {
             Resources res = activity.getResources();
             String pkg = activity.getPackageName();
 
-            List<View> allButtons = new ArrayList<>();
-            List<String> matchedIds = new ArrayList<>();
-            for (String idName : SHUFFLE_IDS) {
+            // One tree walk per layout. Rebinding a listener needs no new listener or log per view.
+            int[] ids = new int[SHUFFLE_IDS.length];
+            boolean hasId = false;
+            for (int i = 0; i < SHUFFLE_IDS.length; i++) {
                 @SuppressLint("DiscouragedApi")
-                int id = res.getIdentifier(idName, "id", pkg);
-                if (id == 0) continue;
-                List<View> matched = new ArrayList<>();
-                findAllViewsById(decorView, id, matched);
-                if (!matched.isEmpty()) {
-                    matchedIds.add(idName + "(" + matched.size() + ")");
-                }
-                allButtons.addAll(matched);
+                int id = res.getIdentifier(SHUFFLE_IDS[i], "id", pkg);
+                ids[i] = id;
+                hasId |= id != 0;
             }
-
-            if (allButtons.isEmpty()) return;
-
-            StringBuilder attachLog = new StringBuilder("Long-press attach: matched=" + matchedIds + ", attaching to:");
-            for (View shuffleBtn : allButtons) {
-                attachTouchLongPress(shuffleBtn, "btn");
-                attachLog.append(" btn@").append(System.identityHashCode(shuffleBtn))
-                        .append("(").append(shuffleBtn.getClass().getSimpleName())
-                        .append(" vis=").append(shuffleBtn.getVisibility())
-                        .append(" clickable=").append(shuffleBtn.isClickable())
-                        .append(")");
-
-                View parent = (View) shuffleBtn.getParent();
-                if (parent != null && parent != decorView) {
-                    attachTouchLongPress(parent, "parent");
-                    attachLog.append(" parent@").append(System.identityHashCode(parent))
-                            .append("(").append(parent.getClass().getSimpleName()).append(")");
-                }
-            }
-            logDebug(attachLog::toString);
+            if (hasId) attachShuffleLongPress(decorView, decorView, ids);
         } catch (Exception e) {
             logDebug(() -> "tryAttachLongPressNow exception: " + e.getMessage());
         }
@@ -3765,26 +3743,27 @@ public class CrossfadePatch {
         }
     }
 
-    private static void findAllViewsById(View root, int id,
-                                          List<View> out) {
-        if (root.getId() == id) out.add(root);
-        if (root instanceof ViewGroup vg) {
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                findAllViewsById(vg.getChildAt(i), id, out);
+    private static final View.OnLongClickListener shuffleLongPress = view -> {
+        toggleSessionPause();
+        logDebug(() -> "Shuffle long-press fired @" + System.identityHashCode(view));
+        return true;
+    };
+
+    private static void attachShuffleLongPress(View view, View decorView, int[] ids) {
+        int id = view.getId();
+        if (id != 0) for (int candidate : ids) if (candidate != 0 && candidate == id) {
+            view.setOnLongClickListener(shuffleLongPress);
+            view.setLongClickable(true);
+            if (view.getParent() instanceof View parent && parent != decorView) {
+                parent.setOnLongClickListener(shuffleLongPress);
+                parent.setLongClickable(true);
             }
+            break;
         }
-    }
-
-    private static void attachTouchLongPress(View btn, String tag) {
-        final int viewId = System.identityHashCode(btn);
-
-        // A long click listener survives the app rebinding its touch handler and keeps the normal tap.
-        btn.setOnLongClickListener(v -> {
-            toggleSessionPause();
-            logDebug(() -> "Shuffle long-press fired on " + tag + "@" + viewId);
-            return true;
-        });
-        btn.setLongClickable(true);
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++)
+                attachShuffleLongPress(group.getChildAt(i), decorView, ids);
+        }
     }
 
 }

@@ -13,6 +13,7 @@ import app.morphe.patches.shared.misc.fix.proto.GET_GENERATED_REGISTRY
 import app.morphe.patches.shared.misc.fix.proto.parseByteArrayWithRegistryMethodRef
 import app.morphe.patches.shared.misc.fix.proto.protoDefaultInstance
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.AccessFlags
 
 private const val DISPATCH = "Lapp/morphe/extension/music/patches/ManualPlaybackDispatch;"
 
@@ -49,11 +50,31 @@ internal fun hookManualPlayback() {
         filters = listOf(checkCast(watchType))).originalMethod
     val watchCommand = Fingerprint(definingClass = start.type, parameters = listOf(dataType),
         returnType = commandType).originalMethod
+    val contextCtor = app.morphe.patcher.patch.classDefBy(contextType).methods.single {
+        it.name == "<init>" && it.parameterTypes == List(5) { "Lj$/util/Optional;" }
+    }
+    // These mutable request fields include the native playback correlation token.
+    val requestState = start.fields.filter { it != startData && it != originalCommand &&
+        !AccessFlags.STATIC.isSet(it.accessFlags) && !AccessFlags.FINAL.isSet(it.accessFlags) }
+    val copyState = requestState.joinToString("\n") {
+        val suffix = if (it.type.startsWith("L") || it.type.startsWith("[")) "-object"
+            else if (it.type == "Z") "-boolean" else ""
+        "iget$suffix v3, p0, $it\niput$suffix v3, v0, $it"
+    }
     val access = "${DISPATCH.removeSuffix(";")}\$Descriptor;"
     start.addPatchInterface(access, "patch_manualWatchCommand", """
         iget-object v0, p0, $startData
+        if-eqz v0, :original
         invoke-static { v0 }, $watchCommand
         move-result-object v0
+        if-nez v0, :serialize
+        :original
+        iget-object v0, p0, $originalCommand
+        if-nez v0, :serialize
+        const/4 v0, 0
+        new-array v0, v0, [B
+        return-object v0
+        :serialize
         invoke-virtual { v0 }, $commandType->toByteArray()[B
         move-result-object v0
         return-object v0
@@ -81,12 +102,20 @@ internal fun hookManualPlayback() {
         invoke-virtual { v2, p1 }, $commandType->patch_createReplacementTrackCommand([B)Ljava/lang/Object;
         move-result-object v2
         check-cast v2, $commandType
+        new-instance v3, $contextType
+        invoke-static {}, Lj$/util/Optional;->empty()Lj$/util/Optional;
+        move-result-object v4
+        move-object v5, v4
+        move-object v6, v4
+        move-object v7, v4
+        move-object v8, v4
+        invoke-direct/range { v3 .. v8 }, $contextCtor
+        move-object v4, v3
         iget v3, p0, $mode
-        new-instance v4, $contextType
-        invoke-direct { v4 }, $contextType-><init>()V
-        new-instance v5, ${start.type}
-        invoke-direct { v5, v1, v3, v2, v4 }, $startCtor
-        return-object v5
+        new-instance v0, ${start.type}
+        invoke-direct { v0, v1, v3, v2, v4 }, $startCtor
+        $copyState
+        return-object v0
     """)
     val fetcher = PlayerFetcherDescription.classDef
     val fetchCtor = fetcher.methods.single { it.name == "<init>" &&

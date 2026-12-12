@@ -68,10 +68,11 @@ public final class PlaylistMenuContext {
         try {
             byte[] menuBytes = PlaylistTagsPatch.serialize(menu);
             byte[] scoped = browseId == null ? null : row == null
-                    ? PlaylistDisplay.scopeUnavailableMenu(menuBytes, browseId)
+                    ? PlaylistDisplay.scopePreparedMenu(menuBytes, browseId)
                     : PlaylistDisplay.scopeShelfMenu(PlaylistTagsPatch.serialize(row), menuBytes, browseId);
+            final boolean recognized = scoped != null;
             Logger.printDebug(() -> "Manual replacement native-open: row=" + kind(row)
-                    + " page=" + browseId + " scoped=" + (scoped != null));
+                    + " page=" + browseId + " scoped=" + recognized);
             return scoped == null ? null : PlaylistReplacement.injectMenu(scoped);
         } catch (IllegalArgumentException malformed) { return null; }
     }
@@ -152,7 +153,9 @@ public final class PlaylistMenuContext {
                 byte[] menu = new ProtoMessage(bytes).messagePath(path).serializedBytes();
                 if (menu.length == 0) continue;
                 String id = PlaylistDisplay.menuVideo(menu);
-                if (!PlaylistTagsProto.menuMatchesRow(entry, id, painted == null ? null : painted.video())) {
+                if (!PlaylistTagsProto.menuMatchesRow(entry, id, painted == null ? null : painted.video())
+                        && !(id == null && PlaylistTagsProto.menuAgreesWith(menu, entry,
+                                choice == null ? entry.video() : choice.target()))) {
                     Logger.printDebug(() -> "Manual replacement row: result=header-mismatch entry=" + entry
                             + " headerId=" + id + " painted=" + painted);
                     return fallback;
