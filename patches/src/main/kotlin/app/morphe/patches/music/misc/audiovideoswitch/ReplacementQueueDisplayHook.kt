@@ -22,14 +22,26 @@ private const val ITEM = "Lapp/morphe/extension/music/patches/ReplacementQueueDi
 
 /** Prepare every newly materialized item, independent of visibility and playback lookahead. */
 internal fun hookReplacementQueueDisplay(types: List<String>) {
+    QueueRowBindingFingerprint.clearMatch()
     val bind = QueueRowBindingFingerprint.originalMethod
     val renderer = bind.parameterTypes[1].toString()
+    // Jam renames the implementation; native callers still enter its original-name wrapper.
+    val dispatch = if (bind.name == "patch_jamBindRow") Fingerprint(
+        definingClass = bind.definingClass,
+        parameters = bind.parameterTypes.map { it.toString() },
+        returnType = "V",
+        filters = listOf(methodCall(reference = bind)),
+    ).originalMethod else bind
     types.forEach { type ->
         // Resolve exactly the field read by native UI, not an audio/video counterpart.
-        val read = Fingerprint(filters = listOf(
-            fieldAccess(definingClass = type, type = renderer, opcode = Opcode.IGET_OBJECT),
-            methodCall(reference = bind),
-        )).matchAll().map { it.instructionMatches.first().fieldReference }.distinct().single()
+        val read = try {
+            Fingerprint(filters = listOf(
+                fieldAccess(definingClass = type, type = renderer, opcode = Opcode.IGET_OBJECT),
+                methodCall(reference = dispatch),
+            )).matchAll().map { it.instructionMatches.first().fieldReference }.distinct().single()
+        } catch (failure: Exception) {
+            throw IllegalStateException("Missing native queue renderer: item=$type, binder=$bind, dispatch=$dispatch", failure)
+        }
         val item = mutableClassDefBy(type)
         val writers = item.methods.filter { method -> method.implementation?.instructions?.any {
             it.opcode == Opcode.IPUT_OBJECT && it.getReference<FieldReference>() == read
