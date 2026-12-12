@@ -57,7 +57,7 @@ val manualSongReplacementPatch = patch(
     )
     compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
     execute {
-        hookPlaylistMenuContext(PlaylistShelfBind.instructionMatches.first().instruction.getReference<TypeReference>()!!.type)
+        hookPlaylistMenuContext()
         hookElement("Lapp/morphe/extension/music/patches/PlaylistDisplay;->element")
         PreferenceScreen.PLAYER.addPreferences(
             SwitchPreference("morphe_music_manual_replacement"),

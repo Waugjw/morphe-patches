@@ -80,6 +80,16 @@ public final class QueueOriginTest {
         assertThrows(org.json.JSONException.class, () -> store.restore(invalid));
         assertEquals(B,store.get(A));
     }
+    @Test public void invalidBackupNeverAppliesEarlierValidRecords() throws Exception {
+        var store = PlaylistReplacement.mappings;
+        var track = new PlaylistDisplay.Track("Song", "Artist", "https://example.org/art", 100);
+        assertTrue(store.put(new PlaylistTagsProto.Entry("PLtest", "one", A), B, track, track(B,"","",1)));
+        var backup = store.backup();
+        store.clear();
+        backup.getJSONObject("songs").put(C, new org.json.JSONObject().put("target", C));
+        assertThrows(org.json.JSONException.class, () -> store.restore(backup));
+        assertTrue(store.isEmpty());
+    }
     @Test public void disabledKnownUnmarkedPayloadDoesNotSerialize() {
         Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
         Object payload = Proxy.newProxyInstance(getClass().getClassLoader(),
@@ -186,6 +196,17 @@ public final class QueueOriginTest {
         field(EnableAudioVideoSwitchPatch.class,"queue").set(null,new java.lang.ref.WeakReference<>(remote));
         Object original=nativePayload(track(A,"PLtest","remote",2));
         assertSame(original,QueueOrigin.prepare(original));
+    }
+    @Test public void contextFreeNativePayloadPreparesBWithoutWaitingForAPlayback() throws Exception {
+        mapping(A,B); mapping(B,C);
+        byte[] original = track(A,"","",2);
+        Object prepared = prepared(original);
+        assertEquals(B,QueueOrigin.renderer(bytes(prepared)).stringField(10));
+        assertEquals(A,QueueOrigin.source(bytes(prepared)).entry().video());
+        assertSame(prepared, QueueOrigin.prepare(prepared));
+        assertArrayEquals(original,QueueOrigin.source(bytes(prepared)).original());
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+        assertArrayEquals(original,bytes(QueueOrigin.prepare(prepared)));
     }
     @Test public void unmarkedTargetCannotInventAnAmbiguousSourceAfterRestart() throws Exception {
         mapping(A,B);mapping(C,B);

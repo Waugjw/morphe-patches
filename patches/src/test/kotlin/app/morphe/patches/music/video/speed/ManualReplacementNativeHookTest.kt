@@ -55,6 +55,15 @@ class ManualReplacementNativeHookTest {
                     assertEquals(1, bridges["patch_prepareShelfBatch"])
                     assertTrue((bridges["patch_nativePlaylistMenu"] ?: 0) > 0)
                     assertEquals(1, bridges["patch_queueSnapshot"])
+                    var openers = 0
+                    classDefForEach { cls ->
+                        cls.methods.filter { it.name == "patch_nativePlaylistMenu" }.forEach { helper ->
+                            openers++
+                            assertTrue(helper.implementation!!.instructions.none { it.opcode == Opcode.INSTANCE_OF },
+                                "Native row eligibility must use its own menu and live playlist, not one renderer class")
+                        }
+                    }
+                    assertTrue(openers > 0)
                     return@execute
                 }
                 // Native 9.49.51 origin bridges must identify page + original list item,

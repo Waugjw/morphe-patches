@@ -17,6 +17,17 @@ public final class QueueOrigin {
         var root = new ProtoMessage(payload);
         return root.stringField(10).isEmpty() ? root.messagePath(1, 51779701) : root;
     }
+    private static PlaylistTagsProto.Entry originEntry(ProtoMessage row) {
+        var navigation = row.messageField(7);
+        String video = row.stringField(10);
+        // Native queue payloads can omit playlist context. Their own video ID is
+        // sufficient for a global mapping. Native item UID remains the queue identity.
+        if (!GlobalSongMappings.validId(video)
+                || !video.equals(navigation.messageField(48_687_757).stringField(1))) return null;
+        var entry = PlaylistTagsProto.menuEntry(navigation.serializedBytes());
+        return entry == null ? new PlaylistTagsProto.Entry("", "", video) : entry;
+    }
+
     static Source source(byte[] payload) {
         if (payload == null) return null;
         try {
@@ -25,7 +36,7 @@ public final class QueueOrigin {
             if (original.length == 0 || original.length > 64 * 1024
                     || !new ProtoMessage(original).messageField(ORIGIN).isEmpty()) return null;
             var row = renderer(original);
-            var entry = PlaylistTagsProto.entry(row.messageField(7).serializedBytes());
+            var entry = originEntry(row);
             String target = marker.stringField(2);
             if (entry == null || !entry.video().equals(row.stringField(10))
                     || !GlobalSongMappings.validPair(entry.video(), target)) return null;
@@ -79,7 +90,7 @@ public final class QueueOrigin {
             byte[] original = saved == null ? bytes : saved.original;
             if (original.length > 64 * 1024) return payload;
             var row = renderer(original);
-            var entry = saved == null ? PlaylistTagsProto.entry(row.messageField(7).serializedBytes()) : saved.entry;
+            var entry = saved == null ? originEntry(row) : saved.entry;
             if (entry == null) return payload;
             var selection = PlaylistReplacement.enabled() ? PlaylistReplacement.mappings.selection(entry) : null;
             if (saved != null && saved.video && selection != null) {

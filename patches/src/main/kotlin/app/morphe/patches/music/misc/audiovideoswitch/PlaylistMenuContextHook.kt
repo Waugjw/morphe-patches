@@ -67,7 +67,7 @@ private object PlaylistDetailId : Fingerprint(
     filters = listOf(fieldAccess(opcode = Opcode.IGET_OBJECT, type = "Ljava/lang/String;"))
 )
 
-internal fun hookPlaylistMenuContext(shelfType: String) {
+internal fun hookPlaylistMenuContext() {
     PlaylistDetailId.let { fp ->
         val clazz = fp.classDef
         val id = fp.instructionMatches.first().fieldReference
@@ -94,8 +94,6 @@ internal fun hookPlaylistMenuContext(shelfType: String) {
         val helper = fp.classDef.addMethod(name = "patch_nativePlaylistMenu",
             parameters = listOf(menu, "Landroid/view/View;", "Ljava/lang/Object;"), returnType = menu,
             accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.STATIC), smali = """
-                instance-of v0, p2, $shelfType
-                if-eqz v0, :original
                 invoke-static { p0, p1, p2 }, $CONTEXT->nativeShelfMenu(Ljava/lang/Object;Landroid/view/View;Ljava/lang/Object;)[B
                 move-result-object v0
                 if-eqz v0, :original
