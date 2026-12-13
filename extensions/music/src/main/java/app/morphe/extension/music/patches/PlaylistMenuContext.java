@@ -195,7 +195,7 @@ public final class PlaylistMenuContext {
             byte[] menuBytes = PlaylistTagsPatch.serialize(menu);
             byte[] displayed = result == null ? menuBytes : result;
             boolean itemPresent = displayed != null && new ProtoMessage(displayed).repeatedMessageField(1).stream()
-                    .anyMatch(item -> !item.messageField(66_441_155).stringField(536_870_903).isEmpty());
+                    .anyMatch(item -> !item.messageField(66_441_155).repeatedMessageField(536_870_903).isEmpty());
             Entry entry = bound != null ? bound : browseId == null || original == null || menuBytes == null ? null
                     : PlaylistShelfBinding.entry(original, browseId, menuBytes);
             return "Manual replacement menu: row=" + row.getClass().getSimpleName() + " scope=" + scope
@@ -231,7 +231,7 @@ public final class PlaylistMenuContext {
                         AndroidAutoBrowseResponseParser.COMPONENT_MODEL).serializedBytes()) : "n/a"));
     }
 
-    private static String diagnosticFields(byte[] bytes) {
+    static String diagnosticFields(byte[] bytes) {
         if (bytes == null) return "absent";
         if (bytes.length > MAX_COMMAND_BYTES) return "oversized";
         var fields = new StringBuilder();

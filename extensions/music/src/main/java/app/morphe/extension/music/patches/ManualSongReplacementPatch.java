@@ -166,6 +166,12 @@ public final class ManualSongReplacementPatch {
 
             Activity activity = Utils.getActivity();
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+            if (renderer.getMorpheReplaceSongVideoId().isEmpty()) {
+                var key = new ProtoMessage(renderer.toByteArray()).messageField(PlaylistEntryDiagnostics.H3_MENU_KEY);
+                if (!PlaylistTagsProto.isPlaylistId(key.stringField(1)) || key.stringField(2).isEmpty()) return;
+                Logger.printDebug(() -> "Manual replacement H3 click: playlist=" + key.stringField(1)
+                        + " occurrence=" + key.stringField(2) + " videoId=missing dialog=open save=blocked");
+            }
             ReplacementDialog.show(activity, renderer.getMorpheReplaceSongVideoId(),
                     renderer.getMorpheReplaceSongTitle());
         } catch (Exception ex) {

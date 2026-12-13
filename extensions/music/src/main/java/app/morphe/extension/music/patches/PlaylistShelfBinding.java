@@ -184,6 +184,15 @@ public final class PlaylistShelfBinding {
         if (item.patch_shelfState() instanceof State state && state.entry.playlist().equals(playlist)) return state;
         byte[] bytes = PlaylistTagsPatch.serialize(item);
         Entry entry = bytes == null ? null : entry(bytes, "VL" + playlist);
+        if (entry == null && ReplacementPlayback.supported() && ManualSongReplacementPatch.enabled()
+                && bytes != null && unavailable(new ProtoMessage(bytes))
+                && playlist.startsWith("PL") && PlaylistTagsProto.isPlaylistId(playlist)) {
+            String occurrence = new ProtoMessage(bytes).messagePath(12, 1).utf8Text();
+            if (!occurrence.trim().isEmpty() && occurrence.length() <= 256) {
+                // H3 experiment: retain an explicitly missing video ID. Never use the occurrence as one.
+                entry = new Entry(playlist, occurrence, "");
+            }
+        }
         if (entry == null) return null;
         State state = new State(item, entry, unavailable(new ProtoMessage(bytes)));
         item.patch_shelfState(state);
@@ -240,6 +249,7 @@ public final class PlaylistShelfBinding {
         if (playlist == null || !PlaylistTagsProto.isPlaylistId(playlist)) return;
         try {
             int unavailable = 0, identified = 0, overflow = 0, mode = 0, actions = 0, disabled = 0;
+            String unresolved = null;
             for (Object row : rows) {
                 Item item = item(row);
                 if (item == null) continue;
@@ -250,10 +260,14 @@ public final class PlaylistShelfBinding {
                 var proto = new ProtoMessage(bytes);
                 if (!(state != null ? state.unavailable : unavailable(proto))) continue;
                 unavailable++;
-                if (state != null) identified++;
+                if (state != null && !state.entry.video().isEmpty()) identified++;
+                if ((state == null || state.entry.video().isEmpty()) && unresolved == null) {
+                    PlaylistEntryDiagnostics.traceH3(bytes, playlist, rows);
+                    unresolved = " occurrencePath=row/12/1";
+                }
                 boolean itemPresent = state != null && proto.messagePath(SHELF_ITEM_MENU, MENU).repeatedMessageField(1)
-                        .stream().anyMatch(action -> state.entry.video().equals(
-                                action.messageField(66_441_155).stringField(536_870_903)));
+                        .stream().anyMatch(action -> !action.messageField(66_441_155).repeatedMessageField(536_870_903).isEmpty()
+                                && state.entry.video().equals(action.messageField(66_441_155).stringField(536_870_903)));
                 if (itemPresent) actions++;
                 if (proto.varintField(ROW_MENU_DISPLAY) == 2) {
                     mode++;
@@ -264,7 +278,8 @@ public final class PlaylistShelfBinding {
             if (unavailable == 0) return;
             String summary = "Manual replacement batch: event=" + event + " playlist=" + playlist + " unavailable=" + unavailable
                     + " identified=" + identified + " overflowMode=" + mode + " replacementItem=" + actions
-                    + " overflowPrepared=" + overflow + " stillUnavailable=" + disabled;
+                    + " overflowPrepared=" + overflow + " stillUnavailable=" + disabled
+                    + (unresolved == null ? "" : unresolved);
             Logger.printDebug(() -> summary);
         } catch (Exception ex) {
             Logger.printDebug(() -> "Manual replacement batch: diagnostic-failure", ex);

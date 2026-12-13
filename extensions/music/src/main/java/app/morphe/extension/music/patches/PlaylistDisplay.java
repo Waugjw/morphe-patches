@@ -162,7 +162,7 @@ public final class PlaylistDisplay {
     }
 
     private static byte[] trackMenu(byte[] menu, Entry source, String title, boolean unavailable) {
-        Selection selection = ReplacementMappings.selection(source.video());
+        Selection selection = source.video().isEmpty() ? null : ReplacementMappings.selection(source.video());
         String displayed = selection == null ? source.video() : selection.target();
         if (!PlaylistTagsProto.menuAgreesWith(menu, source, displayed)) return menu;
         if (selection != null) {
@@ -182,7 +182,7 @@ public final class PlaylistDisplay {
                 }
                 if (firstItem < 0) firstItem = start;
                 var item = new ProtoMessage(input.readByteArray());
-                if (!item.messageField(REPLACEMENT_ITEM).stringField(REPLACEMENT_SOURCE).isEmpty()) return menu;
+                if (!item.messageField(REPLACEMENT_ITEM).repeatedMessageField(REPLACEMENT_SOURCE).isEmpty()) return menu;
                 if (anchor < 0 && isAddToQueue(item)) anchor = input.getTotalBytesRead();
             }
             if (anchor < 0) {
@@ -201,6 +201,10 @@ public final class PlaylistDisplay {
                     .setMorpheReplaceSongVideoId(source.video())
                     .setMorpheReplaceSongTitle(title)
             ).build().toByteArray();
+            if (source.video().isEmpty() && !source.occurrence().isEmpty()) {
+                byte[] key = append(append(new byte[0], 1, utf8(source.playlist())), 2, utf8(source.occurrence()));
+                item = path(item, renderer -> append(renderer, PlaylistEntryDiagnostics.H3_MENU_KEY, key), REPLACEMENT_ITEM);
+            }
             byte[] result = append(Arrays.copyOf(menu, anchor), MENU_ITEMS, item);
             var output = new ByteArrayOutputStream(result.length + menu.length - anchor);
             output.write(result, 0, result.length);

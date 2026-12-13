@@ -146,6 +146,7 @@ final class ReplacementDialog {
         });
         if (saved != null) input.setText(saved);
         validate();
+        if (source.isEmpty()) status.setText(str("morphe_music_replace_song_h3_missing_source"));
     }
 
     private TextView text(String value, int size) {
@@ -189,6 +190,7 @@ final class ReplacementDialog {
 
     @Nullable
     private String inputError(@Nullable String id) {
+        if (source.isEmpty()) return "morphe_music_replace_song_h3_missing_source";
         if (id == null) return "morphe_music_replace_song_invalid_link";
         if (id.equals(source)) return "morphe_music_replace_song_same_original";
         return null;

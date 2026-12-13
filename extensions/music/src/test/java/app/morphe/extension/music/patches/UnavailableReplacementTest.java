@@ -52,6 +52,36 @@ public class UnavailableReplacementTest {
         var strings=(Map<String,StringRef>)field(StringRef.class,"strings").get(null);
         for(var e:labels.entrySet())if(e.getValue()==null)strings.remove(e.getKey());else strings.put(e.getKey(),(StringRef)e.getValue());
     }
+    @Test public void h3OccurrenceOnlyMenuNeverBecomesAVideoId() {
+        String occurrence = "abcdefghijk"; // Even an 11-character occurrence is not a video ID.
+        byte[] toast = f(76_623_563, f(1, t(1, "Unavailable")));
+        byte[] original = join(f(3, text("Unavailable source")), f(5, toast),
+                f(12, t(1, occurrence)), new byte[]{(byte)160, 1, 2});
+        Object shown = prepare(row(original), "PLtest");
+        var source = PlaylistShelfBinding.boundEntry(shown);
+        assertNotNull(source);
+        assertEquals("PLtest", source.playlist());
+        assertEquals(occurrence, source.occurrence());
+        assertEquals("", source.video());
+        var nativeRow = new ProtoMessage(bytes(shown));
+        assertEquals(2, nativeRow.varintField(20));
+        assertArrayEquals(toast, nativeRow.messageField(5).serializedBytes());
+        var menu = nativeRow.messagePath(9, 66_439_850).repeatedMessageField(1);
+        assertEquals(1, menu.size());
+        var action = menu.get(0).messageField(66_441_155);
+        assertEquals(1, action.repeatedMessageField(536_870_903).size());
+        assertEquals("", action.stringField(536_870_903));
+        assertEquals("PLtest", action.messageField(PlaylistEntryDiagnostics.H3_MENU_KEY).stringField(1));
+        assertEquals(occurrence, action.messageField(PlaylistEntryDiagnostics.H3_MENU_KEY).stringField(2));
+        assertSame(shown, prepare(shown, "PLtest"));
+        assertNull(ReplacementMappings.target(occurrence));
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+        assertArrayEquals(original, bytes(prepare(shown, "PLtest")));
+        Object unrelated = row(original);
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(true);
+        assertSame(unrelated, prepare(unrelated, "FEmusic_home"));
+    }
+
     @Test public void unavailableRemainsDisabledButHasOneReplaceAction() {
         byte[] original=unavailable(A,"PLtest","one");Object source=row(original),shown=prepare(source,"PLtest");
         var p=new ProtoMessage(bytes(shown));assertEquals(2,p.varintField(20));assertEquals(2,p.varintField(13));assertTrue(p.messageField(5).isEmpty());
