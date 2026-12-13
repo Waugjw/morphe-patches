@@ -67,6 +67,8 @@ public final class PlaylistShelfBinding {
     private static final int RENDERER_THUMBNAILS = 3;
     private static final int ROW_SECONDARY_TAP = 10;
     private static final int ROW_STYLE = 20;
+    private static final int ROW_CONTENT_ID = 18;
+    private static final int CONTENT_VIDEO_ID = 1;
     private static final int STYLE_UNAVAILABLE = 2;
 
     /**
@@ -113,6 +115,18 @@ public final class PlaylistShelfBinding {
         Entry tap = PlaylistTagsProto.pageRowEntry(proto.messageField(SHELF_ITEM_TAP).serializedBytes(), browseId);
         if (tap == null && unavailable(proto) && proto.messageField(SHELF_ITEM_TAP).isEmpty()) {
             tap = PlaylistTagsProto.pageRowEntry(proto.messageField(ROW_SECONDARY_TAP).serializedBytes(), browseId);
+        }
+        // Episode rows can open a browse page instead of a watch endpoint. The native
+        // content ID still identifies the video of this row, independently of playback.
+        if (ReplacementPlayback.supported()) {
+            String video = proto.messagePath(ROW_CONTENT_ID, CONTENT_VIDEO_ID).utf8Text();
+            if (!video.isEmpty()) {
+                if (!ReplacementMappings.isVideoId(video) || tap != null && !video.equals(tap.video())) return null;
+                if (tap == null && browseId != null && browseId.startsWith("VL")
+                        && PlaylistTagsProto.isPlaylistId(browseId.substring(2))) {
+                    tap = new Entry(browseId.substring(2), "", video);
+                }
+            }
         }
         return tap == null ? null : PlaylistTagsProto.withMenuOccurrence(tap,
                 proto.messagePath(SHELF_ITEM_MENU, MENU).serializedBytes());

@@ -146,7 +146,10 @@ public final class PlaylistMenuContext {
      */
     private static boolean isMenuOf(byte[] menu, Entry entry) {
         String header = SongMenuFilter.findLikeButtonVideoId(menu);
-        return header != null && (header.equals(entry.video()) || header.equals(ReplacementMappings.target(entry.video())));
+        String target = ReplacementMappings.target(entry.video());
+        String displayed = target == null ? entry.video() : target;
+        return header == null ? PlaylistTagsProto.menuIdentifiesTrack(menu, entry, displayed)
+                : header.equals(entry.video()) || header.equals(displayed);
     }
 
     /**
@@ -163,17 +166,19 @@ public final class PlaylistMenuContext {
             String browseId = page == null ? null : page.patch_playlistBrowseId();
             if (browseId == null) return null;
 
-            byte[] original = PlaylistShelfBinding.originalBytes(row);
-            Entry entry = original == null ? null : PlaylistShelfBinding.entry(original, browseId);
-            byte[] menuBytes = PlaylistTagsPatch.serialize(menu);
-            if (entry == null || menuBytes == null || !isMenuOf(menuBytes, entry)) return null;
-
-            byte[] result = PlaylistDisplay.trackMenu(menuBytes, entry, PlaylistShelfBinding.title(original));
-            return result == menuBytes ? null : result;
+            return shelfMenu(PlaylistShelfBinding.originalBytes(row), PlaylistTagsPatch.serialize(menu), browseId);
         } catch (Exception ex) {
             Logger.printException(() -> "nativeShelfMenu failure", ex);
             return null;
         }
+    }
+
+    @Nullable
+    static byte[] shelfMenu(@Nullable byte[] original, @Nullable byte[] menu, String browseId) {
+        Entry entry = original == null ? null : PlaylistShelfBinding.entry(original, browseId);
+        if (entry == null || menu == null || !isMenuOf(menu, entry)) return null;
+        byte[] result = PlaylistDisplay.trackMenu(menu, entry, PlaylistShelfBinding.title(original));
+        return result == menu ? null : result;
     }
 
     /**

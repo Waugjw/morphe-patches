@@ -1,0 +1,120 @@
+package app.morphe.extension.music.patches;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import app.morphe.extension.music.patches.lyrics.LyricsTestEnv;
+import app.morphe.extension.music.settings.Settings;
+import app.morphe.extension.shared.StringRef;
+import app.morphe.extension.shared.innertube.Menu.MenuItem;
+import static app.morphe.extension.music.patches.UnavailableReplacementTest.*;
+import static org.junit.Assert.*;
+
+public class PlaylistEpisodeMenuTest {
+    private boolean enabled;
+    private final Map<String, StringRef> labels = new HashMap<>();
+
+    @Before public void setup() throws Exception {
+        LyricsTestEnv.bootstrap();
+        enabled = Settings.MANUAL_MUSIC_REPLACEMENT.get();
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(true);
+        ReplacementMappings.clear();
+        var strings = (Map<String, StringRef>) field(StringRef.class, "strings").get(null);
+        for (String key : List.of("morphe_music_replace_song", "morphe_music_replace_song_edit")) {
+            labels.put(key, strings.put(key, StringRef.constant(key)));
+        }
+    }
+
+    @After public void cleanup() throws Exception {
+        ReplacementMappings.clear();
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(enabled);
+        var strings = (Map<String, StringRef>) field(StringRef.class, "strings").get(null);
+        labels.forEach((key, value) -> { if (value == null) strings.remove(key); else strings.put(key, value); });
+    }
+
+    static byte[] addToQueue(String id, int renderer) {
+        return f(1, f(renderer, f(3, f(163162354,
+                app.morphe.extension.music.shared.QueueAddEndpoints.videoAtEnd(id)))));
+    }
+
+    static byte[] episode(String id, byte[] menu) {
+        // Episode navigation is a browse command; identity belongs to this row's content ID.
+        return join(f(3, text("Original episode")), f(5, join(f(48687626, t(2, "MPEDepisode")),
+                f(94476261, t(1, "native episode action")), f(144224893, new byte[0]))),
+                f(18, t(1, id)), f(9, f(66439850, menu)));
+    }
+
+    @Test public void episodeBodyGetsOneActionAfterQueueWithoutChangingHeaderOrSections() throws Exception {
+        byte[] before = join(f(8, t(1, "native header card")), f(1, f(77262503, t(1, "mark played"))));
+        byte[] anchor = addToQueue(A, 77258115);
+        byte[] after = join(f(1, f(66441108, t(1, "download"))), f(15, t(1, "native section")));
+        byte[] menu = join(before, anchor, after);
+        byte[] original = episode(A, menu);
+        var entry = PlaylistShelfBinding.entry(original, "VLPLreadonly");
+        assertNotNull(entry);
+        assertEquals(A, entry.video());
+        assertEquals("PLreadonly", entry.playlist());
+        assertEquals("", entry.occurrence());
+        byte[] shown = PlaylistMenuContext.shelfMenu(original, menu, "VLPLreadonly");
+        assertNotNull(shown);
+        var items = new ProtoMessage(shown).repeatedMessageField(1);
+        assertEquals(4, items.size());
+        byte[] injected = f(1, items.get(2).serializedBytes());
+        assertArrayEquals(join(before, anchor, injected, after), shown);
+        var renderer = MenuItem.parseFrom(items.get(2).serializedBytes()).getMenuNavigationItemRenderer();
+        assertEquals(A, renderer.getMorpheReplaceSongVideoId());
+        assertEquals("Original episode", renderer.getMorpheReplaceSongTitle());
+        assertEquals("morphe_music_replace_song", renderer.getText().getRuns(0).getText());
+        assertNull(PlaylistMenuContext.shelfMenu(original, shown, "VLPLreadonly"));
+        assertArrayEquals(original, episode(A, menu));
+    }
+
+    @Test public void allSupportedNativeActionRenderersIdentifyHeaderlessMenus() {
+        for (int renderer : new int[]{66441108, 66441155, 77258115, 77262503}) {
+            byte[] menu = addToQueue(A, renderer);
+            assertNotNull(PlaylistMenuContext.shelfMenu(episode(A, menu), menu, "VLPLreadonly"));
+        }
+    }
+
+    @Test public void unrelatedAndUnscopedMenusStayUntouched() {
+        byte[] menu = addToQueue(A, 77258115), original = episode(A, menu);
+        for (String page : new String[]{"", "MPEDepisode", "VL", "VLRDradio", "VLOLAK5uyAlbum"}) {
+            assertNull(PlaylistMenuContext.shelfMenu(original, menu, page));
+        }
+        assertNull(PlaylistMenuContext.shelfMenu(original, addToQueue(B, 77258115), "VLPLreadonly"));
+        assertNull(PlaylistMenuContext.shelfMenu(original, f(8, t(1, "header only")), "VLPLreadonly"));
+        assertNull(PlaylistMenuContext.shelfMenu(episode("invalid", menu), menu, "VLPLreadonly"));
+        byte[] playlistContent = join(f(5, f(48687626, t(2, "VLPLreadonly"))), f(18, t(2, A)));
+        assertNull(PlaylistMenuContext.shelfMenu(playlistContent, menu, "VLPLreadonly"));
+    }
+
+    @Test public void sourceIdentityAndEditActionSurviveReplacementAndRestore() throws Exception {
+        byte[] menu = addToQueue(A, 77258115), original = episode(A, menu);
+        assertTrue(ReplacementMappings.put(A, B, renderer(B)));
+        byte[] shown = PlaylistMenuContext.shelfMenu(original, menu, "VLPLreadonly");
+        var items = new ProtoMessage(shown).repeatedMessageField(1);
+        var edit = MenuItem.parseFrom(items.get(items.size() - 1).serializedBytes()).getMenuNavigationItemRenderer();
+        assertEquals(A, edit.getMorpheReplaceSongVideoId());
+        assertEquals("morphe_music_replace_song_edit", edit.getText().getRuns(0).getText());
+        assertEquals(A, PlaylistShelfBinding.entry(original, "VLPLreadonly").video());
+        assertEquals("Title " + B, new ProtoMessage(bytes(prepare(row(original), "PLreadonly"))).messagePath(3, 1).stringField(1));
+        ReplacementMappings.remove(A);
+        assertArrayEquals(original, bytes(prepare(row(original), "PLreadonly")));
+        assertNotNull(PlaylistMenuContext.shelfMenu(original, menu, "VLPLreadonly"));
+    }
+
+    @Test public void regularWatchIdentityAndKnownOccurrencesRemainStrict() {
+        byte[] menu = addToQueue(A, 66441108);
+        byte[] original = join(f(3, text("Music")), f(5, watch(A, "PLreadonly", "one")), f(18, t(1, A)));
+        assertEquals("one", PlaylistShelfBinding.entry(original, "VLPLreadonly").occurrence());
+        assertNotNull(PlaylistMenuContext.shelfMenu(original, menu, "VLPLreadonly"));
+        byte[] conflict = join(f(5, watch(A, "PLreadonly", "one")), f(18, t(1, B)));
+        assertNull(PlaylistShelfBinding.entry(conflict, "VLPLreadonly"));
+        assertNull(PlaylistMenuContext.shelfMenu(original, addToQueue(B, 66441108), "VLPLreadonly"));
+        assertNull(PlaylistMenuContext.shelfMenu(original, join(menu, f(1, f(66441108, f(3,
+                watch(A, "PLreadonly", "two"))))), "VLPLreadonly"));
+    }
+}

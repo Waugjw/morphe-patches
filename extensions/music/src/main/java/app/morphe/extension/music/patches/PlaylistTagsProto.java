@@ -266,7 +266,16 @@ final class PlaylistTagsProto {
      * @return If every track the menu names is the source or the displayed track.
      */
     static boolean menuAgreesWith(byte[] menu, Entry source, String displayed) {
+        return menuAgreesWith(entries(menu, true, source.playlist(), false), source, displayed);
+    }
+
+    /** A headerless menu must identify its track through native actions, not an empty match. */
+    static boolean menuIdentifiesTrack(byte[] menu, Entry source, String displayed) {
         Set<Entry> entries = entries(menu, true, source.playlist(), false);
+        return !entries.isEmpty() && menuAgreesWith(entries, source, displayed);
+    }
+
+    private static boolean menuAgreesWith(Set<Entry> entries, Entry source, String displayed) {
         Entry seenSource = source;
         Entry seenDisplayed = new Entry(source.playlist(), source.occurrence(), displayed);
         for (Entry candidate : entries) {
