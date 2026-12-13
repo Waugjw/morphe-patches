@@ -47,6 +47,7 @@ public final class QueueOrigin {
     // A payload is a renderer, or a wrapper with the renderer in field 1 > 51779701.
     private static final int RENDERER_VIDEO_ID = 10;
     private static final int RENDERER_NAVIGATION = 7;
+    private static final int WATCH_ENDPOINT = 48_687_757;
     private static final int WRAPPER_RENDERER = 1;
     private static final int WRAPPER_FIELD_2 = 2;
     private static final int WRAPPED_RENDERER = 51_779_701;
@@ -72,7 +73,14 @@ public final class QueueOrigin {
 
     @Nullable
     static Entry entry(byte[] payload) {
-        return PlaylistTagsProto.entry(renderer(payload).messageField(RENDERER_NAVIGATION).serializedBytes());
+        var row = renderer(payload);
+        var navigation = row.messageField(RENDERER_NAVIGATION);
+        Entry entry = PlaylistTagsProto.entry(navigation.serializedBytes());
+        if (entry != null || !ReplacementPlayback.supported()) return entry;
+        String video = row.stringField(RENDERER_VIDEO_ID);
+        String endpoint = navigation.messageField(WATCH_ENDPOINT).stringField(1);
+        return ReplacementMappings.isVideoId(video) && (endpoint.isEmpty() || endpoint.equals(video))
+                ? new Entry("", "", video) : null;
     }
 
     @Nullable

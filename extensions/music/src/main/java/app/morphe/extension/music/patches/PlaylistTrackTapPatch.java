@@ -172,7 +172,7 @@ public final class PlaylistTrackTapPatch {
     /**
      * @return The watch endpoint of a replacement, without the playlist, index and tracking params.
      */
-    private static byte[] replacementWatchEndpoint(byte[] renderer) {
+    static byte[] replacementWatchEndpoint(byte[] renderer) {
         byte[] watch = new ProtoMessage(renderer)
                 .messagePath(RENDERER_NAVIGATION, WATCH_ENDPOINT).serializedBytes();
         return PlaylistDisplay.without(watch, REPLACEMENT_WATCH_EXCLUDED_FIELDS);

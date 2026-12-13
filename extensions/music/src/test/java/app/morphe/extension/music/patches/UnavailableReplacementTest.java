@@ -1,0 +1,167 @@
+package app.morphe.extension.music.patches;
+
+import android.content.Context;
+import com.google.protobuf.MessageLite;
+import org.json.JSONObject;
+import org.junit.*;
+import java.lang.reflect.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import app.morphe.extension.music.patches.lyrics.LyricsTestEnv;
+import app.morphe.extension.music.settings.Settings;
+import app.morphe.extension.shared.StringRef;
+import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.settings.Setting;
+import static org.junit.Assert.*;
+
+public class UnavailableReplacementTest {
+    static final String A = "UTOZWO1rGzE", B = "bXJl5HbHfI0", C = "U2do6ndKTDs";
+    static byte[] f(int n, byte[] b) { return PlaylistDisplay.append(new byte[0],n,b); }
+    static byte[] t(int n,String s) { return f(n,s.getBytes(StandardCharsets.UTF_8)); }
+    static byte[] join(byte[]... bs) { var out=new java.io.ByteArrayOutputStream(); for(byte[] b:bs)out.write(b,0,b.length);return out.toByteArray(); }
+    static byte[] text(String s) { return f(1,t(1,s)); }
+    static byte[] watch(String id,String pl,String occ) { return f(48687757,join(t(1,id),t(2,pl),t(13,occ))); }
+    static byte[] renderer(String id) { return join(f(1,text("Title "+id)), f(2,text("Artist")), f(4,text("2:03")),
+            f(3,f(1,t(1,"https://i.ytimg.com/vi/"+id+"/default.jpg"))),t(10,id),f(7,watch(id,"","")),
+            f(19,f(66439850,f(1,f(66441108,f(3,f(163162354,app.morphe.extension.music.shared.QueueAddEndpoints.videoAtEnd(id)))))))); }
+    static byte[] unavailable(String id,String playlist,String occurrence) { return join(f(3,text("Unavailable")),f(10,watch(id,playlist,occurrence)),
+            f(1,f(164480666,join(f(1,f(1,t(1,"https://old/cover"))),t(9,"unavailable-overlay")))),new byte[]{(byte)160,1,2}); }
+    static Field field(Class<?> c,String n) throws Exception { var f=c.getDeclaredField(n);f.setAccessible(true);return f; }
+    static Object row(byte[] b) { Object[] state={null};return Proxy.newProxyInstance(UnavailableReplacementTest.class.getClassLoader(),
+            new Class<?>[]{PlaylistShelfBinding.Item.class,MessageLite.class},(p,m,a)->switch(m.getName()) {
+                case "toByteArray" -> b;
+                case "patch_shelfState" -> { if(a!=null&&a.length==1){state[0]=a[0];yield null;}yield state[0]; }
+                case "patch_parseShelf" -> row((byte[])a[0]);
+                case "hashCode" -> System.identityHashCode(p);
+                case "equals" -> p==a[0];
+                default -> throw new UnsupportedOperationException(m.getName());
+            }); }
+    static byte[] bytes(Object row){return ((MessageLite)row).toByteArray();}
+    static Object prepare(Object row,String playlist){var rows=new ArrayList<>(List.of(row));PlaylistShelfBinding.batch(rows,playlist);return rows.get(0);}
+    boolean enabled;
+    final Map<String,Object> labels=new HashMap<>();
+    @Before public void setup() throws Exception {
+        LyricsTestEnv.bootstrap(); enabled=Settings.MANUAL_MUSIC_REPLACEMENT.get();Settings.MANUAL_MUSIC_REPLACEMENT.save(true);
+        field(ManualSongReplacementPatch.class,"session").set(null,null);
+        ReplacementMappings.clear();
+        var strings=(Map<String,StringRef>)field(StringRef.class,"strings").get(null);
+        for(String k:List.of("morphe_music_replace_song","morphe_music_replace_song_edit"))labels.put(k,strings.put(k,StringRef.constant(k)));
+    }
+    @After public void cleanup() throws Exception {
+        ReplacementMappings.clear();Settings.MANUAL_MUSIC_REPLACEMENT.save(enabled);
+        var strings=(Map<String,StringRef>)field(StringRef.class,"strings").get(null);
+        for(var e:labels.entrySet())if(e.getValue()==null)strings.remove(e.getKey());else strings.put(e.getKey(),(StringRef)e.getValue());
+    }
+    @Test public void unavailableRemainsDisabledButHasOneReplaceAction() {
+        byte[] original=unavailable(A,"PLtest","one");Object source=row(original),shown=prepare(source,"PLtest");
+        var p=new ProtoMessage(bytes(shown));assertEquals(2,p.varintField(20));assertTrue(p.messageField(5).isEmpty());
+        var items=p.messagePath(9,66439850).repeatedMessageField(1);assertEquals(1,items.size());
+        assertEquals(A,items.get(0).messageField(66441155).stringField(536870903));
+        assertArrayEquals(original,PlaylistDisplay.without(bytes(shown),9));
+        assertSame(shown,prepare(shown,"PLtest"));
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);assertArrayEquals(original,bytes(prepare(shown,"PLtest")));
+        assertSame(source,prepare(source,"PLtest"));
+        assertNull(PlaylistShelfBinding.entry(original,"VLPLother"));
+        assertSame(source,prepare(source,"OLAK5uyAlbum"));
+    }
+    @Test public void replacementAndRestoreReuseOriginalRowAndNativeCommand() {
+        byte[] original=unavailable(A,"PLtest","one");Object source=prepare(row(original),"PLtest");
+        assertTrue(ReplacementMappings.put(A,B,renderer(B)));
+        Object shown=prepare(source,"PLtest");var p=new ProtoMessage(bytes(shown));
+        assertEquals(0,p.varintField(20));assertEquals("Title "+B,p.messagePath(3,1).stringField(1));
+        assertEquals("Artist • 2:03",p.messagePath(4,1).stringField(1));
+        assertEquals(A,p.messagePath(5,48687757).stringField(1));
+        assertEquals("one",p.messagePath(5,48687757).stringField(13));
+        assertTrue(p.messagePath(1,164480666,9).isEmpty());
+        assertArrayEquals(original,PlaylistShelfBinding.originalBytes(shown));
+        var items=p.messagePath(9,66439850).repeatedMessageField(1);assertEquals(2,items.size());
+        assertEquals(A,items.get(1).messageField(66441155).stringField(536870903));
+        ReplacementMappings.remove(A);var restored=new ProtoMessage(bytes(prepare(shown,"PLtest")));
+        assertEquals(2,restored.varintField(20));assertTrue(restored.messageField(5).isEmpty());
+        assertArrayEquals(original,PlaylistDisplay.without(restored.serializedBytes(),9));
+    }
+    @Test public void settingsBackupRestoresAfterStorageAndCachesAreCleared() throws Exception {
+        byte[] episode=PlaylistDisplay.path(renderer(C),menu -> f(1,f(77258115,f(3,
+                f(163162354,app.morphe.extension.music.shared.QueueAddEndpoints.videoAtEnd(C))))),19,66439850);
+        assertTrue(ReplacementMappings.put(A,B,renderer(B)));assertTrue(ReplacementMappings.put(B,C,episode));
+        String exported=Setting.exportToJson(null);assertTrue(exported.contains("music_replacement_backup"));
+        Utils.getContext().getSharedPreferences("morphe_music_song_replacements",Context.MODE_PRIVATE).edit().clear().apply();
+        ((Map<?,?>)field(ReplacementMappings.class,"selections").get(null)).clear();field(ReplacementMappings.class,"preferences").set(null,null);
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);assertNull(ReplacementMappings.target(A));
+        Setting.importFromJSON(null,exported);
+        assertEquals(B,ReplacementMappings.target(A));assertEquals(C,ReplacementMappings.target(B));
+        assertArrayEquals(renderer(B),ReplacementMappings.selection(A).renderer());
+        assertArrayEquals(episode,ReplacementMappings.selection(B).renderer());
+        Object shown=prepare(row(unavailable(A,"PLtest","one")),"PLtest");assertEquals("Title "+B,new ProtoMessage(bytes(shown)).messagePath(3,1).stringField(1));
+        long version=ReplacementMappings.version;Setting.importFromJSON(null,exported);assertEquals(version,ReplacementMappings.version);
+        Setting.importFromJSON(null,"{}");assertEquals(B,ReplacementMappings.target(A));
+    }
+    @Test public void malformedImportIsAtomicAndLegacyBackupRetainsRenderer() throws Exception {
+        var legacy=new JSONObject().put("version",1).put("songs",new JSONObject().put(A,new JSONObject().put("target",B)
+                .put("renderer",Base64.getEncoder().encodeToString(renderer(B)))));
+        ReplacementMappings.restore(legacy);assertEquals(B,ReplacementMappings.target(A));
+        var invalid=new JSONObject().put("version",2).put("replacements",new JSONObject()
+                .put(B,Base64.getEncoder().encodeToString(renderer(C))).put("invalid","?"));
+        assertThrows(org.json.JSONException.class,()->ReplacementMappings.restore(invalid));
+        assertEquals(B,ReplacementMappings.target(A));assertNull(ReplacementMappings.target(B));
+    }
+    static Object payload(byte[] bytes) {
+        Object[] state={null};
+        return Proxy.newProxyInstance(UnavailableReplacementTest.class.getClassLoader(),
+                new Class<?>[]{QueueOrigin.Payload.class,MessageLite.class},(p,m,a)->switch(m.getName()) {
+                    case "toByteArray" -> bytes;
+                    case "patch_queueOriginState" -> { if(a!=null&&a.length==1){state[0]=a[0];yield null;}yield state[0]; }
+                    case "patch_parseQueuePayload" -> payload((byte[])a[0]);
+                    default -> throw new UnsupportedOperationException(m.getName());
+                });
+    }
+    @Test public void unavailableQueuePayloadIsPlayableBeforeNativeEligibilityAndRestoresExactly() {
+        assertTrue(ReplacementMappings.put(A,B,renderer(B)));
+        byte[] original=t(10,A);
+        Object source=payload(original),first=QueueOrigin.prepare(source),second=QueueOrigin.prepare(payload(original));
+        assertEquals(B,QueueOrigin.renderer(bytes(first)).stringField(10));assertNotSame(first,second);
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+        assertArrayEquals(original,bytes(QueueOrigin.prepare(first)));
+    }
+
+    record Descriptor(byte[] command,byte[] progress,byte[] target) implements ReplacementPlayback.Descriptor {
+        public byte[] patch_manualOriginalCommand(){return command;}
+        public byte[] patch_manualWatchCommand(){return progress;}
+        public Object patch_manualPlayback(byte[] watch){return new Descriptor(f(48687757,watch),new byte[0],watch);}
+    }
+    @Test public void persistentVideoChoiceIsRespectedUntilAFreshPlaylistTap() throws Exception {
+        assertTrue(ReplacementMappings.put(A,B,renderer(B)));
+        byte[] original=join(t(10,A),f(7,watch(A,"PLtest","one")));
+        byte[] marked=QueueOrigin.mark(original,original,B,true);
+        Object row=Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{ManualSongReplacementPatch.Row.class},
+                (p,m,a)->m.getName().equals("patch_playlistPayload")?payload(marked):null);
+        Object queue=Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{EnableAudioVideoSwitchPatch.QueueAccess.class},
+                (p,m,a)->switch(m.getName()) {
+                    case "patch_atvLocal" -> true;
+                    case "patch_atvItems" -> new Object[]{row};
+                    case "patch_atvCurrentIndex" -> 0;
+                    case "patch_atvVideoId" -> A;
+                    default -> null;
+                });
+        var ref=field(EnableAudioVideoSwitchPatch.class,"queue");Object old=ref.get(null);
+        try {
+            ref.set(null,new java.lang.ref.WeakReference<>(queue));
+            Descriptor source=new Descriptor(watch(A,"PLtest","one"),watch(A,"PLtest","one"),null);
+            assertSame(source,ReplacementPlayback.prepare(source));
+            ManualSongReplacementPatch.begin("PLtest","one",A);
+            assertNotSame(source,ReplacementPlayback.prepare(source));
+        } finally {ref.set(null,old);}
+    }
+
+    @Test public void mediaUsesBDirectlyWithoutSourcePlaylistOrChaining() throws Exception {
+        assertTrue(ReplacementMappings.put(A,B,renderer(B)));assertTrue(ReplacementMappings.put(B,C,renderer(C)));
+        byte[] command=watch(A,"PLtest","one");
+        byte[] position=join(new ProtoMessage(command).messageField(48687757).serializedBytes(),new byte[]{61,0,0,40,66});
+        Descriptor source=new Descriptor(command,f(48687757,position),null);
+        var prepared=(Descriptor)ReplacementPlayback.prepare(source);var watch=new ProtoMessage(prepared.target());
+        assertEquals(B,watch.stringField(1));assertEquals("",watch.stringField(2));assertEquals("",watch.stringField(13));
+        assertTrue(PlaylistTrackTapPatch.replacementWatchEndpoint(renderer(B)).length<prepared.target().length);
+        assertSame(prepared,ReplacementPlayback.prepare(prepared));assertArrayEquals(command,source.command());
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);assertSame(source,ReplacementPlayback.prepare(source));
+    }
+}

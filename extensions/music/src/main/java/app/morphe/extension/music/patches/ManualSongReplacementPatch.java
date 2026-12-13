@@ -142,6 +142,13 @@ public final class ManualSongReplacementPatch {
         return true;
     }
 
+    static boolean freshTap(Entry entry) {
+        Session selected = session;
+        return selected != null && selected.switchTapped && selected.playlist.equals(entry.playlist())
+                && selected.tappedVideo.equals(entry.video()) && !entry.occurrence().isEmpty()
+                && selected.tappedOccurrence.equals(entry.occurrence());
+    }
+
     private static boolean active(@Nullable Session selected) {
         return selected != null && selected == session && (enabled() || selected.applied);
     }

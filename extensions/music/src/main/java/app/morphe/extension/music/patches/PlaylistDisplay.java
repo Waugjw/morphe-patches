@@ -44,6 +44,8 @@ public final class PlaylistDisplay {
 
     // Menu fields.
     private static final int MENU_ITEMS = 1;
+    private static final int REPLACEMENT_ITEM = 66_441_155;
+    private static final int REPLACEMENT_SOURCE = 536_870_903;
     private static final int[] MENU_ITEM_RENDERERS = {66_441_108, 66_441_155, 77_258_115, 77_262_503};
     private static final int MENU_ITEM_COMMAND = 3;
     private static final int QUEUE_ADD_ENDPOINT = 163_162_354;
@@ -160,7 +162,7 @@ public final class PlaylistDisplay {
 
         try {
             var input = CodedInputStream.newInstance(menu);
-            int anchor = -1;
+            int anchor = menu.length == 0 ? 0 : -1;
             while (!input.isAtEnd()) {
                 int tag = input.readTag();
                 if (tag >>> 3 != MENU_ITEMS) {
@@ -168,6 +170,7 @@ public final class PlaylistDisplay {
                     continue;
                 }
                 var item = new ProtoMessage(input.readByteArray());
+                if (!item.messageField(REPLACEMENT_ITEM).stringField(REPLACEMENT_SOURCE).isEmpty()) return menu;
                 if (anchor < 0 && isAddToQueue(item)) anchor = input.getTotalBytesRead();
             }
             if (anchor < 0) return menu;

@@ -15,6 +15,7 @@ import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addMethod
+import app.morphe.patcher.util.returnEarly
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.util.findInstructionIndicesReversedOrThrow
 import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
@@ -29,6 +30,7 @@ import app.morphe.patches.music.interaction.playlisttracktap.WatchEndpointComman
 import app.morphe.patches.music.interaction.playlisttracktap.playlistTrackTapPatch
 import app.morphe.patches.music.misc.audiovideoswitch.enableAudioVideoSwitchPatch
 import app.morphe.patches.music.misc.playservice.is_9_44_or_greater
+import app.morphe.patches.music.misc.playservice.is_9_50_or_greater
 import app.morphe.patches.music.misc.playservice.versionCheckPatch
 import app.morphe.patches.music.misc.proto.elementProtoParserHookPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
@@ -130,7 +132,11 @@ val manualSongReplacementPatch = patch(
 
     compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
 
+    finalize { hookReplacementPlayback() }
+
     execute {
+        Fingerprint(definingClass = "$EXTENSION/ReplacementPlayback;", name = "supported")
+            .method.returnEarly(is_9_50_or_greater)
         PreferenceScreen.PLAYER.addPreferences(
             SwitchPreference("morphe_music_manual_replacement"),
             NonInteractivePreference(
@@ -460,6 +466,21 @@ private fun hookQueuePayload(type: String, field: FieldReference) {
     if (QUEUE_PAYLOAD !in payload.interfaces) {
         payload.addStateField(QUEUE_PAYLOAD, "patch_queueOriginState")
         payload.addPatchInterface(QUEUE_PAYLOAD, "patch_parseQueuePayload", parseProto(payload.type) + "return-object v0")
+    }
+
+    if (is_9_50_or_greater && item.methods.any { it.name == "<init>" &&
+            it.parameterTypes.map { p -> p.toString() } == listOf("J", payload.type, "Z") }) {
+        val command = CommandResolverFingerprint.originalMethod.parameterTypes.first().toString()
+        val eligible = Fingerprint(parameters = listOf(payload.type), returnType = "Z", filters = listOf(
+            fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = payload.type, type = command),
+            methodCall(parameters = listOf(command), returnType = "Z")
+        ))
+        check(AccessFlags.STATIC.isSet(eligible.originalMethod.accessFlags))
+        eligible.method.addInstructions(0, """
+            invoke-static { p0 }, $QUEUE_ORIGIN->prepare(Ljava/lang/Object;)Ljava/lang/Object;
+            move-result-object p0
+            check-cast p0, ${payload.type}
+        """)
     }
 
     val update = Fingerprint(

@@ -65,6 +65,9 @@ public final class PlaylistShelfBinding {
 
     private static final int MENU = 66_439_850;
     private static final int RENDERER_THUMBNAILS = 3;
+    private static final int ROW_SECONDARY_TAP = 10;
+    private static final int ROW_STYLE = 20;
+    private static final int STYLE_UNAVAILABLE = 2;
 
     /**
      * Rendered copy of a row, kept by the original and its copy.
@@ -72,12 +75,14 @@ public final class PlaylistShelfBinding {
     private static final class State {
         final Item original;
         final Entry entry;
+        final boolean unavailable;
         long version = -1;
         Object rendered;
 
-        State(Item original, Entry entry) {
+        State(Item original, Entry entry, boolean unavailable) {
             this.original = original;
             this.entry = entry;
+            this.unavailable = unavailable;
         }
     }
 
@@ -106,8 +111,15 @@ public final class PlaylistShelfBinding {
     static Entry entry(byte[] row, String browseId) {
         var proto = new ProtoMessage(row);
         Entry tap = PlaylistTagsProto.pageRowEntry(proto.messageField(SHELF_ITEM_TAP).serializedBytes(), browseId);
+        if (tap == null && unavailable(proto) && proto.messageField(SHELF_ITEM_TAP).isEmpty()) {
+            tap = PlaylistTagsProto.pageRowEntry(proto.messageField(ROW_SECONDARY_TAP).serializedBytes(), browseId);
+        }
         return tap == null ? null : PlaylistTagsProto.withMenuOccurrence(tap,
                 proto.messagePath(SHELF_ITEM_MENU, MENU).serializedBytes());
+    }
+
+    private static boolean unavailable(ProtoMessage row) {
+        return ReplacementPlayback.supported() && row.varintField(ROW_STYLE) == STYLE_UNAVAILABLE && row.messageField(SHELF_ITEM_MENU).isEmpty();
     }
 
     static String title(byte[] row) {
@@ -120,7 +132,7 @@ public final class PlaylistShelfBinding {
         byte[] bytes = PlaylistTagsPatch.serialize(item);
         Entry entry = bytes == null ? null : entry(bytes, "VL" + playlist);
         if (entry == null) return null;
-        State state = new State(item, entry);
+        State state = new State(item, entry, unavailable(new ProtoMessage(bytes)));
         item.patch_shelfState(state);
         return state;
     }
@@ -140,9 +152,10 @@ public final class PlaylistShelfBinding {
                         ? ReplacementMappings.selection(state.entry.video())
                         : null;
                 Object rendered = state.original;
-                if (selection != null) {
+                if (selection != null || version != -2 && state.unavailable) {
                     byte[] original = PlaylistTagsPatch.serialize(state.original);
-                    rendered = state.original.patch_parseShelf(render(original, state.entry, selection));
+                    byte[] bytes = selection == null ? withMenu(original, state.entry) : render(original, state.entry, selection);
+                    rendered = state.original.patch_parseShelf(bytes);
                     ((Item) rendered).patch_shelfState(state);
                 }
                 state.rendered = rendered;
@@ -219,17 +232,29 @@ public final class PlaylistShelfBinding {
         }
     }
 
+    private static byte[] withMenu(byte[] row, Entry source) {
+        byte[] menu = PlaylistDisplay.trackMenu(new byte[0], source, title(row));
+        return append(without(row, SHELF_ITEM_MENU), SHELF_ITEM_MENU, append(new byte[0], MENU, menu));
+    }
+
     private static byte[] render(byte[] row, Entry source, Selection selection) {
         var original = new ProtoMessage(row);
         byte[] result = PlaylistDisplay.path(row,
                 menu -> PlaylistDisplay.replacementMenu(menu, source, selection), SHELF_ITEM_MENU, MENU);
 
+        if (unavailable(original)) {
+            result = withMenu(result, source);
+            byte[] tap = original.messageField(SHELF_ITEM_TAP).serializedBytes();
+            if (tap.length == 0) tap = original.messageField(ROW_SECONDARY_TAP).serializedBytes();
+            result = append(without(result, ROW_STYLE, SHELF_ITEM_TAP), SHELF_ITEM_TAP, tap);
+        }
         var track = selection.track();
         result = append(without(result, SHELF_ITEM_TITLE), SHELF_ITEM_TITLE, text(track.title()));
         result = append(without(result, SHELF_ITEM_SUBTITLE), SHELF_ITEM_SUBTITLE, text(track.subtitle()));
 
         byte[] thumbnails = new ProtoMessage(selection.renderer()).messageField(RENDERER_THUMBNAILS).serializedBytes();
-        byte[] image = original.messagePath(SHELF_ITEM_IMAGE, THUMBNAIL).serializedBytes();
+        byte[] image = unavailable(original) ? new byte[0]
+                : original.messagePath(SHELF_ITEM_IMAGE, THUMBNAIL).serializedBytes();
         image = append(without(image, THUMBNAIL_CONTENTS), THUMBNAIL_CONTENTS, thumbnails);
         return append(without(result, SHELF_ITEM_IMAGE), SHELF_ITEM_IMAGE, append(new byte[0], THUMBNAIL, image));
     }

@@ -13,6 +13,8 @@ import android.content.SharedPreferences;
 import androidx.annotation.Nullable;
 
 import java.net.URI;
+import org.json.JSONObject;
+import org.json.JSONException;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -134,6 +136,50 @@ final class ReplacementMappings {
         version++;
         ManualSongReplacementPatch.queueChanged();
         Utils.runOnMainThread(() -> PlaylistShelfBinding.refresh(source));
+    }
+
+    static synchronized JSONObject backup() throws JSONException {
+        load();
+        var songs = new JSONObject();
+        for (var saved : selections.entrySet()) {
+            songs.put(saved.getKey(), Base64.getEncoder().encodeToString(saved.getValue().renderer()));
+        }
+        return new JSONObject().put("version", 2).put("replacements", songs);
+    }
+
+    static synchronized void restore(JSONObject backup) throws JSONException {
+        final int format = backup.getInt("version");
+        if (format != 1 && format != 2) throw new JSONException("Unsupported replacement backup version");
+        var songs = backup.getJSONObject(format == 1 ? "songs" : "replacements");
+        var imported = new HashMap<String, Selection>();
+        for (var keys = songs.keys(); keys.hasNext();) {
+            String source = keys.next();
+            try {
+                String encoded = format == 1 ? songs.getJSONObject(source).getString("renderer") : songs.getString(source);
+                if (encoded.length() > (MAX_RENDERER_BYTES + 2) / 3 * 4)
+                    throw new IllegalArgumentException("Renderer too large");
+                Selection selection = selection(source, Base64.getDecoder().decode(encoded));
+                if (selection == null || format == 1 && !selection.target().equals(songs.getJSONObject(source).getString("target")))
+                    throw new IllegalArgumentException("Invalid renderer");
+                imported.put(source, selection);
+            } catch (IllegalArgumentException ex) {
+                throw new JSONException("Invalid replacement: " + source);
+            }
+        }
+        if (!load()) throw new JSONException("Replacement storage unavailable");
+        var editor = preferences.edit();
+        boolean changed = false;
+        for (var saved : imported.entrySet()) {
+            Selection current = selections.get(saved.getKey());
+            if (current != null && java.util.Arrays.equals(current.renderer(), saved.getValue().renderer())) continue;
+            editor.putString(saved.getKey(), Base64.getEncoder().encodeToString(saved.getValue().renderer()));
+            selections.put(saved.getKey(), saved.getValue());
+            changed = true;
+        }
+        if (changed) {
+            editor.apply();
+            changed(null);
+        }
     }
 
     /**
