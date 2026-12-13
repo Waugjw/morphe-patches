@@ -29,6 +29,8 @@ import app.morphe.extension.shared.Utils;
  */
 final class ReplacementMappings {
     private static final String PREFERENCES_NAME = "morphe_music_song_replacements";
+    private static final String LEGACY_PREFERENCES_NAME = "morphe_manual_song_global_mappings";
+    private static final String LEGACY_MIGRATED = "legacy_global_migrated";
     private static final Pattern VIDEO_ID = Pattern.compile("[A-Za-z0-9_-]{11}");
     private static final int MAX_RENDERER_BYTES = 128 * 1024;
     private static final int MAX_ARTWORK_WIDTH = 512;
@@ -86,7 +88,35 @@ final class ReplacementMappings {
                 Logger.printException(() -> "Invalid saved song replacement: " + saved.getKey(), ex);
             }
         }
+        migrateLegacy(context);
         return true;
+    }
+
+    /** Copy complete legacy records once; keep the old store and prefer newer choices. */
+    private static void migrateLegacy(Context context) {
+        if (preferences.getBoolean(LEGACY_MIGRATED, false)) return;
+        var saved = context.getSharedPreferences(LEGACY_PREFERENCES_NAME, Context.MODE_PRIVATE).getAll();
+        var imported = new HashMap<String, Selection>();
+        var editor = preferences.edit();
+        for (var record : saved.entrySet()) {
+            String source = record.getKey();
+            if (!isVideoId(source) || preferences.contains(source)
+                    || !(record.getValue() instanceof String target) || !isVideoId(target)
+                    || source.equals(target) || !(saved.get("native." + source) instanceof String encoded)
+                    || encoded.length() > (MAX_RENDERER_BYTES + 2) / 3 * 4) continue;
+            try {
+                Selection selection = selection(source, Base64.getDecoder().decode(encoded));
+                if (selection == null || !target.equals(selection.target())) continue;
+                editor.putString(source, encoded);
+                imported.put(source, selection);
+            } catch (IllegalArgumentException ex) {
+                Logger.printDebug(() -> "Skipping invalid legacy song replacement: " + source);
+            }
+        }
+        // Entries and completion flag share one atomic preference update. Never delete legacy data.
+        editor.putBoolean(LEGACY_MIGRATED, true).apply();
+        selections.putAll(imported);
+        if (!imported.isEmpty()) version++;
     }
 
     static synchronized boolean isEmpty() {
@@ -127,7 +157,7 @@ final class ReplacementMappings {
 
     static synchronized void clear() {
         if (!load()) return;
-        preferences.edit().clear().apply();
+        preferences.edit().clear().putBoolean(LEGACY_MIGRATED, true).apply();
         selections.clear();
         changed(null);
     }

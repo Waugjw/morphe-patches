@@ -309,9 +309,9 @@ public final class LyricsTestEnv {
         public boolean commit() {
             if (cleared) {
                 owner.map.clear();
-            } else {
-                owner.applyChanges(changes, removals);
             }
+            // Android applies pending writes even when this editor also clears the store.
+            owner.applyChanges(changes, removals);
             changes.clear();
             removals.clear();
             cleared = false;
