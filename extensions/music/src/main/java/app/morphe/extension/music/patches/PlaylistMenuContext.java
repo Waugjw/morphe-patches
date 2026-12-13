@@ -146,7 +146,7 @@ public final class PlaylistMenuContext {
      */
     private static boolean isMenuOf(byte[] menu, Entry entry) {
         String header = SongMenuFilter.findLikeButtonVideoId(menu);
-        String target = ReplacementMappings.target(entry.video());
+        String target = ReplacementMappings.target(entry);
         String displayed = target == null ? entry.video() : target;
         return header == null ? PlaylistTagsProto.menuIdentifiesTrack(menu, entry, displayed)
                 : header.equals(entry.video()) || header.equals(displayed);
@@ -195,7 +195,7 @@ public final class PlaylistMenuContext {
             byte[] menuBytes = PlaylistTagsPatch.serialize(menu);
             byte[] displayed = result == null ? menuBytes : result;
             boolean itemPresent = displayed != null && new ProtoMessage(displayed).repeatedMessageField(1).stream()
-                    .anyMatch(item -> !item.messageField(66_441_155).stringField(536_870_903).isEmpty());
+                    .anyMatch(item -> !item.messageField(66_441_155).repeatedMessageField(536_870_903).isEmpty());
             Entry entry = bound != null ? bound : browseId == null || original == null || menuBytes == null ? null
                     : PlaylistShelfBinding.entry(original, browseId, menuBytes);
             return "Manual replacement menu: row=" + row.getClass().getSimpleName() + " scope=" + scope
@@ -217,7 +217,7 @@ public final class PlaylistMenuContext {
         if (bytes.length > MAX_COMMAND_BYTES) return;
         Entry entry = PlaylistTagsProto.menuEntry(bytes);
         String playlist = new ProtoMessage(bytes).messageField(AndroidAutoBrowseResponseParser.WATCH_PLAYLIST).stringField(1);
-        if (!(entry != null && ReplacementMappings.target(entry.video()) != null)
+        if (!(entry != null && ReplacementMappings.target(entry) != null)
                 && !PlaylistTagsProto.isPlaylistId(playlist)) return;
         Object tag = context.get(ENDPOINT_TAG);
         byte[] tagBytes = tag instanceof Row row ? row.patch_playlistOriginalBytes() : PlaylistTagsPatch.serialize(tag);
@@ -231,7 +231,7 @@ public final class PlaylistMenuContext {
                         AndroidAutoBrowseResponseParser.COMPONENT_MODEL).serializedBytes()) : "n/a"));
     }
 
-    private static String diagnosticFields(byte[] bytes) {
+    static String diagnosticFields(byte[] bytes) {
         if (bytes == null) return "absent";
         if (bytes.length > MAX_COMMAND_BYTES) return "oversized";
         var fields = new StringBuilder();
@@ -297,7 +297,7 @@ public final class PlaylistMenuContext {
 
                 bind(row, page, listOf(sender));
                 // A row parsed before its replacement was saved still shows the source track.
-                if (ReplacementMappings.target(entry.video()) != null) {
+                if (ReplacementMappings.target(entry) != null) {
                     Utils.runOnMainThread(() -> refresh(entry.video()));
                 }
                 byte[] result = PlaylistDisplay.trackMenu(menu, entry, PlaylistDisplay.rowTitle(original, entry));

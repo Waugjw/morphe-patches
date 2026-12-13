@@ -79,11 +79,14 @@ public final class ReplacementQueueDisplay {
                 if (entry == null) {
                     bytes = PlaylistTagsPatch.serialize(source);
                     // Only the item's own command, never the tracks of its menu.
-                    entry = bytes == null ? null : PlaylistTagsProto.entry(
-                            new ProtoMessage(bytes).messageField(RENDERER_NAVIGATION).serializedBytes());
+                    if (bytes != null) {
+                        byte[] command = new ProtoMessage(bytes).messageField(RENDERER_NAVIGATION).serializedBytes();
+                        entry = OccurrenceReplacement.commandSource(command);
+                        if (entry == null) entry = PlaylistTagsProto.entry(command);
+                    }
                 }
-                selection = entry == null ? null : ReplacementMappings.selection(entry.video());
-                if (selection != null) {
+                selection = entry == null ? null : ReplacementMappings.selection(entry);
+                if (selection != null && !ReplacementMappings.scoped(entry)) {
                     if (old != null && old.selection == selection) {
                         display = old.display;
                     } else {

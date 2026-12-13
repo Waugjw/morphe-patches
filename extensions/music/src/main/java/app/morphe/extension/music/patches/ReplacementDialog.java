@@ -47,6 +47,7 @@ final class ReplacementDialog {
 
     private final Activity activity;
     private final String source;
+    private final String mappingKey;
     private final CustomDialog dialog;
     private final CharSequence okLabel;
     private final EditText input;
@@ -58,10 +59,20 @@ final class ReplacementDialog {
         new ReplacementDialog(activity, source, title).dialog.show();
     }
 
+    static void showOccurrence(Activity activity, String playlist, String occurrence, String video, String title) {
+        String key = OccurrenceReplacement.key(playlist, occurrence);
+        if (!key.isEmpty()) new ReplacementDialog(activity, ReplacementMappings.isVideoId(video) ? video : "", key, occurrence, title).dialog.show();
+    }
+
     private ReplacementDialog(Activity activity, String source, String title) {
+        this(activity, source, source, "", title);
+    }
+
+    private ReplacementDialog(Activity activity, String source, String key, String occurrence, String title) {
         this.activity = activity;
         this.source = source;
-        String saved = ReplacementMappings.target(source);
+        this.mappingKey = key;
+        String saved = ReplacementMappings.target(mappingKey);
 
         LinearLayout content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -77,12 +88,13 @@ final class ReplacementDialog {
 
         LinearLayout idRow = new LinearLayout(activity);
         idRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView idView = text(source, 14);
+        TextView idView = text(source.isEmpty() ? str("morphe_music_replace_song_occurrence") + ": " + occurrence : source, 14);
         idView.setTypeface(Typeface.MONOSPACE);
         idView.setTextIsSelectable(true);
         idRow.addView(idView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        idRow.addView(CustomDialog.createButton(activity, str("morphe_music_replace_song_copy_id"),
-                () -> Utils.setClipboard(source)));
+        idRow.addView(CustomDialog.createButton(activity, str(source.isEmpty()
+                        ? "morphe_music_replace_song_copy_occurrence" : "morphe_music_replace_song_copy_id"),
+                () -> Utils.setClipboard(source.isEmpty() ? occurrence : source)));
         content.addView(idRow);
 
         TextView label = text(str("morphe_music_replace_song_link"), 13);
@@ -146,6 +158,7 @@ final class ReplacementDialog {
         });
         if (saved != null) input.setText(saved);
         validate();
+
     }
 
     private TextView text(String value, int size) {
@@ -189,6 +202,7 @@ final class ReplacementDialog {
 
     @Nullable
     private String inputError(@Nullable String id) {
+        if (!ReplacementMappings.isSourceKey(mappingKey)) return "morphe_music_replace_song_h3_missing_source";
         if (id == null) return "morphe_music_replace_song_invalid_link";
         if (id.equals(source)) return "morphe_music_replace_song_same_original";
         return null;
@@ -198,7 +212,7 @@ final class ReplacementDialog {
         String value = input.getText().toString();
         String id = videoId(value);
         String error = inputError(id);
-        dialog.getOkButton().setText(id != null && id.equals(ReplacementMappings.target(source))
+        dialog.getOkButton().setText(id != null && id.equals(ReplacementMappings.target(mappingKey))
                 ? str("morphe_music_replace_song_resync")
                 : okLabel);
         input.setError(value.isEmpty() || error == null ? null : str(error));
@@ -215,7 +229,7 @@ final class ReplacementDialog {
 
     private void restore() {
         if (busy) return;
-        ReplacementMappings.remove(source);
+        ReplacementMappings.remove(mappingKey);
         Utils.showToastShort(str("morphe_music_replace_song_restored"));
         dialog.dismiss();
     }
@@ -230,7 +244,9 @@ final class ReplacementDialog {
         Utils.runOnBackgroundThread(() -> {
             byte[] renderer = null;
             try {
-                renderer = AlbumRequests.getSongs(List.of(target), LOOKUP_TIMEOUT_MILLISECONDS).get(target);
+                var cached = ReplacementMappings.selection(mappingKey);
+                renderer = cached != null && cached.target().equals(target) ? cached.renderer()
+                        : AlbumRequests.getSongs(List.of(target), LOOKUP_TIMEOUT_MILLISECONDS).get(target);
             } catch (Exception ex) {
                 Logger.printException(() -> "Could not load the replacement song " + target, ex);
             }
@@ -238,7 +254,7 @@ final class ReplacementDialog {
             Utils.runOnMainThread(() -> {
                 if (!dialog.getDialog().isShowing() || activity.isDestroyed()) return;
                 setBusy(false);
-                if (!ManualSongReplacementPatch.enabled() || !ReplacementMappings.put(source, target, result)) {
+                if (!ManualSongReplacementPatch.enabled() || !ReplacementMappings.put(mappingKey, target, result)) {
                     status.setText(str("morphe_music_replace_song_unavailable"));
                     return;
                 }

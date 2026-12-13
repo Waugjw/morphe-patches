@@ -68,13 +68,16 @@ public final class QueueOrigin {
 
     static ProtoMessage renderer(byte[] payload) {
         var root = new ProtoMessage(payload);
-        return root.stringField(RENDERER_VIDEO_ID).isEmpty() ? root.messagePath(WRAPPER_RENDERER, WRAPPED_RENDERER) : root;
+        var wrapped = root.messagePath(WRAPPER_RENDERER, WRAPPED_RENDERER);
+        return wrapped.isEmpty() ? root : wrapped;
     }
 
     @Nullable
     static Entry entry(byte[] payload) {
         var row = renderer(payload);
         var navigation = row.messageField(RENDERER_NAVIGATION);
+        Entry scoped = OccurrenceReplacement.commandSource(navigation.serializedBytes());
+        if (scoped != null) return scoped;
         Entry entry = PlaylistTagsProto.entry(navigation.serializedBytes());
         if (entry != null || !ReplacementPlayback.supported()) return entry;
         String video = row.stringField(RENDERER_VIDEO_ID);
@@ -98,7 +101,12 @@ public final class QueueOrigin {
             boolean video = ORIGIN_VIDEO_VALUE.equals(marker.stringField(ORIGIN_VIDEO));
             String current = renderer(payload).stringField(RENDERER_VIDEO_ID);
             if (!current.equals(target) && !(video && current.equals(entry.video()))) return null;
-            boolean playlistCommand = java.util.Arrays.equals(
+            Entry markedSource = OccurrenceReplacement.commandSource(renderer(payload)
+                    .messageField(RENDERER_NAVIGATION).serializedBytes());
+            boolean scopedCommand = markedSource != null && markedSource.playlist().equals(entry.playlist())
+                    && markedSource.occurrence().equals(entry.occurrence());
+            if (scopedCommand) entry = markedSource;
+            boolean playlistCommand = scopedCommand || java.util.Arrays.equals(
                     renderer(original).messageField(RENDERER_NAVIGATION).serializedBytes(),
                     renderer(payload).messageField(RENDERER_NAVIGATION).serializedBytes());
             return new Source(original, entry, target, video, playlistCommand);
@@ -116,7 +124,9 @@ public final class QueueOrigin {
         if (ReplacementPlayback.supported() && entry != null && !entry.playlist().isEmpty()) {
             // Keep the source command locally: early media preparation loads B,
             // while Next builds A's playlist/occurrence. Never send B + A's endpoint.
-            byte[] navigation = renderer(original).messageField(RENDERER_NAVIGATION).serializedBytes();
+            byte[] navigation = ReplacementMappings.scoped(entry)
+                    ? OccurrenceReplacement.navigation(renderer(payload).serializedBytes(), entry)
+                    : renderer(original).messageField(RENDERER_NAVIGATION).serializedBytes();
             byte[] row = append(without(renderer(payload).serializedBytes(), RENDERER_NAVIGATION),
                     RENDERER_NAVIGATION, navigation);
             payload = new ProtoMessage(payload).stringField(RENDERER_VIDEO_ID).isEmpty()
@@ -181,7 +191,7 @@ public final class QueueOrigin {
             Entry entry = saved == null ? entry(original) : saved.entry;
             if (entry == null) return payload;
             Selection selection = ManualSongReplacementPatch.enabled()
-                    ? ReplacementMappings.selection(entry.video())
+                    ? ReplacementMappings.selection(entry)
                     : null;
 
             if (selection == null) {
@@ -198,11 +208,12 @@ public final class QueueOrigin {
                         mark(PlaylistTagsPatch.serialize(payload), original, selection.target(), true));
             }
             // An item the replacement just enqueued gets its source from the replacement itself.
-            if (ManualSongReplacement.isRequestedTarget(renderer(original).stringField(RENDERER_VIDEO_ID))) {
+            if (!ReplacementMappings.scoped(entry)
+                    && ManualSongReplacement.isRequestedTarget(renderer(original).stringField(RENDERER_VIDEO_ID))) {
                 return payload;
             }
 
-            boolean wrapped = new ProtoMessage(original).stringField(RENDERER_VIDEO_ID).isEmpty();
+            boolean wrapped = !new ProtoMessage(original).messagePath(WRAPPER_RENDERER, WRAPPED_RENDERER).isEmpty();
             byte[] replaced = wrapped
                     ? append(without(original, WRAPPER_RENDERER, WRAPPER_FIELD_2, ORIGIN), WRAPPER_RENDERER,
                             append(new byte[0], WRAPPED_RENDERER, selection.renderer()))

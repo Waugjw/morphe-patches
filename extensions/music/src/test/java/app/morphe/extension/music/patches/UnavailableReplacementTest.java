@@ -52,6 +52,174 @@ public class UnavailableReplacementTest {
         var strings=(Map<String,StringRef>)field(StringRef.class,"strings").get(null);
         for(var e:labels.entrySet())if(e.getValue()==null)strings.remove(e.getKey());else strings.put(e.getKey(),(StringRef)e.getValue());
     }
+    @Test public void h3OccurrenceOnlyMenuNeverBecomesAVideoId() {
+        String occurrence = "abcdefghijk"; // Even an 11-character occurrence is not a video ID.
+        byte[] toast = f(76_623_563, f(1, t(1, "Unavailable")));
+        byte[] original = join(f(3, text("Unavailable source")), f(5, toast),
+                f(12, t(1, occurrence)), new byte[]{(byte)160, 1, 2});
+        Object shown = prepare(row(original), "PLtest");
+        var source = PlaylistShelfBinding.boundEntry(shown);
+        assertNotNull(source);
+        assertEquals("PLtest", source.playlist());
+        assertEquals(occurrence, source.occurrence());
+        assertEquals("", source.video());
+        var nativeRow = new ProtoMessage(bytes(shown));
+        assertEquals(2, nativeRow.varintField(20));
+        assertArrayEquals(toast, nativeRow.messageField(5).serializedBytes());
+        var menu = nativeRow.messagePath(9, 66_439_850).repeatedMessageField(1);
+        assertEquals(1, menu.size());
+        var action = menu.get(0).messageField(66_441_155);
+        assertEquals(1, action.repeatedMessageField(536_870_903).size());
+        assertEquals("", action.stringField(536_870_903));
+        assertEquals("PLtest", action.messageField(PlaylistEntryDiagnostics.H3_MENU_KEY).stringField(1));
+        assertEquals(occurrence, action.messageField(PlaylistEntryDiagnostics.H3_MENU_KEY).stringField(2));
+        assertSame(shown, prepare(shown, "PLtest"));
+        assertNull(ReplacementMappings.target(occurrence));
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+        assertArrayEquals(original, bytes(prepare(shown, "PLtest")));
+        Object unrelated = row(original);
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(true);
+        assertSame(unrelated, prepare(unrelated, "FEmusic_home"));
+    }
+
+    @Test public void occurrenceMappingIsPersistentAndIndependentOfVideoIds() throws Exception {
+        String occurrence = "abcdefghijk";
+        String key = OccurrenceReplacement.key("PLtest", occurrence);
+        assertFalse(ReplacementMappings.isVideoId(key));
+        assertTrue(ReplacementMappings.isSourceKey(key));
+        assertEquals("", OccurrenceReplacement.source(key).video());
+        assertNotEquals(key, OccurrenceReplacement.key("PLother", occurrence));
+        assertFalse(ReplacementMappings.isSourceKey("occ:" + occurrence));
+        assertTrue(ReplacementMappings.put(key, B, renderer(B)));
+        assertTrue(ReplacementMappings.put(occurrence, C, renderer(C)));
+        assertEquals(B, ReplacementMappings.target(new PlaylistTagsProto.Entry("PLtest", occurrence, "")));
+        assertEquals(C, ReplacementMappings.target(occurrence));
+        JSONObject backup = ReplacementMappings.backup();
+        assertEquals(3, backup.getInt("version"));
+        ReplacementMappings.clear();
+        ReplacementMappings.restore(backup);
+        assertArrayEquals(renderer(B), ReplacementMappings.selection(key).renderer());
+        ((Map<?,?>)field(ReplacementMappings.class,"selections").get(null)).clear();
+        field(ReplacementMappings.class,"preferences").set(null,null);
+        assertEquals(B, ReplacementMappings.target(key));
+    }
+
+    @Test public void occurrenceReplacementUsesNativeTargetMetadataMenuAndCommandsAndRestores() {
+        String occurrence = "unavailable-slot";
+        String key = OccurrenceReplacement.key("PLtest", occurrence);
+        byte[] toast = f(76_623_563, f(1, t(1,"Unavailable")));
+        byte[] original = join(f(3,text("Original unavailable title")),f(5,toast),
+                f(12,join(t(1,occurrence),t(6,"original-like-entity"))),
+                f(1,f(164480666,t(9,"unavailable-overlay"))),new byte[]{(byte)160,1,2});
+        Object shown = prepare(row(original),"PLtest");
+        assertTrue(ReplacementMappings.put(key,B,renderer(B)));
+        shown = prepare(shown,"PLtest");
+        var nativeRow = new ProtoMessage(bytes(shown));
+        assertEquals("Title "+B,nativeRow.messagePath(3,1).stringField(1));
+        assertEquals("Artist • 2:03",nativeRow.messagePath(4,1).stringField(1));
+        assertEquals(B,nativeRow.messagePath(18,1).utf8Text());
+        assertEquals(0,nativeRow.varintField(20));
+        assertTrue(nativeRow.messagePath(1,164480666,9).isEmpty());
+        assertEquals(occurrence,nativeRow.messageField(12).stringField(1));
+        assertTrue(nativeRow.messageField(12).messageField(6).isEmpty());
+        byte[] command = nativeRow.messageField(5).serializedBytes();
+        var watch = new ProtoMessage(command).messageField(48687757);
+        assertEquals(B,watch.stringField(1));
+        assertTrue(watch.stringField(2).isEmpty());
+        assertTrue(watch.stringField(13).isEmpty());
+        assertEquals(occurrence,OccurrenceReplacement.commandSource(command).occurrence());
+        var items = nativeRow.messagePath(9,66439850).repeatedMessageField(1);
+        assertEquals(2,items.size());
+        assertEquals(B,items.get(0).messagePath(66441108,3,163162354,1).stringField(1));
+        assertEquals("morphe_music_replace_song_edit",items.get(1).messagePath(66441155,1,1).stringField(1));
+        assertEquals(occurrence,items.get(1).messagePath(66441155,PlaylistEntryDiagnostics.H3_MENU_KEY).stringField(2));
+        assertTrue(ReplacementMappings.put(key,C,renderer(C)));
+        shown=prepare(shown,"PLtest");
+        assertEquals("Title "+C,new ProtoMessage(bytes(shown)).messagePath(3,1).stringField(1));
+        // Native serialized caches do not preserve injected Java State fields.
+        shown = prepare(row(bytes(shown)), "PLtest");
+        assertEquals(occurrence, PlaylistShelfBinding.boundEntry(shown).occurrence());
+        assertEquals("", PlaylistShelfBinding.boundEntry(shown).video());
+        ReplacementMappings.remove(key);
+        var restored=new ProtoMessage(bytes(prepare(shown,"PLtest")));
+        assertEquals(2,restored.varintField(20));
+        assertArrayEquals(toast,restored.messageField(5).serializedBytes());
+        assertEquals("Original unavailable title",restored.messagePath(3,1).stringField(1));
+        assertEquals("unavailable-overlay",restored.messagePath(1,164480666).stringField(9));
+    }
+
+    @Test public void nativeQueuePlaceholderIsReplacedInPlaceWithoutVideoIdOrChaining() {
+        String occurrence="queue-slot", key=OccurrenceReplacement.key("PLtest",occurrence);
+        var sourceEntry=new PlaylistTagsProto.Entry("PLtest",occurrence,"");
+        byte[] original=join(f(1,text("Unavailable")), f(7,f(48687757,OccurrenceReplacement.playlistWatch(sourceEntry))));
+        assertTrue(ReplacementMappings.put(key,B,renderer(B)));
+        assertTrue(ReplacementMappings.put(B,C,renderer(C)));
+        for(byte[] input:List.of(original,f(1,f(51779701,original)))) {
+            Object changed=QueueOrigin.prepare(payload(input));
+            var result=QueueOrigin.renderer(bytes(changed));
+            assertEquals(B,result.stringField(10));
+            assertEquals(sourceEntry,OccurrenceReplacement.commandSource(result.messageField(7).serializedBytes()));
+            assertEquals(B,result.messagePath(7,48687757).stringField(1));
+            assertTrue(result.messagePath(7,48687757).stringField(2).isEmpty());
+            assertSame(changed,QueueOrigin.prepare(changed));
+            Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+            assertArrayEquals(input,bytes(QueueOrigin.prepare(changed)));
+            Settings.MANUAL_MUSIC_REPLACEMENT.save(true);
+        }
+    }
+
+    @Test public void occurrenceMediaAndNextUseSeparateNativeIdentities() {
+        String key=OccurrenceReplacement.key("PLtest","slot");
+        assertTrue(ReplacementMappings.put(key,B,renderer(B)));
+        var entry=new PlaylistTagsProto.Entry("PLtest","slot","");
+        byte[] command=OccurrenceReplacement.navigation(renderer(B),entry);
+        Descriptor media=(Descriptor)ReplacementPlayback.prepare(new Descriptor(command,command,null));
+        assertEquals(B,new ProtoMessage(media.progress()).messageField(48687757).stringField(1));
+        assertTrue(new ProtoMessage(media.progress()).messageField(48687757).stringField(2).isEmpty());
+        Descriptor next=(Descriptor)ReplacementPlayback.queueOrigin(media);
+        var watch=new ProtoMessage(next.progress()).messageField(48687757);
+        assertEquals("",watch.stringField(1));
+        assertEquals("PLtest",watch.stringField(2));
+        assertEquals("slot",watch.stringField(13));
+    }
+
+    @Test public void restoredUnavailableQueueItemIsRemovedLocallyWithoutInterruptingCurrent() throws Exception {
+        var entry = new PlaylistTagsProto.Entry("PLtest", "restore-slot", "");
+        String key = OccurrenceReplacement.key(entry.playlist(), entry.occurrence());
+        assertTrue(ReplacementMappings.put(key, B, renderer(B)));
+        byte[] original = f(7, f(48687757, OccurrenceReplacement.playlistWatch(entry)));
+        Object marked = QueueOrigin.prepare(payload(original));
+        Object row = Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{ManualSongReplacementPatch.Row.class}, (p,m,a) -> switch(m.getName()) {
+                    case "patch_playlistPayload" -> marked;
+                    case "equals" -> p == a[0];
+                    case "hashCode" -> System.identityHashCode(p);
+                    default -> null;
+                });
+        Object current = new Object(), lane = new Object();
+        var items = new ArrayList<>(List.of(current, row));
+        var queue = (EnableAudioVideoSwitchPatch.QueueAccess) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{EnableAudioVideoSwitchPatch.QueueAccess.class}, (p,m,a) -> switch(m.getName()) {
+                    case "patch_atvItems" -> items.toArray();
+                    case "patch_atvCurrentIndex" -> 0;
+                    case "patch_atvPrimaryLane" -> lane;
+                    case "patch_atvLocal" -> true;
+                    case "patch_atvExecutor" -> (java.util.concurrent.Executor) Runnable::run;
+                    case "patch_atvRemove" -> { items.remove(a[0]); yield null; }
+                    default -> null;
+                });
+        var ref = field(EnableAudioVideoSwitchPatch.class,"queue"); Object old = ref.get(null);
+        try {
+            ref.set(null,new java.lang.ref.WeakReference<>(queue));
+            ReplacementMappings.remove(key);
+            assertTrue(ManualSongReplacement.removeUnavailable(queue,row,()->true));
+            assertEquals(1,items.size()); assertSame(current,items.get(0));
+            items.clear(); items.add(row);
+            assertFalse(ManualSongReplacement.removeUnavailable(queue,row,()->true));
+            assertEquals(1,items.size());
+        } finally { ref.set(null,old); }
+    }
+
     @Test public void unavailableRemainsDisabledButHasOneReplaceAction() {
         byte[] original=unavailable(A,"PLtest","one");Object source=row(original),shown=prepare(source,"PLtest");
         var p=new ProtoMessage(bytes(shown));assertEquals(2,p.varintField(20));assertEquals(2,p.varintField(13));assertTrue(p.messageField(5).isEmpty());
@@ -175,6 +343,7 @@ public class UnavailableReplacementTest {
 
     record Descriptor(byte[] command,byte[] progress,byte[] target) implements ReplacementPlayback.Descriptor {
         public Object patch_manualQueueOrigin(){return this;}
+        public Object patch_manualPlaylistOrigin(byte[] watch){return new Descriptor(f(48687757,watch),f(48687757,watch),watch);}
         public byte[] patch_manualOriginalCommand(){return command;}
         public byte[] patch_manualWatchCommand(){return progress;}
         public Object patch_manualPlayback(byte[] watch){return new Descriptor(command,f(48687757,watch),watch);}

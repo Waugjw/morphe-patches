@@ -69,12 +69,13 @@ public final class ManualSongReplacementPatch {
         volatile Object retryRow;
         final Map<Object, String> attempted = new IdentityHashMap<>();
         long attemptedVersion = -1;
+        boolean refreshAllOccurrences;
 
         Session(String playlist, String occurrence, String video) {
             this.playlist = playlist;
             tappedOccurrence = occurrence;
             tappedVideo = video;
-            switchTapped = !occurrence.isEmpty() && ReplacementMappings.target(video) != null;
+            switchTapped = !occurrence.isEmpty() && ReplacementMappings.target(new Entry(playlist, occurrence, video)) != null;
         }
     }
 
@@ -166,6 +167,16 @@ public final class ManualSongReplacementPatch {
 
             Activity activity = Utils.getActivity();
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+            var key = new ProtoMessage(renderer.toByteArray()).messageField(PlaylistEntryDiagnostics.H3_MENU_KEY);
+            if (!key.isEmpty()) {
+                if (!OccurrenceReplacement.valid(key.stringField(1), key.stringField(2))) return;
+                Logger.printDebug(() -> "Manual replacement occurrence click: playlist=" + key.stringField(1)
+                        + " occurrence=" + key.stringField(2) + " sourceKind=playlist-occurrence");
+                ReplacementDialog.showOccurrence(activity, key.stringField(1), key.stringField(2),
+                        renderer.getMorpheReplaceSongVideoId(), renderer.getMorpheReplaceSongTitle());
+                return;
+            }
+            if (!ReplacementMappings.isVideoId(renderer.getMorpheReplaceSongVideoId())) return;
             ReplacementDialog.show(activity, renderer.getMorpheReplaceSongVideoId(),
                     renderer.getMorpheReplaceSongTitle());
         } catch (Exception ex) {
@@ -189,7 +200,7 @@ public final class ManualSongReplacementPatch {
         Entry entry = QueueOrigin.entry(payload);
         return entry != null && selected.playlist.equals(entry.playlist())
                 && entry.video().equals(queue.patch_atvVideoId(row))
-                && ReplacementMappings.target(entry.video()) != null;
+                && ReplacementMappings.target(entry) != null;
     }
 
     /**
@@ -232,9 +243,11 @@ public final class ManualSongReplacementPatch {
         if (selected.attemptedVersion != version) {
             selected.attempted.clear();
             selected.attemptedVersion = version;
+            selected.refreshAllOccurrences = true;
         }
 
-        final int end = Math.min(rows.length, current + TRACKS_TO_LOOK_AHEAD + 1);
+        final int regularEnd = Math.min(rows.length, current + TRACKS_TO_LOOK_AHEAD + 1);
+        final int end = selected.refreshAllOccurrences ? rows.length : regularEnd;
         for (int i = current; i < end && active(selected); i++) {
             Object row = rows[i];
             if (ManualSongReplacement.explicitVideo(queue, row)) continue;
@@ -242,6 +255,17 @@ public final class ManualSongReplacementPatch {
             byte[] payload = previous == null ? QueueOrigin.payload(row) : null;
             Entry entry = previous != null ? previous : payload == null ? null : QueueOrigin.entry(payload);
             if (entry == null || !selected.playlist.equals(entry.playlist()) || !enabled() && previous == null) continue;
+
+            if (i >= regularEnd && !entry.video().isEmpty() && !ReplacementMappings.scoped(entry)) continue;
+
+            if (entry.video().isEmpty() && (!enabled() || ReplacementMappings.target(entry) == null)) {
+                if (i != current && ManualSongReplacement.removeUnavailable(queue, row,
+                        () -> active(selected) && (!enabled() || ReplacementMappings.target(entry) == null))) {
+                    changed.set(true);
+                    return;
+                }
+                continue;
+            }
 
             // Saving a replacement never interrupts the playing track. Only tapping
             // a replaced track switches the track that plays.
@@ -253,7 +277,7 @@ public final class ManualSongReplacementPatch {
             if (previous == null && !entry.video().equals(currentId)) continue;
             if (previous != null) selected.applied = true;
 
-            String choice = enabled() ? ReplacementMappings.target(entry.video()) : null;
+            String choice = enabled() ? ReplacementMappings.target(entry) : null;
             String id = choice == null ? entry.video() : choice;
             if (id.equals(currentId)) {
                 selected.attempted.remove(row);
@@ -268,7 +292,7 @@ public final class ManualSongReplacementPatch {
 
             boolean replaced = ManualSongReplacement.replace(Utils.getContext(), queue, row, id,
                     () -> active(selected) && Objects.equals(choice,
-                            enabled() ? ReplacementMappings.target(entry.video()) : null));
+                            enabled() ? ReplacementMappings.target(entry) : null));
             Logger.printDebug(() -> "Manual song replacement: " + entry.video() + " -> " + id + " replaced: " + replaced);
             if (replaced) {
                 selected.applied = true;
@@ -283,5 +307,6 @@ public final class ManualSongReplacementPatch {
             }
             return;
         }
+        selected.refreshAllOccurrences = false;
     }
 }

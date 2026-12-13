@@ -131,6 +131,36 @@ internal fun hookReplacementPlayback() {
         new-array v0, v0, [B
         return-object v0
     """)
+    start.addPatchInterface(access, "patch_manualPlaylistOrigin", """
+        sget-object v2, ${protoDefaultInstance(commandType)}
+        invoke-virtual { v2, p1 }, $commandType->patch_createReplacementTrackCommand([B)Ljava/lang/Object;
+        move-result-object v2
+        check-cast v2, $commandType
+        invoke-virtual { p0 }, $copy
+        move-result-object v1
+        const/4 v3, 0
+        iput-object v3, v1, $builderData
+        iput-object v2, v1, $builderCommand
+        # The Watch converter truncates fractional seconds. Preserve the native milliseconds.
+        invoke-virtual { p0 }, $hasPosition
+        move-result v3
+        if-eqz v3, :no_position
+        invoke-virtual { p0 }, $getPosition
+        move-result-wide v3
+        iput-wide v3, v1, $builderPosition
+        :no_position
+        invoke-virtual { v1 }, $build
+        move-result-object v0
+        # Change only Next identity, retaining the native request/transfer policy.
+        iget-object v1, v0, $startData
+        iget-object v2, v0, $originalCommand
+        iget v3, p0, $mode
+        iget-object v4, p0, $requestContext
+        new-instance v0, ${start.type}
+        invoke-direct { v0, v1, v3, v2, v4 }, $startCtor
+        $copyState
+        return-object v0
+    """)
     start.addPatchInterface(access, "patch_manualPlayback", """
         sget-object v2, ${protoDefaultInstance(commandType)}
         invoke-virtual { v2, p1 }, $commandType->patch_createReplacementTrackCommand([B)Ljava/lang/Object;

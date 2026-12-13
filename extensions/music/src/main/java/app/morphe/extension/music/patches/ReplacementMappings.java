@@ -74,6 +74,29 @@ final class ReplacementMappings {
         return id != null && VIDEO_ID.matcher(id).matches();
     }
 
+    static boolean isSourceKey(String key) {
+        return isVideoId(key) || OccurrenceReplacement.source(key) != null;
+    }
+
+    static synchronized String key(PlaylistTagsProto.Entry entry) {
+        String scoped = OccurrenceReplacement.key(entry.playlist(), entry.occurrence());
+        return entry.video().isEmpty() || ReplacementPlayback.supported() && !scoped.isEmpty()
+                && load() && selections.containsKey(scoped) ? scoped : entry.video();
+    }
+
+    static Selection selection(PlaylistTagsProto.Entry entry) {
+        return selection(key(entry));
+    }
+
+    static String target(PlaylistTagsProto.Entry entry) {
+        Selection selection = selection(entry);
+        return selection == null ? null : selection.target();
+    }
+
+    static boolean scoped(PlaylistTagsProto.Entry entry) {
+        return OccurrenceReplacement.source(key(entry)) != null;
+    }
+
     private static boolean load() {
         if (preferences != null) return true;
         Context context = Utils.getContext();
@@ -174,12 +197,12 @@ final class ReplacementMappings {
         for (var saved : selections.entrySet()) {
             songs.put(saved.getKey(), Base64.getEncoder().encodeToString(saved.getValue().renderer()));
         }
-        return new JSONObject().put("version", 2).put("replacements", songs);
+        return new JSONObject().put("version", 3).put("replacements", songs);
     }
 
     static synchronized void restore(JSONObject backup) throws JSONException {
         final int format = backup.getInt("version");
-        if (format != 1 && format != 2) throw new JSONException("Unsupported replacement backup version");
+        if (format != 1 && format != 2 && format != 3) throw new JSONException("Unsupported replacement backup version");
         var songs = backup.getJSONObject(format == 1 ? "songs" : "replacements");
         var imported = new HashMap<String, Selection>();
         for (var keys = songs.keys(); keys.hasNext();) {
@@ -217,7 +240,7 @@ final class ReplacementMappings {
      */
     @Nullable
     private static Selection selection(String source, byte[] renderer) {
-        if (!isVideoId(source) || renderer.length > MAX_RENDERER_BYTES) return null;
+        if (!isSourceKey(source) || renderer.length > MAX_RENDERER_BYTES) return null;
         try {
             var row = new ProtoMessage(renderer);
             String target = row.stringField(RENDERER_VIDEO_ID);

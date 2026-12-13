@@ -107,8 +107,8 @@ final class ManualSongReplacement {
      */
     @Nullable
     private static Pair pair(Object row, @Nullable Entry entry) {
-        if (entry == null) return null;
-        var selection = ReplacementMappings.selection(entry.video());
+        if (entry == null || ReplacementMappings.scoped(entry)) return null;
+        var selection = ReplacementMappings.selection(entry);
         if (selection == null) return null;
         var saved = QueueOrigin.source(row);
         int sourceType = musicVideoType(saved == null ? QueueOrigin.payload(row) : saved.original());
@@ -126,14 +126,14 @@ final class ManualSongReplacement {
         if (!ManualSongReplacementPatch.enabled()) return null;
         Choice choice = choice(queue, row);
         if (choice != null) {
-            return choice.pair != null && choice.pair.audio.equals(ReplacementMappings.target(choice.entry.video()))
+            return choice.pair != null && choice.pair.audio.equals(ReplacementMappings.target(choice.entry))
                     ? choice.pair
                     : null;
         }
 
         var saved = QueueOrigin.source(row);
         if (saved != null) {
-            return saved.target().equals(ReplacementMappings.target(saved.entry().video()))
+            return saved.target().equals(ReplacementMappings.target(saved.entry()))
                     ? pair(row, saved.entry())
                     : null;
         }
@@ -204,7 +204,7 @@ final class ManualSongReplacement {
             var saved = QueueOrigin.source(before);
             byte[] original = saved == null ? QueueOrigin.payload(before) : saved.original();
             byte[] payload = QueueOrigin.payload(after);
-            String target = ReplacementMappings.target(entry.video());
+            String target = ReplacementMappings.target(entry);
             if (original != null && payload != null && target != null) {
                 targetRow.patch_setPlaylistPayload(QueueOrigin.mark(payload, original, target, video));
             }
@@ -290,6 +290,24 @@ final class ManualSongReplacement {
     }
 
     // endregion
+
+    /** Restore native unavailability without ever requesting an empty or invented video ID. */
+    static boolean removeUnavailable(QueueAccess queue, Object row, BooleanSupplier current) throws Exception {
+        if (queue.patch_atvExecutor() == null) return false;
+        synchronized (AutoSongVersionPatch.queueEditLock) {
+            if (!reconcile(queue)) return false;
+            Object lane = queue.patch_atvPrimaryLane();
+            return onExecutor(queue.patch_atvExecutor(), () -> {
+                int at = index(queue.patch_atvItems(), row);
+                var saved = QueueOrigin.source(row);
+                if (!current.getAsBoolean() || !sameQueue(queue, lane) || at < 0
+                        || at == queue.patch_atvCurrentIndex() || saved == null || !saved.entry().video().isEmpty()) return false;
+                queue.patch_atvRemove(row);
+                replaced.removeIf(choice -> choice.row.get() == row);
+                return true;
+            });
+        }
+    }
 
     /**
      * Replaces a queue item with another track. Called on a background thread.

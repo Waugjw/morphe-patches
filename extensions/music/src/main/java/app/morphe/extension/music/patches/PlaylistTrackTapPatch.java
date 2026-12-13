@@ -119,6 +119,20 @@ public final class PlaylistTrackTapPatch {
             final boolean replacement = ManualSongReplacementPatch.enabled();
             if (action == TapAction.DEFAULT && !replacement) return command;
 
+            byte[] serialized = replacement ? PlaylistTagsPatch.serialize(command) : null;
+            var scoped = serialized == null ? null : OccurrenceReplacement.commandSource(serialized);
+            if (scoped != null) {
+                var selection = ReplacementMappings.selection(scoped);
+                if (selection == null) return command;
+                ManualSongReplacementPatch.begin(action == TapAction.DEFAULT ? scoped.playlist() : "",
+                        scoped.occurrence(), "");
+                if (action == TapAction.PLAY_SINGLE_TRACK) return command.patch_createReplacementTrackCommand(
+                        replacementWatchEndpoint(selection.renderer()));
+                if (action == TapAction.ADD_TO_QUEUE) return command.patch_createQueueAddCommand(
+                        QueueAddEndpoints.videoAtEnd(selection.target()));
+                return command;
+            }
+
             Object watchEndpoint = command.patch_getWatchEndpoint();
             if (watchEndpoint == null) {
                 // The play and shuffle buttons of a playlist page.
