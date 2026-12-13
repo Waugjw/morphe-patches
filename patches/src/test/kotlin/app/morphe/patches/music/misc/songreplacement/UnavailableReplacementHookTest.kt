@@ -16,6 +16,9 @@ import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.analysis.*
+import com.android.tools.smali.dexlib2.analysis.reflection.ReflectionClassDef
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
@@ -31,9 +34,14 @@ class UnavailableReplacementHookTest {
         var start: ClassDef? = null
         var service: Method? = null
         var eligibility: Method? = null
+        var browse: ClassDef? = null
+        var model: ClassDef? = null
         val testPatch = patch {
             dependsOn(manualSongReplacementPatch)
             execute {
+                browse = BrowseFragmentOnCreateFingerprint.classDef
+                model = BrowseModelBrowseIdFingerprint.classDef
+                assertEquals("Ljava/lang/String;", BrowseModelBrowseIdFingerprint.originalMethod.returnType)
                 if (packageMetadata.versionName >= "9.50") {
                     start = Fingerprint(name = "toString", filters = listOf(
                         string("PlaybackStartDescriptor:", StringComparisonType.STARTS_WITH))).classDef
@@ -59,6 +67,27 @@ class UnavailableReplacementHookTest {
                 assertEquals(null, result.exception, result.exception?.stackTraceToString()); count++
             } }
             assertTrue(count > 0)
+            val provider = ClassProvider { type ->
+                when (type) {
+                    browse!!.type -> browse
+                    model!!.type -> model
+                    else -> try { ReflectionClassDef(Class.forName(type.substring(1, type.length - 1).replace('/', '.'))) }
+                        catch (_: ClassNotFoundException) { null }
+                }
+            }
+            val getter = browse!!.methods.single { it.name == "patch_playlistBrowseId" }
+            val analyzer = MethodAnalyzer(ClassPath(listOf(provider), false, ClassPath.NOT_ART), getter, null, false)
+            assertEquals(null, analyzer.analysisException)
+            var returns = 0
+            for (instruction in analyzer.analyzedInstructions) {
+                if (instruction.instruction.opcode != Opcode.RETURN_OBJECT) continue
+                returns++
+                val register = (instruction.instruction as OneRegisterInstruction).registerA
+                val type = instruction.getPreInstructionRegisterType(register)
+                assertTrue(type.category == RegisterType.NULL || type.type?.type == getter.returnType,
+                    "Browse ID return must be String or explicit null, not the nullable model: $type")
+            }
+            assertTrue(returns > 0)
             if (patcher.context.packageMetadata.versionName >= "9.50") {
                 assertTrue(eligibility!!.implementation!!.instructions.first().getReference<MethodReference>()!!
                     .definingClass.endsWith("/QueueOrigin;"))
