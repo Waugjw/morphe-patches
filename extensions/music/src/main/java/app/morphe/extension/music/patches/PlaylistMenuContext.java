@@ -166,17 +166,79 @@ public final class PlaylistMenuContext {
             String browseId = page == null ? null : page.patch_playlistBrowseId();
             Entry entry = PlaylistShelfBinding.boundEntry(row);
             if (browseId != null) {
-                if (entry != null && !browseId.equals(detailBrowseId(entry.playlist()))) return null;
-                return shelfMenu(PlaylistShelfBinding.originalBytes(row), PlaylistTagsPatch.serialize(menu), browseId);
+                if (entry != null && !browseId.equals(detailBrowseId(entry.playlist()))) {
+                    return traceMenu(menu, row, browseId, entry, "playlist-mismatch", null);
+                }
+                return traceMenu(menu, row, browseId, entry, "page", shelfMenu(
+                        PlaylistShelfBinding.originalBytes(row), PlaylistTagsPatch.serialize(menu), browseId));
             }
             // The native shelf has already supplied the playlist context for this exact
             // row. Its menu sender need not belong to the registered fragment root.
-            return entry == null ? null : shelfMenu(PlaylistShelfBinding.originalBytes(row),
-                    PlaylistTagsPatch.serialize(menu), entry);
+            return traceMenu(menu, row, browseId, entry, entry == null ? "context-absent" : "native-row",
+                    entry == null ? null : shelfMenu(PlaylistShelfBinding.originalBytes(row),
+                            PlaylistTagsPatch.serialize(menu), entry));
         } catch (Exception ex) {
             Logger.printException(() -> "nativeShelfMenu failure", ex);
             return null;
         }
+    }
+
+    private static byte[] traceMenu(Object menu, Object row, String browseId, Entry bound,
+                                    String scope, byte[] result) {
+        Logger.printDebug(() -> {
+            byte[] original = PlaylistShelfBinding.originalBytes(row);
+            byte[] menuBytes = PlaylistTagsPatch.serialize(menu);
+            byte[] displayed = result == null ? menuBytes : result;
+            boolean itemPresent = displayed != null && new ProtoMessage(displayed).repeatedMessageField(1).stream()
+                    .anyMatch(item -> !item.messageField(66_441_155).stringField(536_870_903).isEmpty());
+            Entry entry = browseId == null || original == null ? bound : PlaylistShelfBinding.entry(original, browseId);
+            return "Manual replacement menu: row=" + row.getClass().getSimpleName() + " scope=" + scope
+                    + " page=" + browseId + " entry=" + entry
+                    + " contentId=" + (original == null ? "" : new ProtoMessage(original).messagePath(18, 1).utf8Text())
+                    + " headerId=" + (menuBytes == null ? null : SongMenuFilter.findLikeButtonVideoId(menuBytes))
+                    + " inserted=" + (result != null) + " itemPresent=" + itemPresent;
+        });
+        return result;
+    }
+
+    /** Only view-driven mapped-track/playlist commands; never render, bind or playback progress callbacks. */
+    private static void traceCommand(MessageLite command, Map<?, ?> context) {
+        if (!Logger.isDebugEnabled() || ReplacementMappings.isEmpty()
+                || !(context.get(SENDER_VIEW) instanceof View sender)) return;
+        byte[] bytes = command.toByteArray();
+        if (bytes.length > MAX_COMMAND_BYTES) return;
+        Entry entry = PlaylistTagsProto.menuEntry(bytes);
+        String playlist = new ProtoMessage(bytes).messageField(AndroidAutoBrowseResponseParser.WATCH_PLAYLIST).stringField(1);
+        if (!(entry != null && ReplacementMappings.target(entry.video()) != null)
+                && !PlaylistTagsProto.isPlaylistId(playlist)) return;
+        Object tag = context.get(ENDPOINT_TAG);
+        byte[] tagBytes = tag instanceof Row row ? row.patch_playlistOriginalBytes() : PlaylistTagsPatch.serialize(tag);
+        Logger.printDebug(() -> "Manual replacement command: entry=" + entry + " playlist=" + playlist
+                + " sender=" + sender.getClass().getSimpleName()
+                + " tag=" + (tag == null ? "absent" : tag.getClass().getSimpleName())
+                + " commandFields=" + diagnosticFields(bytes)
+                + " tagFields=" + diagnosticFields(tagBytes)
+                + " modelFields=" + (tag instanceof Row && tagBytes != null ? diagnosticFields(new ProtoMessage(tagBytes)
+                .messagePath(AndroidAutoBrowseResponseParser.ELEMENT_TYPE, AndroidAutoBrowseResponseParser.COMPONENT_TYPE,
+                        AndroidAutoBrowseResponseParser.COMPONENT_MODEL).serializedBytes()) : "n/a"));
+    }
+
+    private static String diagnosticFields(byte[] bytes) {
+        if (bytes == null) return "absent";
+        if (bytes.length > MAX_COMMAND_BYTES) return "oversized";
+        var fields = new StringBuilder();
+        var input = com.google.protobuf.CodedInputStream.newInstance(bytes);
+        try {
+            for (int n = 0; n < 16 && !input.isAtEnd(); n++) {
+                int tag = input.readTag();
+                if (fields.length() > 0) fields.append(',');
+                fields.append(tag >>> 3);
+                if (!input.skipField(tag)) break;
+            }
+        } catch (java.io.IOException ex) {
+            fields.append(" malformed");
+        }
+        return fields.toString();
     }
 
     @Nullable
@@ -202,6 +264,11 @@ public final class PlaylistMenuContext {
     public static byte[] prepare(@Nullable MessageLite command, @Nullable Map<?, ?> context) {
         if (!ManualSongReplacementPatch.enabled() || command == null || context == null) return null;
         try {
+            try {
+                traceCommand(command, context);
+            } catch (Exception diagnosticFailure) {
+                Logger.printDebug(() -> "Manual replacement command: diagnostic-failure", diagnosticFailure);
+            }
             if (!(context.get(SENDER_VIEW) instanceof View sender) || !(context.get(ENDPOINT_TAG) instanceof Row row)) {
                 return null;
             }

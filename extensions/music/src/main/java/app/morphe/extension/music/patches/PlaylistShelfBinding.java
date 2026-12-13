@@ -202,7 +202,35 @@ public final class PlaylistShelfBinding {
             Object rendered = prepare(original, playlist);
             if (rendered != original) rows.set(i, rendered);
         }
+        if (ManualSongReplacementPatch.enabled() && Logger.isDebugEnabled()) traceUnavailableBatch(rows, playlist, "load");
         return rows;
+    }
+
+    private static void traceUnavailableBatch(List<Object> rows, String playlist, String event) {
+        if (playlist == null || !PlaylistTagsProto.isPlaylistId(playlist)) return;
+        try {
+            int unavailable = 0, identified = 0, overflow = 0, disabled = 0;
+            for (Object row : rows) {
+                Item item = item(row);
+                if (item == null) continue;
+                State state = item.patch_shelfState() instanceof State s ? s : null;
+                if (state != null && !state.unavailable) continue;
+                byte[] bytes = PlaylistTagsPatch.serialize(item);
+                if (bytes == null) continue;
+                var proto = new ProtoMessage(bytes);
+                if (!(state != null ? state.unavailable : unavailable(proto))) continue;
+                unavailable++;
+                if (state != null) identified++;
+                if (proto.varintField(ROW_MENU_DISPLAY) == 2) overflow++;
+                if (unavailable(proto)) disabled++;
+            }
+            if (unavailable == 0) return;
+            String summary = "Manual replacement batch: event=" + event + " playlist=" + playlist + " unavailable=" + unavailable
+                    + " identified=" + identified + " overflowPrepared=" + overflow + " stillUnavailable=" + disabled;
+            Logger.printDebug(() -> summary);
+        } catch (Exception ex) {
+            Logger.printDebug(() -> "Manual replacement batch: diagnostic-failure", ex);
+        }
     }
 
     /**
@@ -215,6 +243,9 @@ public final class PlaylistShelfBinding {
         }
         ManualSongReplacementPatch.listenForToggle();
         refresh(owner, null);
+        if (ManualSongReplacementPatch.enabled() && Logger.isDebugEnabled()) {
+            traceUnavailableBatch(owner.patch_shelfItems(), owner.patch_shelfPlaylist(), "restore");
+        }
     }
 
     private static void refresh(Owner owner, @Nullable String source) {

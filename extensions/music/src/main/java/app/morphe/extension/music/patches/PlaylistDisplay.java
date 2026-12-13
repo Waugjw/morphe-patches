@@ -186,7 +186,11 @@ public final class PlaylistDisplay {
                 if (anchor < 0 && isAddToQueue(item)) anchor = input.getTotalBytesRead();
             }
             if (anchor < 0) {
-                if (!unavailable) return menu;
+                if (!unavailable) {
+                    Logger.printDebug(() -> "Manual replacement menu: source=" + source.video()
+                            + " result=no-add-to-queue-anchor");
+                    return menu;
+                }
                 anchor = firstItem < 0 ? menu.length : firstItem;
             }
 

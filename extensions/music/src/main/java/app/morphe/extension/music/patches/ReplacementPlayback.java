@@ -30,19 +30,34 @@ public final class ReplacementPlayback {
             byte[] progress = descriptor.patch_manualWatchCommand();
             byte[] command = new ProtoMessage(original).messageField(WATCH).isEmpty() ? progress : original;
             var entry = PlaylistTagsProto.menuEntry(command);
-            if (entry == null || ManualSongReplacement.isRequestedTarget(entry.video())) return source;
+            if (entry == null) {
+                if (Logger.isDebugEnabled() && !ReplacementMappings.isEmpty()) {
+                    Logger.printDebug(() -> "Manual replacement playback: result=no-playlist-entry originId="
+                            + new ProtoMessage(original).messageField(WATCH).stringField(1)
+                            + " mediaId=" + new ProtoMessage(progress).messageField(WATCH).stringField(1));
+                }
+                return source;
+            }
+            if (ManualSongReplacement.isRequestedTarget(entry.video())) return source;
             var selection = ReplacementMappings.selection(entry.video());
             if (selection == null) return source;
             // Native local data can already play B while its original command still
             // names playlist occurrence A. Do not dispatch a second transaction.
-            if (selection.target().equals(new ProtoMessage(progress).messageField(WATCH).stringField(1))) return source;
+            if (selection.target().equals(new ProtoMessage(progress).messageField(WATCH).stringField(1))) {
+                Logger.printDebug(() -> "Manual replacement playback: entry=" + entry + " target=" + selection.target()
+                        + " result=already-prepared");
+                return source;
+            }
             var queue = EnableAudioVideoSwitchPatch.capturedQueue();
             if (queue != null && queue.patch_atvLocal() && !ManualSongReplacementPatch.freshTap(entry)) {
                 Object[] rows = queue.patch_atvItems();
                 int current = queue.patch_atvCurrentIndex();
                 if (rows != null && current >= 0 && current < rows.length
                         && entry.video().equals(queue.patch_atvVideoId(rows[current]))
-                        && ManualSongReplacement.explicitVideo(queue, rows[current])) return source;
+                        && ManualSongReplacement.explicitVideo(queue, rows[current])) {
+                    Logger.printDebug(() -> "Manual replacement playback: entry=" + entry + " result=explicit-video");
+                    return source;
+                }
             }
             byte[] watch = PlaylistTrackTapPatch.replacementWatchEndpoint(selection.renderer());
             // Keep the native float resume position, never the source playlist/occurrence.
@@ -62,7 +77,13 @@ public final class ReplacementPlayback {
                 }
                 if (!input.skipField(tag)) break;
             }
-            return descriptor.patch_manualPlayback(watch);
+            Object prepared = descriptor.patch_manualPlayback(watch);
+            Logger.printDebug(() -> "Manual replacement playback: entry=" + entry + " target=" + selection.target()
+                    + " result=prepared mediaCommand=" + (prepared instanceof Descriptor actual
+                    ? new ProtoMessage(actual.patch_manualWatchCommand()).messageField(WATCH).stringField(1) : "absent")
+                    + " originPreserved=" + (prepared instanceof Descriptor actual
+                    && java.util.Arrays.equals(original, actual.patch_manualOriginalCommand())));
+            return prepared;
         } catch (Exception ex) {
             Logger.printException(() -> "Replacement media request failure", ex);
             return source;
