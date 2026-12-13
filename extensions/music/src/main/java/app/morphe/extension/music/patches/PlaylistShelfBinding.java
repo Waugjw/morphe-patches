@@ -133,7 +133,7 @@ public final class PlaylistShelfBinding {
     }
 
     private static boolean unavailable(ProtoMessage row) {
-        return ReplacementPlayback.supported() && row.varintField(ROW_STYLE) == STYLE_UNAVAILABLE && row.messageField(SHELF_ITEM_MENU).isEmpty();
+        return ReplacementPlayback.supported() && row.varintField(ROW_STYLE) == STYLE_UNAVAILABLE;
     }
 
     static String title(byte[] row) {
@@ -247,8 +247,11 @@ public final class PlaylistShelfBinding {
     }
 
     private static byte[] withMenu(byte[] row, Entry source) {
-        byte[] menu = PlaylistDisplay.trackMenu(new byte[0], source, title(row));
-        return append(without(row, SHELF_ITEM_MENU), SHELF_ITEM_MENU, append(new byte[0], MENU, menu));
+        byte[] wrapper = new ProtoMessage(row).messageField(SHELF_ITEM_MENU).serializedBytes();
+        byte[] menu = new ProtoMessage(wrapper).messageField(MENU).serializedBytes();
+        menu = PlaylistDisplay.unavailableMenu(menu, source, title(row));
+        return append(without(row, SHELF_ITEM_MENU), SHELF_ITEM_MENU,
+                append(without(wrapper, MENU), MENU, menu));
     }
 
     private static byte[] render(byte[] row, Entry source, Selection selection) {

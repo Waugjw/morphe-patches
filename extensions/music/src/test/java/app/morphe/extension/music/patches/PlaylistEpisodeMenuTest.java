@@ -1,5 +1,6 @@
 package app.morphe.extension.music.patches;
 
+import android.view.View;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,6 +10,7 @@ import org.junit.Test;
 import app.morphe.extension.music.patches.lyrics.LyricsTestEnv;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.StringRef;
+import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.innertube.Menu.MenuItem;
 import static app.morphe.extension.music.patches.UnavailableReplacementTest.*;
 import static org.junit.Assert.*;
@@ -117,4 +119,75 @@ public class PlaylistEpisodeMenuTest {
         assertNull(PlaylistMenuContext.shelfMenu(original, join(menu, f(1, f(66441108, f(3,
                 watch(A, "PLreadonly", "two"))))), "VLPLreadonly"));
     }
+
+    private static final class NativePage implements PlaylistMenuContext.Page {
+        final View root = new View(Utils.getContext());
+        String browseId;
+        public View patch_playlistPageRoot() { return root; }
+        public String patch_playlistBrowseId() { return browseId; }
+    }
+
+    @Test public void nativeOpenChecksPageBrowseIdEntryAndMenuBeforeInsertion() {
+        var page = new NativePage();
+        byte[] menu = addToQueue(A, 77258115), original = episode(A, menu);
+        Object nativeMenu = row(menu), nativeRow = row(original);
+        assertNull(PlaylistMenuContext.nativeShelfMenu(nativeMenu, page.root, nativeRow));
+        PlaylistMenuContext.attachPage(page);
+        try {
+            assertNull(PlaylistMenuContext.nativeShelfMenu(nativeMenu, page.root, nativeRow));
+            page.browseId = "MPEDepisode";
+            assertNull(PlaylistMenuContext.nativeShelfMenu(nativeMenu, page.root, nativeRow));
+            page.browseId = "VLPLcollaborative";
+            assertNull(PlaylistMenuContext.nativeShelfMenu(nativeMenu, page.root, row(new byte[0])));
+            assertNull(PlaylistMenuContext.nativeShelfMenu(row(addToQueue(B, 77258115)), page.root, nativeRow));
+            byte[] shown = PlaylistMenuContext.nativeShelfMenu(nativeMenu, page.root, nativeRow);
+            assertNotNull(shown);
+            assertEquals(2, new ProtoMessage(shown).repeatedMessageField(1).size());
+            Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+            assertNull(PlaylistMenuContext.nativeShelfMenu(nativeMenu, page.root, nativeRow));
+        } finally {
+            PlaylistMenuContext.detachPage(page);
+        }
+        assertNull(PlaylistMenuContext.nativeShelfMenu(nativeMenu, page.root, nativeRow));
+    }
+
+    @Test public void collaborativeRowNeedsNoRemovePermissionOrOccurrenceToOpenMenu() throws Exception {
+        var page = new NativePage();
+        page.browseId = "VLPLcollaborative";
+        byte[] menu = addToQueue(A, 66441108);
+        byte[] original = join(f(3, text("Collaborative song")), f(5, watch(A, "", "")),
+                f(9, f(66439850, menu)));
+        PlaylistMenuContext.attachPage(page);
+        try {
+            var entry = PlaylistShelfBinding.entry(original, page.browseId);
+            assertEquals("PLcollaborative", entry.playlist());
+            assertEquals("", entry.occurrence());
+            byte[] shown = PlaylistMenuContext.nativeShelfMenu(row(menu), page.root, row(original));
+            assertNotNull(shown);
+            var items = new ProtoMessage(shown).repeatedMessageField(1);
+            assertEquals(A, MenuItem.parseFrom(items.get(1).serializedBytes())
+                    .getMenuNavigationItemRenderer().getMorpheReplaceSongVideoId());
+            assertTrue(ReplacementMappings.put(entry.video(), B, renderer(B)));
+            assertEquals(B, ReplacementMappings.target(A));
+        } finally {
+            PlaylistMenuContext.detachPage(page);
+        }
+    }
+
+    @Test public void nativeOpenRejectsContradictoryHeaderAndDifferentPlaylist() {
+        var page = new NativePage();
+        page.browseId = "VLPLcollaborative";
+        byte[] menu = addToQueue(A, 66441108);
+        byte[] original = join(f(3, text("Collaborative song")), f(5, watch(A, "PLcollaborative", "one")));
+        PlaylistMenuContext.attachPage(page);
+        try {
+            byte[] otherHeader = join(menu, f(17, join(t(1, "like_toggle_button."), t(2, B))));
+            assertNull(PlaylistMenuContext.nativeShelfMenu(row(otherHeader), page.root, row(original)));
+            page.browseId = "VLPLdifferent";
+            assertNull(PlaylistMenuContext.nativeShelfMenu(row(menu), page.root, row(original)));
+        } finally {
+            PlaylistMenuContext.detachPage(page);
+        }
+    }
+
 }

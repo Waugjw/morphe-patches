@@ -153,6 +153,15 @@ public final class PlaylistDisplay {
      * @return The menu of a playlist track, with the replace item added below Add to queue.
      */
     static byte[] trackMenu(byte[] menu, Entry source, String title) {
+        return trackMenu(menu, source, title, false);
+    }
+
+    /** Unavailable rows may have a header-only menu and no Add to queue action. */
+    static byte[] unavailableMenu(byte[] menu, Entry source, String title) {
+        return trackMenu(menu, source, title, true);
+    }
+
+    private static byte[] trackMenu(byte[] menu, Entry source, String title, boolean unavailable) {
         Selection selection = ReplacementMappings.selection(source.video());
         String displayed = selection == null ? source.video() : selection.target();
         if (!PlaylistTagsProto.menuAgreesWith(menu, source, displayed)) return menu;
@@ -163,17 +172,23 @@ public final class PlaylistDisplay {
         try {
             var input = CodedInputStream.newInstance(menu);
             int anchor = menu.length == 0 ? 0 : -1;
+            int firstItem = -1;
             while (!input.isAtEnd()) {
+                int start = input.getTotalBytesRead();
                 int tag = input.readTag();
                 if (tag >>> 3 != MENU_ITEMS) {
                     if (!input.skipField(tag)) return menu;
                     continue;
                 }
+                if (firstItem < 0) firstItem = start;
                 var item = new ProtoMessage(input.readByteArray());
                 if (!item.messageField(REPLACEMENT_ITEM).stringField(REPLACEMENT_SOURCE).isEmpty()) return menu;
                 if (anchor < 0 && isAddToQueue(item)) anchor = input.getTotalBytesRead();
             }
-            if (anchor < 0) return menu;
+            if (anchor < 0) {
+                if (!unavailable) return menu;
+                anchor = firstItem < 0 ? menu.length : firstItem;
+            }
 
             byte[] item = MenuItem.newBuilder().setMenuNavigationItemRenderer(MenuNavigationItemRenderer.newBuilder()
                     .setText(MenuText.newBuilder().addRuns(MenuTextRun.newBuilder().setText(str(selection == null

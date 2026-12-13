@@ -164,4 +164,88 @@ public class UnavailableReplacementTest {
         assertSame(prepared,ReplacementPlayback.prepare(prepared));assertArrayEquals(command,source.command());
         Settings.MANUAL_MUSIC_REPLACEMENT.save(false);assertSame(source,ReplacementPlayback.prepare(source));
     }
+
+    record ShelfWrapper(Object value) implements PlaylistShelfBinding.Wrapper {
+        public Object patch_shelfRow() { return value; }
+        public Object patch_wrapShelf(Object row) { return new ShelfWrapper(row); }
+    }
+
+    @Test public void unavailableCollaborativeRowsKeepNativeMenuShellAndDisabledState() {
+        byte[] header = f(8, t(1, "native unavailable header"));
+        byte[] wrapper = join(f(66439850, header), f(900001, t(1, "native menu context")));
+        byte[] collaborators = f(19, t(1, "native vote and author section"));
+        byte[] original = join(unavailable(A, "PLcollaborative", "one"), f(9, wrapper), collaborators);
+        for (boolean wrapped : new boolean[]{false, true}) {
+            Object source = row(original);
+            Object shown = prepare(wrapped ? new ShelfWrapper(source) : source, "PLcollaborative");
+            Object nativeRow = shown instanceof ShelfWrapper item ? item.value() : shown;
+            var proto = new ProtoMessage(bytes(nativeRow));
+            assertEquals(2, proto.varintField(20));
+            assertTrue(proto.messageField(5).isEmpty());
+            assertEquals(1, proto.messagePath(9, 66439850).repeatedMessageField(1).size());
+            assertArrayEquals(header, PlaylistDisplay.without(proto.messagePath(9, 66439850).serializedBytes(), 1));
+            assertArrayEquals(new ProtoMessage(wrapper).messageField(900001).serializedBytes(),
+                    proto.messagePath(9, 900001).serializedBytes());
+            assertArrayEquals(PlaylistDisplay.without(original, 9), PlaylistDisplay.without(bytes(nativeRow), 9));
+            assertSame(shown, prepare(shown, "PLcollaborative"));
+        }
+    }
+
+    @Test public void unavailableCollaborativeBatchUpdatesBothNativeAdaptersAndRestoresSources() {
+        byte[] header = f(9, f(66439850, f(8, t(1, "native header"))));
+        byte[] first = join(unavailable(A, "PLcollaborative", "one"), header);
+        byte[] second = join(unavailable(A, "PLcollaborative", "two"), header);
+        var rows = new ArrayList<Object>(List.of(row(first), new ShelfWrapper(row(second))));
+        PlaylistShelfBinding.batch(rows, "PLcollaborative");
+        assertTrue(ReplacementMappings.put(A, B, renderer(B)));
+        PlaylistShelfBinding.batch(rows, "PLcollaborative");
+        for (int i = 0; i < rows.size(); i++) {
+            Object nativeRow = rows.get(i) instanceof ShelfWrapper wrapped ? wrapped.value() : rows.get(i);
+            var proto = new ProtoMessage(bytes(nativeRow));
+            assertEquals(0, proto.varintField(20));
+            assertEquals("Title " + B, proto.messagePath(3, 1).stringField(1));
+            assertEquals(i == 0 ? "one" : "two", proto.messagePath(5, 48687757).stringField(13));
+            assertEquals(2, proto.messagePath(9, 66439850).repeatedMessageField(1).size());
+        }
+        ReplacementMappings.remove(A);
+        PlaylistShelfBinding.batch(rows, "PLcollaborative");
+        for (int i = 0; i < rows.size(); i++) {
+            Object nativeRow = rows.get(i) instanceof ShelfWrapper wrapped ? wrapped.value() : rows.get(i);
+            var proto = new ProtoMessage(bytes(nativeRow));
+            assertEquals(2, proto.varintField(20));
+            assertTrue(proto.messageField(5).isEmpty());
+            assertArrayEquals(i == 0 ? first : second, PlaylistShelfBinding.originalBytes(nativeRow));
+            assertEquals(1, proto.messagePath(9, 66439850).repeatedMessageField(1).size());
+        }
+    }
+
+
+    @Test public void menuFreeResumeRowUsesExistingMappingAndRestoresNativeSource() {
+        byte[] progress = java.nio.ByteBuffer.allocate(5).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .put((byte)61).putFloat(321.5f).array();
+        byte[] command = f(48687757, join(t(1, A), t(2, "PLresume"), t(13, "resume-occurrence"), progress));
+        byte[] original = join(f(3, text("Original resume song")), f(4, text("Original artist")),
+                f(5, command), f(1, f(164480666, f(1, t(1, "https://old/cover")))));
+        Object source = row(original);
+        assertTrue(ReplacementMappings.put(A, B, renderer(B)));
+        Object shown = prepare(source, "PLresume");
+        var proto = new ProtoMessage(bytes(shown));
+        assertEquals("Title " + B, proto.messagePath(3, 1).stringField(1));
+        assertEquals("Artist • 2:03", proto.messagePath(4, 1).stringField(1));
+        assertArrayEquals(command, proto.messageField(5).serializedBytes());
+        assertTrue(proto.messageField(9).isEmpty());
+        Descriptor request = new Descriptor(command, command, null);
+        var prepared = (Descriptor) ReplacementPlayback.prepare(request);
+        assertEquals(B, new ProtoMessage(prepared.target()).stringField(1));
+        assertEquals("resume-occurrence", new ProtoMessage(messageWatch(request.command())).stringField(13));
+        assertEquals("", new ProtoMessage(prepared.target()).stringField(2));
+        ReplacementMappings.remove(A);
+        assertArrayEquals(original, bytes(prepare(shown, "PLresume")));
+        assertSame(request, ReplacementPlayback.prepare(request));
+    }
+
+    private static byte[] messageWatch(byte[] command) {
+        return new ProtoMessage(command).messageField(48687757).serializedBytes();
+    }
+
 }

@@ -9,15 +9,12 @@ package app.morphe.patches.music.misc.songreplacement
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.StringComparisonType
-import app.morphe.patcher.checkCast
 import app.morphe.patcher.fieldAccess
+import app.morphe.patcher.methodCall
 import app.morphe.patcher.string
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.util.addPatchInterface
-import app.morphe.patches.music.interaction.playlisttracktap.WatchEndpointCommandBuilderFingerprint
 import app.morphe.patches.music.misc.playservice.is_9_50_or_greater
-import app.morphe.patches.shared.misc.fix.proto.GET_GENERATED_REGISTRY
-import app.morphe.patches.shared.misc.fix.proto.parseByteArrayWithRegistryMethodRef
 import app.morphe.patches.shared.misc.fix.proto.protoDefaultInstance
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.AccessFlags
@@ -38,7 +35,6 @@ private object PlaybackRequest : Fingerprint(
 internal fun hookReplacementPlayback() {
     if (!is_9_50_or_greater) return
     PlaybackStartDescription.clearMatch()
-    WatchEndpointCommandBuilderFingerprint.clearMatch()
     PlaybackRequest.clearMatch()
     val start = PlaybackStartDescription.classDef
     val startCtor = start.methods.single { it.name == "<init>" && it.parameterTypes.size == 4 }
@@ -51,12 +47,19 @@ internal fun hookReplacementPlayback() {
         parameters = startCtor.parameterTypes.map { it.toString() },
         filters = listOf(fieldAccess(opcode = Opcode.IPUT, type = "I")))
         .instructionMatches.single().fieldReference
-    val watchType = WatchEndpointCommandBuilderFingerprint.instructionMatches.first().fieldReference.definingClass
-    val convert = Fingerprint(classFingerprint = WatchEndpointCommandBuilderFingerprint,
-        parameters = listOf("Ljava/lang/Object;"), returnType = dataType,
-        filters = listOf(checkCast(watchType))).originalMethod
-    val watchCommand = Fingerprint(definingClass = start.type, parameters = listOf(dataType),
-        returnType = commandType).originalMethod
+    // Reuse the native command registry, which owns the converter instances and dispatches
+    // to their virtual methods. The Watch converter itself is not a static function.
+    val commandData = Fingerprint(
+        isStatic = true,
+        parameters = listOf(commandType),
+        returnType = dataType,
+        filters = listOf(
+            methodCall(opcode = Opcode.INVOKE_INTERFACE, parameters = listOf(commandType), returnType = dataType),
+            fieldAccess(opcode = Opcode.SGET_OBJECT, definingClass = dataType, type = dataType)
+        )
+    ).originalMethod
+    val watchCommand = Fingerprint(definingClass = start.type, isStatic = true,
+        parameters = listOf(dataType), returnType = commandType).originalMethod
     val contextCtor = app.morphe.patcher.patch.classDefBy(contextType).methods.single {
         it.name == "<init>" && it.parameterTypes == List(5) { "Lj$/util/Optional;" }
     }
@@ -98,17 +101,12 @@ internal fun hookReplacementPlayback() {
         return-object v0
     """)
     start.addPatchInterface(access, "patch_manualPlayback", """
-        sget-object v0, ${protoDefaultInstance(watchType)}
-        invoke-static {}, $GET_GENERATED_REGISTRY
-        move-result-object v1
-        invoke-static { v0, p1, v1 }, ${parseByteArrayWithRegistryMethodRef.get()!!}
-        move-result-object v0
-        invoke-static { v0 }, $convert
-        move-result-object v1
         sget-object v2, ${protoDefaultInstance(commandType)}
         invoke-virtual { v2, p1 }, $commandType->patch_createReplacementTrackCommand([B)Ljava/lang/Object;
         move-result-object v2
         check-cast v2, $commandType
+        invoke-static { v2 }, $commandData
+        move-result-object v1
         new-instance v3, $contextType
         invoke-static {}, Lj$/util/Optional;->empty()Lj$/util/Optional;
         move-result-object v4

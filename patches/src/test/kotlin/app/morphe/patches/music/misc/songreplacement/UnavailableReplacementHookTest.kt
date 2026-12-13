@@ -11,14 +11,18 @@ import app.morphe.patches.music.interaction.jam.QueueItemImplementationFingerpri
 import app.morphe.patches.music.interaction.playlisttracktap.CommandResolverFingerprint
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.packageMetadata
+import app.morphe.patcher.patch.classDefBy
 import app.morphe.patcher.util.getReference
 import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.analysis.*
 import com.android.tools.smali.dexlib2.analysis.reflection.ReflectionClassDef
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
@@ -57,6 +61,7 @@ class UnavailableReplacementHookTest {
                         methodCall(parameters = listOf(command), returnType = "Z")
                     )).method
                     service = Fingerprint(strings = listOf("Playbackservice#startRequest called without PlaybackStartDescriptor")).method
+
                 }
             }
         }
@@ -67,6 +72,42 @@ class UnavailableReplacementHookTest {
                 assertEquals(null, result.exception, result.exception?.stackTraceToString()); count++
             } }
             assertTrue(count > 0)
+            if (patcher.context.packageMetadata.versionName >= "9.50") {
+            val bridges = start!!.methods.filter { it.name.startsWith("patch_manual") }
+            assertEquals(3, bridges.size, "Playback bridges must be checked after patch finalizers")
+            for (bridge in bridges) {
+                for (instruction in bridge.implementation!!.instructions) {
+                    val called = instruction.getReference<MethodReference>() ?: continue
+                    if (called.definingClass.contains('/')) continue
+                    var owner: ClassDef? = classDefBy(called.definingClass)
+                    var declaration: Method? = null
+                    while (owner != null && declaration == null) {
+                        declaration = owner.methods.singleOrNull { it.name == called.name &&
+                                it.returnType == called.returnType &&
+                                        it.parameterTypes.map { type -> type.toString() } == called.parameterTypes.map { type -> type.toString() } }
+                        owner = if (declaration == null && owner.superclass != "Ljava/lang/Object;")
+                            owner.superclass?.let { classDefBy(it) } else null
+                    }
+                    assertTrue(declaration != null, "Unresolved playback bridge call: $called")
+                    val isStatic = AccessFlags.STATIC.isSet(declaration!!.accessFlags)
+                    val opcode = instruction.opcode
+                    assertEquals(isStatic, opcode == Opcode.INVOKE_STATIC || opcode == Opcode.INVOKE_STATIC_RANGE,
+                        "Wrong invocation kind in $bridge: $opcode targets $called (flags=${declaration.accessFlags})")
+                    if (!isStatic && (called.name == "<init>" || AccessFlags.PRIVATE.isSet(declaration.accessFlags))) {
+                        assertTrue(opcode == Opcode.INVOKE_DIRECT || opcode == Opcode.INVOKE_DIRECT_RANGE,
+                            "Constructor/private method needs direct invocation: $called")
+                    }
+                    val arguments = called.parameterTypes.sumOf { if (it == "J" || it == "D") 2 else 1 } +
+                            if (isStatic) 0 else 1
+                    val count = when (instruction) {
+                        is FiveRegisterInstruction -> instruction.registerCount
+                        is RegisterRangeInstruction -> instruction.registerCount
+                        else -> error("Unexpected invoke encoding: $opcode")
+                    }
+                    assertEquals(arguments, count, "Wrong receiver/argument count: $called")
+                }
+            }
+            }
             val provider = ClassProvider { type ->
                 when (type) {
                     browse!!.type -> browse
