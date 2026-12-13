@@ -120,6 +120,66 @@ public class PlaylistEpisodeMenuTest {
                 watch(A, "PLreadonly", "two"))))), "VLPLreadonly"));
     }
 
+    static byte[] likeHeader(String id) {
+        return f(17, join(t(1, "like_toggle_button."), t(2, id)));
+    }
+
+    @Test public void reportedMissingEntryUsesThisRowsHeaderAndKeepsSourceAcrossEdit() throws Exception {
+        String id = "8EIeK68l0VU";
+        byte[] menu = join(likeHeader(id), addToQueue(id, 77258115));
+        byte[] original = join(f(3, text("Episode")), f(5, f(48687626, t(2, "MPEDepisode"))),
+                f(9, f(66439850, menu)));
+        var page = new NativePage(); page.browseId = "VLPLcollaborative";
+        Object nativeRow = row(original);
+        PlaylistMenuContext.attachPage(page);
+        try {
+            assertEquals(id, PlaylistShelfBinding.entry(original, page.browseId).video());
+            assertNotNull(PlaylistMenuContext.nativeShelfMenu(row(menu), page.root, nativeRow));
+            assertEquals(id, PlaylistShelfBinding.boundEntry(nativeRow).video());
+            assertTrue(ReplacementMappings.put(id, B, renderer(B)));
+            assertTrue(ReplacementMappings.put(B, C, renderer(C)));
+            byte[] edit = PlaylistMenuContext.nativeShelfMenu(row(join(likeHeader(B), addToQueue(B, 77258115))),
+                    page.root, nativeRow);
+            assertNotNull(edit);
+            var items = new ProtoMessage(edit).repeatedMessageField(1);
+            assertEquals(id, items.get(items.size() - 1).messageField(66441155).stringField(536870903));
+            assertEquals(id, PlaylistShelfBinding.boundEntry(nativeRow).video());
+        } finally { PlaylistMenuContext.detachPage(page); }
+    }
+
+    @Test public void enrichedMenuCanIdentifyOnlyItsNativePlaylistRowAndRetainsThatBinding() {
+        byte[] storedMenu = addToQueue(A, 77258115);
+        byte[] original = join(f(3, text("Episode")), f(5, f(48687626, t(2, "MPEDepisode"))),
+                f(9, f(66439850, storedMenu)));
+        var page = new NativePage(); page.browseId = "VLPLcollaborative";
+        Object nativeRow = row(original);
+        assertNull(PlaylistShelfBinding.entry(original, page.browseId));
+        PlaylistMenuContext.attachPage(page);
+        try {
+            assertNotNull(PlaylistMenuContext.nativeShelfMenu(row(join(storedMenu, likeHeader(A))), page.root, nativeRow));
+            assertEquals(A, PlaylistShelfBinding.boundEntry(nativeRow).video());
+            page.browseId = "VLPLother";
+            assertNull(PlaylistMenuContext.nativeShelfMenu(row(join(storedMenu, likeHeader(A))), page.root, nativeRow));
+        } finally { PlaylistMenuContext.detachPage(page); }
+        assertNull(PlaylistMenuContext.nativeShelfMenu(row(join(storedMenu, likeHeader(A))),
+                new View(Utils.getContext()), row(original)));
+        assertNull(PlaylistMenuContext.shelfMenu(original, join(addToQueue(B, 77258115), likeHeader(B)), "VLPLcollaborative"));
+    }
+
+    @Test public void headerFallbackRejectsContradictoryIdentityAndAlreadyTransformedRows() {
+        byte[] menu = join(likeHeader(A), addToQueue(A, 66441108));
+        byte[] own = join(f(3, text("Song")), f(9, f(66439850, menu)));
+        assertNull(PlaylistMenuContext.shelfMenu(join(own, f(5, watch(B, "PLtest", "two"))), menu, "VLPLtest"));
+        assertNull(PlaylistMenuContext.shelfMenu(join(own, f(5, watch(A, "PLother", "one"))), menu, "VLPLtest"));
+        assertNull(PlaylistMenuContext.shelfMenu(join(own, f(18, t(2, "PLnested"))), menu, "VLPLtest"));
+        assertNull(PlaylistMenuContext.shelfMenu(own, menu, "FEmusic_home"));
+        assertNull(PlaylistMenuContext.shelfMenu(new byte[0], menu, "VLPLtest"));
+        byte[] shown = PlaylistMenuContext.shelfMenu(own, menu, "VLPLtest");
+        assertNotNull(shown);
+        byte[] copied = PlaylistDisplay.path(own, ignored -> shown, 9, 66439850);
+        assertNull(PlaylistShelfBinding.entry(copied, "VLPLtest"));
+    }
+
     private static final class NativePage implements PlaylistMenuContext.Page {
         final View root = new View(Utils.getContext());
         String browseId;

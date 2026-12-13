@@ -15,6 +15,7 @@ public final class ReplacementPlayback {
         byte[] patch_manualOriginalCommand();
         byte[] patch_manualWatchCommand();
         Object patch_manualPlayback(byte[] watch);
+        Object patch_manualQueueOrigin();
     }
 
     private static final int WATCH = 48_687_757;
@@ -22,6 +23,28 @@ public final class ReplacementPlayback {
 
     // Patched off on native layouts whose early request boundary has not been verified.
     static boolean supported() { return true; }
+
+    /** WatchNext must build the source playlist, not a radio mix for standalone media B. */
+    public static Object queueOrigin(Object media) {
+        if (!(media instanceof Descriptor descriptor)) return media;
+        Object origin = descriptor.patch_manualQueueOrigin();
+        if (origin != media) return origin;
+        if (!ManualSongReplacementPatch.enabled()) return media;
+        try {
+            // Native copies may retain the original command without our transient field.
+            // Rebuild only a proven A -> B request, never infer A from a target ID.
+            byte[] command = descriptor.patch_manualOriginalCommand();
+            var entry = PlaylistTagsProto.menuEntry(command);
+            var selection = entry == null ? null : ReplacementMappings.selection(entry.video());
+            if (selection != null && selection.target().equals(
+                    new ProtoMessage(descriptor.patch_manualWatchCommand()).messageField(WATCH).stringField(1))) {
+                return descriptor.patch_manualPlayback(new ProtoMessage(command).messageField(WATCH).serializedBytes());
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "Replacement queue origin failure", ex);
+        }
+        return media;
+    }
 
     public static Object prepare(Object source) {
         if (!ManualSongReplacementPatch.enabled() || !(source instanceof Descriptor descriptor)) return source;

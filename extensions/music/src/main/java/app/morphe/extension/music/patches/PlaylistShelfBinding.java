@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 import app.morphe.extension.music.patches.PlaylistTagsProto.Entry;
+import app.morphe.extension.music.patches.components.SongMenuFilter;
 import app.morphe.extension.music.patches.ReplacementMappings.Selection;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.innertube.Menu.MenuText;
@@ -120,7 +121,13 @@ public final class PlaylistShelfBinding {
 
     @Nullable
     static Entry entry(byte[] row, String browseId) {
+        return entry(row, browseId, new ProtoMessage(row).messagePath(SHELF_ITEM_MENU, MENU).serializedBytes());
+    }
+
+    @Nullable
+    static Entry entry(byte[] row, String browseId, byte[] menu) {
         var proto = new ProtoMessage(row);
+        byte[] rowMenu = proto.messagePath(SHELF_ITEM_MENU, MENU).serializedBytes();
         Entry tap = PlaylistTagsProto.pageRowEntry(proto.messageField(SHELF_ITEM_TAP).serializedBytes(), browseId);
         if (tap == null && unavailable(proto)) {
             tap = PlaylistTagsProto.pageRowEntry(proto.messageField(ROW_SECONDARY_TAP).serializedBytes(), browseId);
@@ -137,8 +144,31 @@ public final class PlaylistShelfBinding {
                 }
             }
         }
-        return tap == null ? null : PlaylistTagsProto.withMenuOccurrence(tap,
-                proto.messagePath(SHELF_ITEM_MENU, MENU).serializedBytes());
+        if (tap == null && ReplacementPlayback.supported() && browseId != null && browseId.startsWith("VL")
+                && PlaylistTagsProto.isPlaylistId(browseId.substring(2))
+                && !proto.messageField(SHELF_ITEM_MENU).isEmpty()
+                && proto.messagePath(ROW_CONTENT_ID, 2).isEmpty()) {
+            // The native opener supplies this row and its own menu together. Some
+            // rows have no Watch/content ID, but the menu header still identifies A.
+            String header = SongMenuFilter.findLikeButtonVideoId(rowMenu);
+            if (header == null) header = SongMenuFilter.findLikeButtonVideoId(menu);
+            boolean marked = java.util.stream.Stream.of(rowMenu, menu)
+                    .flatMap(bytes -> new ProtoMessage(bytes).repeatedMessageField(1).stream())
+                    .anyMatch(item -> !item.messageField(66_441_155).stringField(536_870_903).isEmpty());
+            if (!marked && ReplacementMappings.isVideoId(header)) {
+                Entry candidate = new Entry(browseId.substring(2), "", header);
+                if (PlaylistTagsProto.menuAgreesWith(row, candidate, header)
+                        && PlaylistTagsProto.menuAgreesWith(menu, candidate, header)) tap = candidate;
+            }
+        }
+        return tap == null ? null : PlaylistTagsProto.withMenuOccurrence(tap, rowMenu);
+    }
+
+    static void bindMenuEntry(Object row, Entry entry) {
+        Item item = item(row);
+        if (item == null || item.patch_shelfState() != null) return;
+        byte[] bytes = PlaylistTagsPatch.serialize(item);
+        if (bytes != null) item.patch_shelfState(new State(item, entry, unavailable(new ProtoMessage(bytes))));
     }
 
     private static boolean unavailable(ProtoMessage row) {
@@ -209,7 +239,7 @@ public final class PlaylistShelfBinding {
     private static void traceUnavailableBatch(List<Object> rows, String playlist, String event) {
         if (playlist == null || !PlaylistTagsProto.isPlaylistId(playlist)) return;
         try {
-            int unavailable = 0, identified = 0, overflow = 0, disabled = 0;
+            int unavailable = 0, identified = 0, overflow = 0, mode = 0, actions = 0, disabled = 0;
             for (Object row : rows) {
                 Item item = item(row);
                 if (item == null) continue;
@@ -221,12 +251,20 @@ public final class PlaylistShelfBinding {
                 if (!(state != null ? state.unavailable : unavailable(proto))) continue;
                 unavailable++;
                 if (state != null) identified++;
-                if (proto.varintField(ROW_MENU_DISPLAY) == 2) overflow++;
+                boolean itemPresent = state != null && proto.messagePath(SHELF_ITEM_MENU, MENU).repeatedMessageField(1)
+                        .stream().anyMatch(action -> state.entry.video().equals(
+                                action.messageField(66_441_155).stringField(536_870_903)));
+                if (itemPresent) actions++;
+                if (proto.varintField(ROW_MENU_DISPLAY) == 2) {
+                    mode++;
+                    if (itemPresent) overflow++;
+                }
                 if (unavailable(proto)) disabled++;
             }
             if (unavailable == 0) return;
             String summary = "Manual replacement batch: event=" + event + " playlist=" + playlist + " unavailable=" + unavailable
-                    + " identified=" + identified + " overflowPrepared=" + overflow + " stillUnavailable=" + disabled;
+                    + " identified=" + identified + " overflowMode=" + mode + " replacementItem=" + actions
+                    + " overflowPrepared=" + overflow + " stillUnavailable=" + disabled;
             Logger.printDebug(() -> summary);
         } catch (Exception ex) {
             Logger.printDebug(() -> "Manual replacement batch: diagnostic-failure", ex);

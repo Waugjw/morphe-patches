@@ -74,7 +74,7 @@ class UnavailableReplacementHookTest {
             assertTrue(count > 0)
             if (patcher.context.packageMetadata.versionName >= "9.50") {
             val bridges = start!!.methods.filter { it.name.startsWith("patch_manual") }
-            assertEquals(3, bridges.size, "Playback bridges must be checked after patch finalizers")
+            assertEquals(4, bridges.size, "Playback bridges must be checked after patch finalizers")
             for (bridge in bridges) {
                 for (instruction in bridge.implementation!!.instructions) {
                     val called = instruction.getReference<MethodReference>() ?: continue
@@ -149,7 +149,14 @@ class UnavailableReplacementHookTest {
                 com.android.tools.smali.dexlib2.writer.pool.DexPool.writeTo(
                     "build/replacement-playback-probe.dex",
                     com.android.tools.smali.dexlib2.immutable.ImmutableDexFile(
-                        com.android.tools.smali.dexlib2.Opcodes.getDefault(), listOf(start!!)))
+                        com.android.tools.smali.dexlib2.Opcodes.getDefault(), listOf(start!!,
+                            Fingerprint(parameters = listOf(start!!.type, "L", "L"), returnType = "V", filters = listOf(
+                                methodCall(definingClass = "Lapp/morphe/extension/music/patches/ReplacementPlayback;", name = "queueOrigin")
+                            )).classDef,
+                            Fingerprint(parameters = listOf(), returnType = "L", filters = listOf(
+                                fieldAccess(opcode = Opcode.IGET_OBJECT, type = start!!.type),
+                                methodCall(definingClass = "Lapp/morphe/extension/music/patches/ReplacementPlayback;", name = "queueOrigin")
+                            )).classDef)))
             }
         }
     }

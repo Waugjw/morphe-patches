@@ -101,6 +101,34 @@ public class UnavailableReplacementTest {
         assertArrayEquals(original, bytes(prepare(shown, "PLcollaborative")));
     }
 
+    @Test public void unavailableHeaderWithoutWatchOrContentIdGetsARealReplaceItem() {
+        byte[] menu = PlaylistEpisodeMenuTest.likeHeader(A);
+        byte[] disabled = f(98765432, t(1, "unavailable toast"));
+        byte[] original = join(f(3, text("Unavailable")), f(5, disabled), f(9, f(66439850, menu)),
+                new byte[]{104, 2, (byte)160, 1, 2});
+        for (boolean wrapped : new boolean[]{false, true}) {
+            Object source = row(original);
+            Object shown = prepare(wrapped ? new ShelfWrapper(source) : source, "PLcollaborative");
+            Object nativeRow = shown instanceof ShelfWrapper w ? w.value() : shown;
+            var proto = new ProtoMessage(bytes(nativeRow));
+            assertEquals(A, PlaylistShelfBinding.boundEntry(shown).video());
+            assertEquals(2, proto.varintField(20)); assertEquals(2, proto.varintField(13));
+            assertArrayEquals(disabled, proto.messageField(5).serializedBytes());
+            var items = proto.messagePath(9, 66439850).repeatedMessageField(1);
+            assertEquals(1, items.size());
+            assertEquals(A, items.get(0).messageField(66441155).stringField(536870903));
+            assertSame(shown, prepare(shown, "PLcollaborative"));
+            Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+            Object restored = prepare(shown, "PLcollaborative");
+            assertArrayEquals(original, bytes(restored instanceof ShelfWrapper w ? w.value() : restored));
+            Settings.MANUAL_MUSIC_REPLACEMENT.save(true);
+        }
+        byte[] unknown = PlaylistDisplay.path(original, ignored -> new byte[0], 9, 66439850);
+        Object untouched = row(unknown);
+        assertSame(untouched, prepare(untouched, "PLcollaborative"));
+        assertNull(PlaylistShelfBinding.boundEntry(untouched));
+    }
+
     @Test public void settingsBackupRestoresAfterStorageAndCachesAreCleared() throws Exception {
         byte[] episode=PlaylistDisplay.path(renderer(C),menu -> f(1,f(77258115,f(3,
                 f(163162354,app.morphe.extension.music.shared.QueueAddEndpoints.videoAtEnd(C))))),19,66439850);
@@ -146,10 +174,46 @@ public class UnavailableReplacementTest {
     }
 
     record Descriptor(byte[] command,byte[] progress,byte[] target) implements ReplacementPlayback.Descriptor {
+        public Object patch_manualQueueOrigin(){return this;}
         public byte[] patch_manualOriginalCommand(){return command;}
         public byte[] patch_manualWatchCommand(){return progress;}
         public Object patch_manualPlayback(byte[] watch){return new Descriptor(command,f(48687757,watch),watch);}
     }
+    @Test public void nextUsesSourcePlaylistAndQueueCommandsRetainOccurrence() {
+        assertTrue(ReplacementMappings.put(A,B,renderer(B)));
+        assertTrue(ReplacementMappings.put(B,C,renderer(C)));
+        boolean crossfade = Settings.CROSSFADE_ENABLED.get();
+        try {
+            for (boolean enabled : new boolean[]{false,true}) {
+                Settings.CROSSFADE_ENABLED.save(enabled);
+                for (String occurrence : new String[]{"one", "two"}) {
+                    byte[] command = watch(A,"PLtest",occurrence);
+                    byte[] original = join(t(10,A),f(7,command));
+                    Object replaced = QueueOrigin.prepare(payload(original));
+                    byte[] queue = bytes(replaced);
+                    assertEquals(B,QueueOrigin.renderer(queue).stringField(10));
+                    assertArrayEquals(command,QueueOrigin.renderer(queue).messageField(7).serializedBytes());
+                    assertSame(replaced,QueueOrigin.prepare(replaced));
+                    // Upgrade a persisted payload from before origin commands were retained.
+                    byte[] old = f(500000044,join(f(1,original),t(2,B)));
+                    Object restoredQueue = QueueOrigin.prepare(payload(join(renderer(B),old)));
+                    assertArrayEquals(command,QueueOrigin.renderer(bytes(restoredQueue)).messageField(7).serializedBytes());
+                    assertSame(restoredQueue,QueueOrigin.prepare(restoredQueue));
+                    Descriptor source = new Descriptor(command,command,null);
+                    Descriptor media = (Descriptor)ReplacementPlayback.prepare(source);
+                    assertEquals(B,new ProtoMessage(media.progress()).messageField(48687757).stringField(1));
+                    Descriptor next = (Descriptor)ReplacementPlayback.queueOrigin(media);
+                    assertArrayEquals(command,next.progress());
+                    assertEquals(occurrence,new ProtoMessage(next.progress()).messageField(48687757).stringField(13));
+                    assertSame(source,ReplacementPlayback.queueOrigin(source));
+                    Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+                    assertArrayEquals(original,bytes(QueueOrigin.prepare(replaced)));
+                    Settings.MANUAL_MUSIC_REPLACEMENT.save(true);
+                }
+            }
+        } finally { Settings.CROSSFADE_ENABLED.save(crossfade); }
+    }
+
     @Test public void persistentVideoChoiceIsRespectedUntilAFreshPlaylistTap() throws Exception {
         assertTrue(ReplacementMappings.put(A,B,renderer(B)));
         byte[] original=join(t(10,A),f(7,watch(A,"PLtest","one")));

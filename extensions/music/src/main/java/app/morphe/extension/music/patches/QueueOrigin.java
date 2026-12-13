@@ -55,7 +55,7 @@ public final class QueueOrigin {
     /**
      * @param video If the user switched to the source video with the audio/video switch.
      */
-    record Source(byte[] original, Entry entry, String target, boolean video) {
+    record Source(byte[] original, Entry entry, String target, boolean video, boolean playlistCommand) {
     }
 
     /**
@@ -98,7 +98,10 @@ public final class QueueOrigin {
             boolean video = ORIGIN_VIDEO_VALUE.equals(marker.stringField(ORIGIN_VIDEO));
             String current = renderer(payload).stringField(RENDERER_VIDEO_ID);
             if (!current.equals(target) && !(video && current.equals(entry.video()))) return null;
-            return new Source(original, entry, target, video);
+            boolean playlistCommand = java.util.Arrays.equals(
+                    renderer(original).messageField(RENDERER_NAVIGATION).serializedBytes(),
+                    renderer(payload).messageField(RENDERER_NAVIGATION).serializedBytes());
+            return new Source(original, entry, target, video, playlistCommand);
         } catch (IllegalArgumentException ex) {
             Logger.printException(() -> "Invalid queue origin", ex);
             return null;
@@ -109,6 +112,18 @@ public final class QueueOrigin {
      * @return The payload with the source saved in it.
      */
     static byte[] mark(byte[] payload, byte[] original, String target, boolean video) {
+        Entry entry = entry(original);
+        if (ReplacementPlayback.supported() && entry != null && !entry.playlist().isEmpty()) {
+            // Keep the source command locally: early media preparation loads B,
+            // while Next builds A's playlist/occurrence. Never send B + A's endpoint.
+            byte[] navigation = renderer(original).messageField(RENDERER_NAVIGATION).serializedBytes();
+            byte[] row = append(without(renderer(payload).serializedBytes(), RENDERER_NAVIGATION),
+                    RENDERER_NAVIGATION, navigation);
+            payload = new ProtoMessage(payload).stringField(RENDERER_VIDEO_ID).isEmpty()
+                    ? append(without(payload, WRAPPER_RENDERER), WRAPPER_RENDERER,
+                            append(without(new ProtoMessage(payload).messageField(WRAPPER_RENDERER).serializedBytes(),
+                                    WRAPPED_RENDERER), WRAPPED_RENDERER, row)) : row;
+        }
         byte[] marker = append(new byte[0], ORIGIN_PAYLOAD, without(original, ORIGIN));
         marker = append(marker, ORIGIN_TARGET, utf8(target));
         if (video) marker = append(marker, ORIGIN_VIDEO, utf8(ORIGIN_VIDEO_VALUE));
@@ -173,7 +188,11 @@ public final class QueueOrigin {
                 // Restore the source of a replacement that was removed.
                 return saved == null ? payload : parser.patch_parseQueuePayload(original);
             }
-            if (saved != null && saved.target.equals(selection.target())) return payload;
+            if (saved != null && saved.target.equals(selection.target())) {
+                if (!ReplacementPlayback.supported() || saved.entry.playlist().isEmpty() || saved.playlistCommand) return payload;
+                return parser.patch_parseQueuePayload(mark(PlaylistTagsPatch.serialize(payload),
+                        original, saved.target, saved.video));
+            }
             if (saved != null && saved.video) {
                 return parser.patch_parseQueuePayload(
                         mark(PlaylistTagsPatch.serialize(payload), original, selection.target(), true));

@@ -169,8 +169,13 @@ public final class PlaylistMenuContext {
                 if (entry != null && !browseId.equals(detailBrowseId(entry.playlist()))) {
                     return traceMenu(menu, row, browseId, entry, "playlist-mismatch", null);
                 }
-                return traceMenu(menu, row, browseId, entry, "page", shelfMenu(
-                        PlaylistShelfBinding.originalBytes(row), PlaylistTagsPatch.serialize(menu), browseId));
+                byte[] original = PlaylistShelfBinding.originalBytes(row);
+                byte[] menuBytes = PlaylistTagsPatch.serialize(menu);
+                Entry resolved = entry != null ? entry : original == null || menuBytes == null ? null
+                        : PlaylistShelfBinding.entry(original, browseId, menuBytes);
+                byte[] result = resolved == null ? null : shelfMenu(original, menuBytes, resolved);
+                if (resolved != null && result != null) PlaylistShelfBinding.bindMenuEntry(row, resolved);
+                return traceMenu(menu, row, browseId, resolved, "page", result);
             }
             // The native shelf has already supplied the playlist context for this exact
             // row. Its menu sender need not belong to the registered fragment root.
@@ -191,10 +196,13 @@ public final class PlaylistMenuContext {
             byte[] displayed = result == null ? menuBytes : result;
             boolean itemPresent = displayed != null && new ProtoMessage(displayed).repeatedMessageField(1).stream()
                     .anyMatch(item -> !item.messageField(66_441_155).stringField(536_870_903).isEmpty());
-            Entry entry = browseId == null || original == null ? bound : PlaylistShelfBinding.entry(original, browseId);
+            Entry entry = bound != null ? bound : browseId == null || original == null || menuBytes == null ? null
+                    : PlaylistShelfBinding.entry(original, browseId, menuBytes);
             return "Manual replacement menu: row=" + row.getClass().getSimpleName() + " scope=" + scope
                     + " page=" + browseId + " entry=" + entry
                     + " contentId=" + (original == null ? "" : new ProtoMessage(original).messagePath(18, 1).utf8Text())
+                    + " rowHeaderId=" + (original == null ? null : SongMenuFilter.findLikeButtonVideoId(
+                            new ProtoMessage(original).messagePath(9, 66_439_850).serializedBytes()))
                     + " headerId=" + (menuBytes == null ? null : SongMenuFilter.findLikeButtonVideoId(menuBytes))
                     + " inserted=" + (result != null) + " itemPresent=" + itemPresent;
         });
@@ -243,7 +251,8 @@ public final class PlaylistMenuContext {
 
     @Nullable
     static byte[] shelfMenu(@Nullable byte[] original, @Nullable byte[] menu, String browseId) {
-        Entry entry = original == null ? null : PlaylistShelfBinding.entry(original, browseId);
+        Entry entry = original == null || original.length == 0 || menu == null ? null
+                : PlaylistShelfBinding.entry(original, browseId, menu);
         return entry == null ? null : shelfMenu(original, menu, entry);
     }
 

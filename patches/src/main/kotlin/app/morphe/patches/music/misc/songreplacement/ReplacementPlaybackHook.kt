@@ -18,6 +18,9 @@ import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.music.misc.playservice.is_9_50_or_greater
 import app.morphe.patches.shared.misc.fix.proto.protoDefaultInstance
 import com.android.tools.smali.dexlib2.Opcode
+import app.morphe.patcher.util.proxy.mutableTypes.MutableField.Companion.toMutable
+import com.android.tools.smali.dexlib2.immutable.ImmutableField
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.AccessFlags
 
 private const val DISPATCH = "Lapp/morphe/extension/music/patches/ReplacementPlayback;"
@@ -89,7 +92,17 @@ internal fun hookReplacementPlayback() {
             else if (it.type == "Z") "-boolean" else ""
         "iget$suffix v4, p0, $it\niput$suffix v4, v0, $it"
     }
+    val queueOrigin = ImmutableField(start.type, "patch_manualQueueSource", start.type,
+        AccessFlags.PRIVATE.value, null, null, null).toMutable()
+    start.instanceFields.add(queueOrigin)
     val access = "${DISPATCH.removeSuffix(";")}\$Descriptor;"
+    start.addPatchInterface(access, "patch_manualQueueOrigin", """
+        iget-object v0, p0, $queueOrigin
+        if-nez v0, :source
+        move-object v0, p0
+        :source
+        return-object v0
+    """)
     start.addPatchInterface(access, "patch_manualWatchCommand", """
         iget-object v0, p0, $startData
         if-eqz v0, :original
@@ -146,7 +159,40 @@ internal fun hookReplacementPlayback() {
         new-instance v0, ${start.type}
         invoke-direct { v0, v1, v3, v2, v4 }, $startCtor
         $copyState
+        iget-object v4, p0, $queueOrigin
+        if-nez v4, :origin
+        move-object v4, p0
+        :origin
+        iput-object v4, v0, $queueOrigin
         return-object v0
+    """)
+    // The ordinary and streaming GetWatch paths both derive Next identity from
+    // local media data, not the original command. Route only these consumers.
+    val nextDispatch = Fingerprint(returnType = "V", strings = listOf("wn_s"), filters = listOf(
+        methodCall(opcode = Opcode.INVOKE_STATIC_RANGE, parameters = listOf(
+            "L", "L", "Ljava/lang/String;", "Ljava/lang/String;", "Ljava/lang/String;", "I",
+            "Ljava/lang/String;", "[B", "Lj$/util/Optional;", "Lj$/util/Optional;", "Lj$/util/Optional;", "L"
+        ), returnType = "L")
+    ))
+    val nextFactory = nextDispatch.instructionMatches.single().methodReference
+    val next = Fingerprint(definingClass = nextDispatch.classDef.type, returnType = "V",
+        parameters = listOf(start.type, "L", "L"),
+        filters = listOf(methodCall(reference = nextDispatch.originalMethod))).method
+    next.addInstructions(0, """
+        invoke-static { p1 }, $DISPATCH->queueOrigin(Ljava/lang/Object;)Ljava/lang/Object;
+        move-result-object p1
+        check-cast p1, ${start.type}
+    """)
+    val streaming = Fingerprint(parameters = listOf(), returnType = "L", filters = listOf(
+        fieldAccess(opcode = Opcode.IGET_OBJECT, type = start.type),
+        methodCall(reference = nextFactory)
+    ))
+    val load = streaming.instructionMatches.first()
+    val register = (load.instruction as TwoRegisterInstruction).registerA
+    streaming.method.addInstructions(load.index + 1, """
+        invoke-static { v$register }, $DISPATCH->queueOrigin(Ljava/lang/Object;)Ljava/lang/Object;
+        move-result-object v$register
+        check-cast v$register, ${start.type}
     """)
     val request = PlaybackRequest.method
     check(request.parameterTypes[0].toString() == start.type)
