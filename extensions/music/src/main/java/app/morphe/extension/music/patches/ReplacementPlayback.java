@@ -16,6 +16,7 @@ public final class ReplacementPlayback {
         byte[] patch_manualWatchCommand();
         Object patch_manualPlayback(byte[] watch);
         Object patch_manualQueueOrigin();
+        void patch_manualSetQueueOrigin(Object source, byte[] command);
         Object patch_manualPlaylistOrigin(byte[] watch);
     }
 
@@ -106,9 +107,14 @@ public final class ReplacementPlayback {
                 }
                 if (!input.skipField(tag)) break;
             }
-            Descriptor mediaSource = scoped == null ? descriptor
-                    : (Descriptor) descriptor.patch_manualPlaylistOrigin(OccurrenceReplacement.playlistWatch(scoped));
-            Object prepared = mediaSource.patch_manualPlayback(watch);
+            Object prepared = descriptor.patch_manualPlayback(watch);
+            if (scoped != null) {
+                // Session consumers identify the media through its original command too.
+                // Keep B's real command there; only Next reads the separate playlist source.
+                ((Descriptor) prepared).patch_manualSetQueueOrigin(
+                        descriptor.patch_manualPlaylistOrigin(OccurrenceReplacement.playlistWatch(scoped)),
+                        OccurrenceReplacement.navigation(selection.renderer(), scoped));
+            }
             Logger.printDebug(() -> "Manual replacement playback: entry=" + entry + " target=" + selection.target()
                     + " result=prepared mediaCommand=" + (prepared instanceof Descriptor actual
                     ? new ProtoMessage(actual.patch_manualWatchCommand()).messageField(WATCH).stringField(1) : "absent")

@@ -16,6 +16,8 @@ import app.morphe.patcher.string
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.music.misc.playservice.is_9_50_or_greater
+import app.morphe.patches.shared.misc.fix.proto.GET_GENERATED_REGISTRY
+import app.morphe.patches.shared.misc.fix.proto.parseByteArrayWithRegistryMethodRef
 import app.morphe.patches.shared.misc.fix.proto.protoDefaultInstance
 import com.android.tools.smali.dexlib2.Opcode
 import app.morphe.patcher.util.proxy.mutableTypes.MutableField.Companion.toMutable
@@ -102,6 +104,18 @@ internal fun hookReplacementPlayback() {
         move-object v0, p0
         :source
         return-object v0
+    """)
+    start.addPatchInterface(access, "patch_manualSetQueueOrigin", """
+        sget-object v0, ${protoDefaultInstance(commandType)}
+        invoke-static {}, $GET_GENERATED_REGISTRY
+        move-result-object v1
+        invoke-static { v0, p2, v1 }, ${parseByteArrayWithRegistryMethodRef.get()!!}
+        move-result-object v0
+        check-cast v0, $commandType
+        iput-object v0, p0, $originalCommand
+        check-cast p1, ${start.type}
+        iput-object p1, p0, $queueOrigin
+        return-void
     """)
     start.addPatchInterface(access, "patch_manualWatchCommand", """
         iget-object v0, p0, $startData

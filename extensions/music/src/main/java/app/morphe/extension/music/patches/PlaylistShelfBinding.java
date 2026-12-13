@@ -68,6 +68,7 @@ public final class PlaylistShelfBinding {
     private static final int RENDERER_THUMBNAILS = 3;
     private static final int ROW_SECONDARY_TAP = 10;
     private static final int ROW_STYLE = 20;
+    private static final int ROW_THUMBNAIL_OVERLAYS = 17;
     // Native menu display type for an overflow button.
     private static final int ROW_MENU_DISPLAY = 13;
     private static final int ROW_CONTENT_ID = 18;
@@ -397,7 +398,9 @@ public final class PlaylistShelfBinding {
                 byte[] provenance = without(new ProtoMessage(result).messageField(12).serializedBytes(), 6);
                 result = append(without(result, 12), 12, provenance);
             }
-            result = append(without(result, ROW_STYLE, SHELF_ITEM_TAP), SHELF_ITEM_TAP, tap);
+            // Native binders render field 17 independently of the unavailable style.
+            // Its source overlays must not decorate or disable the validated target.
+            result = append(without(result, ROW_STYLE, ROW_THUMBNAIL_OVERLAYS, SHELF_ITEM_TAP), SHELF_ITEM_TAP, tap);
         }
         var track = selection.track();
         result = append(without(result, SHELF_ITEM_TITLE), SHELF_ITEM_TITLE, text(track.title()));

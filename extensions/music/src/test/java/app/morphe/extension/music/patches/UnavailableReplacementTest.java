@@ -110,7 +110,8 @@ public class UnavailableReplacementTest {
         byte[] toast = f(76_623_563, f(1, t(1,"Unavailable")));
         byte[] original = join(f(3,text("Original unavailable title")),f(5,toast),
                 f(12,join(t(1,occurrence),t(6,"original-like-entity"))),
-                f(1,f(164480666,t(9,"unavailable-overlay"))),new byte[]{(byte)160,1,2});
+                f(1,f(164480666,t(9,"unavailable-overlay"))),
+                f(17,f(178386532,f(1,f(178831815,t(1,"source-warning-overlay"))))),new byte[]{(byte)160,1,2});
         Object shown = prepare(row(original),"PLtest");
         assertTrue(ReplacementMappings.put(key,B,renderer(B)));
         shown = prepare(shown,"PLtest");
@@ -120,6 +121,7 @@ public class UnavailableReplacementTest {
         assertEquals(B,nativeRow.messagePath(18,1).utf8Text());
         assertEquals(0,nativeRow.varintField(20));
         assertTrue(nativeRow.messagePath(1,164480666,9).isEmpty());
+        assertTrue(nativeRow.repeatedMessageField(17).isEmpty());
         assertEquals(occurrence,nativeRow.messageField(12).stringField(1));
         assertTrue(nativeRow.messageField(12).messageField(6).isEmpty());
         byte[] command = nativeRow.messageField(5).serializedBytes();
@@ -173,14 +175,25 @@ public class UnavailableReplacementTest {
         assertTrue(ReplacementMappings.put(key,B,renderer(B)));
         var entry=new PlaylistTagsProto.Entry("PLtest","slot","");
         byte[] command=OccurrenceReplacement.navigation(renderer(B),entry);
+        boolean crossfade=Settings.CROSSFADE_ENABLED.get();
+        try { for (boolean enabled : new boolean[]{false,true}) {
+            Settings.CROSSFADE_ENABLED.save(enabled);
         Descriptor media=(Descriptor)ReplacementPlayback.prepare(new Descriptor(command,command,null));
         assertEquals(B,new ProtoMessage(media.progress()).messageField(48687757).stringField(1));
         assertTrue(new ProtoMessage(media.progress()).messageField(48687757).stringField(2).isEmpty());
+        assertEquals(B,new ProtoMessage(media.command()).messageField(48687757).stringField(1));
+        assertArrayEquals(command,media.command());
+        assertSame(media,ReplacementPlayback.prepare(media));
+        byte[] staleCommand=OccurrenceReplacement.navigation(renderer(C),entry);
+        Descriptor stale=(Descriptor)ReplacementPlayback.prepare(new Descriptor(staleCommand,staleCommand,null));
+        assertArrayEquals(command,stale.command());
+        assertEquals(B,new ProtoMessage(stale.progress()).messageField(48687757).stringField(1));
         Descriptor next=(Descriptor)ReplacementPlayback.queueOrigin(media);
         var watch=new ProtoMessage(next.progress()).messageField(48687757);
         assertEquals("",watch.stringField(1));
         assertEquals("PLtest",watch.stringField(2));
         assertEquals("slot",watch.stringField(13));
+        }} finally { Settings.CROSSFADE_ENABLED.save(crossfade); }
     }
 
     @Test public void restoredUnavailableQueueItemIsRemovedLocallyWithoutInterruptingCurrent() throws Exception {
@@ -341,8 +354,18 @@ public class UnavailableReplacementTest {
         assertArrayEquals(original,bytes(QueueOrigin.prepare(first)));
     }
 
-    record Descriptor(byte[] command,byte[] progress,byte[] target) implements ReplacementPlayback.Descriptor {
-        public Object patch_manualQueueOrigin(){return this;}
+    static final class Descriptor implements ReplacementPlayback.Descriptor {
+        byte[] command;
+        final byte[] progress, target;
+        Object origin;
+        Descriptor(byte[] command,byte[] progress,byte[] target) {
+            this.command=command; this.progress=progress; this.target=target;
+        }
+        byte[] command(){return command;}
+        byte[] progress(){return progress;}
+        byte[] target(){return target;}
+        public Object patch_manualQueueOrigin(){return origin == null ? this : origin;}
+        public void patch_manualSetQueueOrigin(Object source,byte[] command){origin=source;this.command=command;}
         public Object patch_manualPlaylistOrigin(byte[] watch){return new Descriptor(f(48687757,watch),f(48687757,watch),watch);}
         public byte[] patch_manualOriginalCommand(){return command;}
         public byte[] patch_manualWatchCommand(){return progress;}

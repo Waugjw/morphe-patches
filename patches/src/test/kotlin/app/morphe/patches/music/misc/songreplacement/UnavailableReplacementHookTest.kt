@@ -74,7 +74,7 @@ class UnavailableReplacementHookTest {
             assertTrue(count > 0)
             if (patcher.context.packageMetadata.versionName >= "9.50") {
             val bridges = start!!.methods.filter { it.name.startsWith("patch_manual") }
-            assertEquals(5, bridges.size, "Playback bridges must be checked after patch finalizers")
+            assertEquals(6, bridges.size, "Playback bridges must be checked after patch finalizers")
             for (bridge in bridges) {
                 for (instruction in bridge.implementation!!.instructions) {
                     val called = instruction.getReference<MethodReference>() ?: continue
