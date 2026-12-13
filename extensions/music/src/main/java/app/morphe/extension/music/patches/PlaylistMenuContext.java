@@ -164,9 +164,15 @@ public final class PlaylistMenuContext {
         try {
             Page page = pageOf(sender);
             String browseId = page == null ? null : page.patch_playlistBrowseId();
-            if (browseId == null) return null;
-
-            return shelfMenu(PlaylistShelfBinding.originalBytes(row), PlaylistTagsPatch.serialize(menu), browseId);
+            Entry entry = PlaylistShelfBinding.boundEntry(row);
+            if (browseId != null) {
+                if (entry != null && !browseId.equals(detailBrowseId(entry.playlist()))) return null;
+                return shelfMenu(PlaylistShelfBinding.originalBytes(row), PlaylistTagsPatch.serialize(menu), browseId);
+            }
+            // The native shelf has already supplied the playlist context for this exact
+            // row. Its menu sender need not belong to the registered fragment root.
+            return entry == null ? null : shelfMenu(PlaylistShelfBinding.originalBytes(row),
+                    PlaylistTagsPatch.serialize(menu), entry);
         } catch (Exception ex) {
             Logger.printException(() -> "nativeShelfMenu failure", ex);
             return null;
@@ -176,7 +182,12 @@ public final class PlaylistMenuContext {
     @Nullable
     static byte[] shelfMenu(@Nullable byte[] original, @Nullable byte[] menu, String browseId) {
         Entry entry = original == null ? null : PlaylistShelfBinding.entry(original, browseId);
-        if (entry == null || menu == null || !isMenuOf(menu, entry)) return null;
+        return entry == null ? null : shelfMenu(original, menu, entry);
+    }
+
+    @Nullable
+    private static byte[] shelfMenu(byte[] original, @Nullable byte[] menu, Entry entry) {
+        if (menu == null || !isMenuOf(menu, entry)) return null;
         byte[] result = PlaylistDisplay.trackMenu(menu, entry, PlaylistShelfBinding.title(original));
         return result == menu ? null : result;
     }

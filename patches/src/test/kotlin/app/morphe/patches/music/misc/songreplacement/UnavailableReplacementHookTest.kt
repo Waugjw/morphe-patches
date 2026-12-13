@@ -136,13 +136,20 @@ class UnavailableReplacementHookTest {
                 assertEquals("prepare", code.first().getReference<MethodReference>()!!.name)
                 assertTrue(code.first().getReference<MethodReference>()!!.definingClass.endsWith("/ReplacementPlayback;"))
                 val media = start!!.methods.single { it.name == "patch_manualPlayback" }.implementation!!.instructions.toList()
-                val context = media.mapNotNull { it.getReference<MethodReference>() }.single {
-                    it.name == "<init>" && it.definingClass != start!!.type
-                }
-                assertEquals(List(5) { "Lj$/util/Optional;" }, context.parameterTypes.map { it.toString() })
+                assertTrue(media.any { it.opcode == Opcode.IPUT_WIDE }, "Preserve native millisecond position")
+                val calls = media.mapNotNull { it.getReference<MethodReference>() }
+                assertTrue(calls.any { it.definingClass == start!!.type && it.returnType != "V"
+                        && it.parameterTypes.isEmpty() }, "Copy native request policy before replacing media data")
+                assertTrue(calls.any { it.definingClass != start!!.type && it.returnType == start!!.type
+                        && it.parameterTypes.isEmpty() }, "Build through the native descriptor builder")
                 assertTrue(start!!.methods.single { it.name == "patch_manualWatchCommand" }.implementation!!.instructions.any {
                     it.opcode == Opcode.IF_NEZ
                 })
+                // Execute the finalized native descriptor on ART before packaging an MPP.
+                com.android.tools.smali.dexlib2.writer.pool.DexPool.writeTo(
+                    "build/replacement-playback-probe.dex",
+                    com.android.tools.smali.dexlib2.immutable.ImmutableDexFile(
+                        com.android.tools.smali.dexlib2.Opcodes.getDefault(), listOf(start!!)))
             }
         }
     }

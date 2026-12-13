@@ -174,6 +174,27 @@ public class PlaylistEpisodeMenuTest {
         }
     }
 
+    @Test public void nativePlaylistRowKeepsItsScopeWhenSenderIsOutsideFragmentRoot() {
+        byte[] menu = addToQueue(A, 77258115), original = episode(A, menu);
+        View sender = new View(Utils.getContext());
+        Object unbound = row(original);
+        assertNull(PlaylistMenuContext.nativeShelfMenu(row(menu), sender, unbound));
+        Object bound = prepare(unbound, "PLcollaborative");
+        assertNotNull(PlaylistMenuContext.nativeShelfMenu(row(menu), sender, bound));
+        assertNull(PlaylistMenuContext.nativeShelfMenu(row(addToQueue(B, 77258115)), sender, bound));
+        // Equal payloads are insufficient: the exact item must have native shelf provenance.
+        assertNull(PlaylistMenuContext.nativeShelfMenu(row(menu), sender, row(original)));
+        var page = new NativePage();
+        page.browseId = "VLPLother";
+        PlaylistMenuContext.attachPage(page);
+        try {
+            // A content ID cannot override the native shelf's known playlist.
+            assertNull(PlaylistMenuContext.nativeShelfMenu(row(menu), page.root, bound));
+        } finally {
+            PlaylistMenuContext.detachPage(page);
+        }
+    }
+
     @Test public void nativeOpenRejectsContradictoryHeaderAndDifferentPlaylist() {
         var page = new NativePage();
         page.browseId = "VLPLcollaborative";

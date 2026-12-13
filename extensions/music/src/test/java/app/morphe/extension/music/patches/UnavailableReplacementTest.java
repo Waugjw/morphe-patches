@@ -54,10 +54,10 @@ public class UnavailableReplacementTest {
     }
     @Test public void unavailableRemainsDisabledButHasOneReplaceAction() {
         byte[] original=unavailable(A,"PLtest","one");Object source=row(original),shown=prepare(source,"PLtest");
-        var p=new ProtoMessage(bytes(shown));assertEquals(2,p.varintField(20));assertTrue(p.messageField(5).isEmpty());
+        var p=new ProtoMessage(bytes(shown));assertEquals(2,p.varintField(20));assertEquals(2,p.varintField(13));assertTrue(p.messageField(5).isEmpty());
         var items=p.messagePath(9,66439850).repeatedMessageField(1);assertEquals(1,items.size());
         assertEquals(A,items.get(0).messageField(66441155).stringField(536870903));
-        assertArrayEquals(original,PlaylistDisplay.without(bytes(shown),9));
+        assertArrayEquals(original,PlaylistDisplay.without(bytes(shown),9,13));
         assertSame(shown,prepare(shown,"PLtest"));
         Settings.MANUAL_MUSIC_REPLACEMENT.save(false);assertArrayEquals(original,bytes(prepare(shown,"PLtest")));
         assertSame(source,prepare(source,"PLtest"));
@@ -78,8 +78,29 @@ public class UnavailableReplacementTest {
         assertEquals(A,items.get(1).messageField(66441155).stringField(536870903));
         ReplacementMappings.remove(A);var restored=new ProtoMessage(bytes(prepare(shown,"PLtest")));
         assertEquals(2,restored.varintField(20));assertTrue(restored.messageField(5).isEmpty());
-        assertArrayEquals(original,PlaylistDisplay.without(restored.serializedBytes(),9));
+        assertArrayEquals(original,PlaylistDisplay.without(restored.serializedBytes(),9,13));
     }
+    @Test public void unavailableToastCommandDoesNotHideSecondaryIdentityOrRemainAfterReplacement() {
+        byte[] disabled = f(98765432, t(1, "unavailable toast command"));
+        byte[] original = join(unavailable(A, "PLcollaborative", "one"), f(5, disabled), new byte[]{104, 0});
+        Object source = prepare(row(original), "PLcollaborative");
+        var unavailable = new ProtoMessage(bytes(source));
+        assertEquals(2, unavailable.varintField(13));
+        assertEquals(2, unavailable.varintField(20));
+        assertArrayEquals(disabled, unavailable.messageField(5).serializedBytes());
+        assertTrue(ReplacementMappings.put(A, B, renderer(B)));
+        Object shown = prepare(source, "PLcollaborative");
+        var playable = new ProtoMessage(bytes(shown));
+        assertEquals(0, playable.varintField(20));
+        assertArrayEquals(watch(A, "PLcollaborative", "one"), playable.messageField(5).serializedBytes());
+        ReplacementMappings.remove(A);
+        var restored = new ProtoMessage(bytes(prepare(shown, "PLcollaborative")));
+        assertEquals(2, restored.varintField(20));
+        assertArrayEquals(disabled, restored.messageField(5).serializedBytes());
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+        assertArrayEquals(original, bytes(prepare(shown, "PLcollaborative")));
+    }
+
     @Test public void settingsBackupRestoresAfterStorageAndCachesAreCleared() throws Exception {
         byte[] episode=PlaylistDisplay.path(renderer(C),menu -> f(1,f(77258115,f(3,
                 f(163162354,app.morphe.extension.music.shared.QueueAddEndpoints.videoAtEnd(C))))),19,66439850);
@@ -127,7 +148,7 @@ public class UnavailableReplacementTest {
     record Descriptor(byte[] command,byte[] progress,byte[] target) implements ReplacementPlayback.Descriptor {
         public byte[] patch_manualOriginalCommand(){return command;}
         public byte[] patch_manualWatchCommand(){return progress;}
-        public Object patch_manualPlayback(byte[] watch){return new Descriptor(f(48687757,watch),new byte[0],watch);}
+        public Object patch_manualPlayback(byte[] watch){return new Descriptor(command,f(48687757,watch),watch);}
     }
     @Test public void persistentVideoChoiceIsRespectedUntilAFreshPlaylistTap() throws Exception {
         assertTrue(ReplacementMappings.put(A,B,renderer(B)));
@@ -151,6 +172,29 @@ public class UnavailableReplacementTest {
             ManualSongReplacementPatch.begin("PLtest","one",A);
             assertNotSame(source,ReplacementPlayback.prepare(source));
         } finally {ref.set(null,old);}
+    }
+
+    @Test public void defaultTapRetainsNativePlaylistCommandAndEarlyMediaIsIdempotent() {
+        var previous = Settings.PLAYLIST_TRACK_TAP_ACTION.get();
+        Settings.PLAYLIST_TRACK_TAP_ACTION.save(PlaylistTrackTapPatch.TapAction.DEFAULT);
+        try {
+            assertTrue(ReplacementMappings.put(A, B, renderer(B)));
+            byte[] watch = new ProtoMessage(watch(A, "PLtest", "one")).messageField(48687757).serializedBytes();
+            PlaylistTrackTapPatch.Command command = (PlaylistTrackTapPatch.Command) Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class<?>[]{PlaylistTrackTapPatch.Command.class}, (p, m, a) -> switch(m.getName()) {
+                        case "patch_getWatchEndpoint" -> watch;
+                        case "patch_serializeWatchEndpoint" -> watch;
+                        default -> throw new AssertionError("DEFAULT must not create a standalone or queue-add command: " + m);
+                    });
+            assertSame(command, PlaylistTrackTapPatch.overrideCommand(command));
+            Descriptor source = new Descriptor(f(48687757, watch), f(48687757, watch), null);
+            Descriptor prepared = (Descriptor) ReplacementPlayback.prepare(source);
+            assertArrayEquals(source.command(), prepared.command());
+            assertEquals(B, new ProtoMessage(prepared.progress()).messageField(48687757).stringField(1));
+            assertSame(prepared, ReplacementPlayback.prepare(prepared));
+        } finally {
+            Settings.PLAYLIST_TRACK_TAP_ACTION.save(previous);
+        }
     }
 
     @Test public void mediaUsesBDirectlyWithoutSourcePlaylistOrChaining() throws Exception {
@@ -181,12 +225,13 @@ public class UnavailableReplacementTest {
             Object nativeRow = shown instanceof ShelfWrapper item ? item.value() : shown;
             var proto = new ProtoMessage(bytes(nativeRow));
             assertEquals(2, proto.varintField(20));
+            assertEquals(2, proto.varintField(13));
             assertTrue(proto.messageField(5).isEmpty());
             assertEquals(1, proto.messagePath(9, 66439850).repeatedMessageField(1).size());
             assertArrayEquals(header, PlaylistDisplay.without(proto.messagePath(9, 66439850).serializedBytes(), 1));
             assertArrayEquals(new ProtoMessage(wrapper).messageField(900001).serializedBytes(),
                     proto.messagePath(9, 900001).serializedBytes());
-            assertArrayEquals(PlaylistDisplay.without(original, 9), PlaylistDisplay.without(bytes(nativeRow), 9));
+            assertArrayEquals(PlaylistDisplay.without(original, 9, 13), PlaylistDisplay.without(bytes(nativeRow), 9, 13));
             assertSame(shown, prepare(shown, "PLcollaborative"));
         }
     }
@@ -213,6 +258,7 @@ public class UnavailableReplacementTest {
             Object nativeRow = rows.get(i) instanceof ShelfWrapper wrapped ? wrapped.value() : rows.get(i);
             var proto = new ProtoMessage(bytes(nativeRow));
             assertEquals(2, proto.varintField(20));
+            assertEquals(2, proto.varintField(13));
             assertTrue(proto.messageField(5).isEmpty());
             assertArrayEquals(i == 0 ? first : second, PlaylistShelfBinding.originalBytes(nativeRow));
             assertEquals(1, proto.messagePath(9, 66439850).repeatedMessageField(1).size());

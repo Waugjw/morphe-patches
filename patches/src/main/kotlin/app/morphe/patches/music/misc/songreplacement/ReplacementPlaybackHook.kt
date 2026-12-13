@@ -8,9 +8,10 @@
 package app.morphe.patches.music.misc.songreplacement
 
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.InstructionLocation.MatchAfterWithin
+import app.morphe.patcher.methodCall
 import app.morphe.patcher.StringComparisonType
 import app.morphe.patcher.fieldAccess
-import app.morphe.patcher.methodCall
 import app.morphe.patcher.string
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.util.addPatchInterface
@@ -41,35 +42,52 @@ internal fun hookReplacementPlayback() {
     val dataType = startCtor.parameterTypes[0].toString()
     val commandType = startCtor.parameterTypes[2].toString()
     val contextType = startCtor.parameterTypes[3].toString()
-    val startData = start.fields.single { it.type == dataType }
-    val originalCommand = start.fields.single { it.type == commandType }
+    val requestContext = start.fields.single { it.type == contextType }
     val mode = Fingerprint(definingClass = start.type, name = "<init>",
         parameters = startCtor.parameterTypes.map { it.toString() },
         filters = listOf(fieldAccess(opcode = Opcode.IPUT, type = "I")))
         .instructionMatches.single().fieldReference
-    // Reuse the native command registry, which owns the converter instances and dispatches
-    // to their virtual methods. The Watch converter itself is not a static function.
-    val commandData = Fingerprint(
-        isStatic = true,
-        parameters = listOf(commandType),
-        returnType = dataType,
+    val startData = start.fields.single { it.type == dataType }
+    val originalCommand = start.fields.single { it.type == commandType }
+    // The native copy builder keeps request policy and WatchNext context, and embeds
+    // the media command into local data. The descriptor's original command remains
+    // the playlist command: it is also consumed by native queue/session listeners.
+    val copy = Fingerprint(definingClass = start.type, parameters = listOf(), returnType = "L",
+        custom = { method, _ -> method.returnType != "Ljava/lang/String;" },
         filters = listOf(
-            methodCall(opcode = Opcode.INVOKE_INTERFACE, parameters = listOf(commandType), returnType = dataType),
-            fieldAccess(opcode = Opcode.SGET_OBJECT, definingClass = dataType, type = dataType)
-        )
-    ).originalMethod
+            fieldAccess(opcode = Opcode.IGET_OBJECT, type = dataType),
+            fieldAccess(opcode = Opcode.IGET_OBJECT, type = commandType)
+        )).originalMethod
+    val builder = app.morphe.patcher.patch.classDefBy(copy.returnType)
+    val builderData = builder.fields.single { it.type == dataType }
+    val builderCommand = builder.fields.single { it.type == commandType }
+    val build = builder.methods.single { it.parameterTypes.isEmpty() && it.returnType == start.type }
+    val duration = Fingerprint(definingClass = start.type, parameters = listOf(),
+        returnType = "Lj$/time/Duration;", filters = listOf(
+            methodCall(definingClass = start.type, parameters = listOf(), returnType = "Z"),
+            methodCall(definingClass = start.type, parameters = listOf(), returnType = "J"),
+            methodCall(definingClass = "Lj$/time/Duration;", name = "ofMillis")
+        ))
+    val hasPosition = duration.instructionMatches[0].methodReference
+    val getPosition = duration.instructionMatches[1].methodReference
+    val positionData = Fingerprint(definingClass = start.type, name = getPosition.name,
+        parameters = listOf(), returnType = "J",
+        filters = listOf(fieldAccess(opcode = Opcode.IGET_WIDE, definingClass = dataType, type = "J")))
+        .instructionMatches.single().fieldReference
+    val builderPosition = Fingerprint(definingClass = builder.type, name = build.name,
+        parameters = listOf(), returnType = start.type, filters = listOf(
+            fieldAccess(opcode = Opcode.IGET_WIDE, definingClass = builder.type, type = "J"),
+            fieldAccess(opcode = Opcode.IPUT_WIDE, reference = positionData, location = MatchAfterWithin(16))
+        )).instructionMatches.first().fieldReference
     val watchCommand = Fingerprint(definingClass = start.type, isStatic = true,
         parameters = listOf(dataType), returnType = commandType).originalMethod
-    val contextCtor = app.morphe.patcher.patch.classDefBy(contextType).methods.single {
-        it.name == "<init>" && it.parameterTypes == List(5) { "Lj$/util/Optional;" }
-    }
     // These mutable request fields include the native playback correlation token.
     val requestState = start.fields.filter { it != startData && it != originalCommand &&
         !AccessFlags.STATIC.isSet(it.accessFlags) && !AccessFlags.FINAL.isSet(it.accessFlags) }
     val copyState = requestState.joinToString("\n") {
         val suffix = if (it.type.startsWith("L") || it.type.startsWith("[")) "-object"
             else if (it.type == "Z") "-boolean" else ""
-        "iget$suffix v3, p0, $it\niput$suffix v3, v0, $it"
+        "iget$suffix v4, p0, $it\niput$suffix v4, v0, $it"
     }
     val access = "${DISPATCH.removeSuffix(";")}\$Descriptor;"
     start.addPatchInterface(access, "patch_manualWatchCommand", """
@@ -105,18 +123,26 @@ internal fun hookReplacementPlayback() {
         invoke-virtual { v2, p1 }, $commandType->patch_createReplacementTrackCommand([B)Ljava/lang/Object;
         move-result-object v2
         check-cast v2, $commandType
-        invoke-static { v2 }, $commandData
+        invoke-virtual { p0 }, $copy
         move-result-object v1
-        new-instance v3, $contextType
-        invoke-static {}, Lj$/util/Optional;->empty()Lj$/util/Optional;
-        move-result-object v4
-        move-object v5, v4
-        move-object v6, v4
-        move-object v7, v4
-        move-object v8, v4
-        invoke-direct/range { v3 .. v8 }, $contextCtor
-        move-object v4, v3
+        const/4 v3, 0
+        iput-object v3, v1, $builderData
+        iput-object v2, v1, $builderCommand
+        # The Watch converter truncates fractional seconds. Preserve the native milliseconds.
+        invoke-virtual { p0 }, $hasPosition
+        move-result v3
+        if-eqz v3, :no_position
+        invoke-virtual { p0 }, $getPosition
+        move-result-wide v3
+        iput-wide v3, v1, $builderPosition
+        :no_position
+        invoke-virtual { v1 }, $build
+        move-result-object v0
+        # The builder reads the target Watch's default mode. Keep the source request policy.
+        iget-object v1, v0, $startData
         iget v3, p0, $mode
+        iget-object v2, p0, $originalCommand
+        iget-object v4, p0, $requestContext
         new-instance v0, ${start.type}
         invoke-direct { v0, v1, v3, v2, v4 }, $startCtor
         $copyState

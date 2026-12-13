@@ -33,6 +33,9 @@ public final class ReplacementPlayback {
             if (entry == null || ManualSongReplacement.isRequestedTarget(entry.video())) return source;
             var selection = ReplacementMappings.selection(entry.video());
             if (selection == null) return source;
+            // Native local data can already play B while its original command still
+            // names playlist occurrence A. Do not dispatch a second transaction.
+            if (selection.target().equals(new ProtoMessage(progress).messageField(WATCH).stringField(1))) return source;
             var queue = EnableAudioVideoSwitchPatch.capturedQueue();
             if (queue != null && queue.patch_atvLocal() && !ManualSongReplacementPatch.freshTap(entry)) {
                 Object[] rows = queue.patch_atvItems();

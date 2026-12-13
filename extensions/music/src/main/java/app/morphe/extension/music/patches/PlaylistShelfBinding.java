@@ -67,6 +67,8 @@ public final class PlaylistShelfBinding {
     private static final int RENDERER_THUMBNAILS = 3;
     private static final int ROW_SECONDARY_TAP = 10;
     private static final int ROW_STYLE = 20;
+    // Native menu display type for an overflow button.
+    private static final int ROW_MENU_DISPLAY = 13;
     private static final int ROW_CONTENT_ID = 18;
     private static final int CONTENT_VIDEO_ID = 1;
     private static final int STYLE_UNAVAILABLE = 2;
@@ -109,11 +111,18 @@ public final class PlaylistShelfBinding {
         return PlaylistTagsPatch.serialize(item.patch_shelfState() instanceof State state ? state.original : item);
     }
 
+    /** Context assigned by the native playlist shelf, never inferred from the player or a previous menu. */
+    @Nullable
+    static Entry boundEntry(Object row) {
+        Item item = item(row);
+        return item != null && item.patch_shelfState() instanceof State state ? state.entry : null;
+    }
+
     @Nullable
     static Entry entry(byte[] row, String browseId) {
         var proto = new ProtoMessage(row);
         Entry tap = PlaylistTagsProto.pageRowEntry(proto.messageField(SHELF_ITEM_TAP).serializedBytes(), browseId);
-        if (tap == null && unavailable(proto) && proto.messageField(SHELF_ITEM_TAP).isEmpty()) {
+        if (tap == null && unavailable(proto)) {
             tap = PlaylistTagsProto.pageRowEntry(proto.messageField(ROW_SECONDARY_TAP).serializedBytes(), browseId);
         }
         // Episode rows can open a browse page instead of a watch endpoint. The native
@@ -250,8 +259,24 @@ public final class PlaylistShelfBinding {
         byte[] wrapper = new ProtoMessage(row).messageField(SHELF_ITEM_MENU).serializedBytes();
         byte[] menu = new ProtoMessage(wrapper).messageField(MENU).serializedBytes();
         menu = PlaylistDisplay.unavailableMenu(menu, source, title(row));
-        return append(without(row, SHELF_ITEM_MENU), SHELF_ITEM_MENU,
+        byte[] result = append(without(row, SHELF_ITEM_MENU, ROW_MENU_DISPLAY), SHELF_ITEM_MENU,
                 append(without(wrapper, MENU), MENU, menu));
+        // Both native adapters otherwise pass null to the overflow binder, even
+        // when the row contains a nonempty menu. Keep the unavailable style/tap.
+        return appendMenuDisplay(result);
+    }
+
+    private static byte[] appendMenuDisplay(byte[] row) {
+        try {
+            var bytes = new java.io.ByteArrayOutputStream();
+            bytes.write(row);
+            var output = com.google.protobuf.CodedOutputStream.newInstance(bytes);
+            output.writeUInt32(ROW_MENU_DISPLAY, 2);
+            output.flush();
+            return bytes.toByteArray();
+        } catch (java.io.IOException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     private static byte[] render(byte[] row, Entry source, Selection selection) {
@@ -262,7 +287,10 @@ public final class PlaylistShelfBinding {
         if (unavailable(original)) {
             result = withMenu(result, source);
             byte[] tap = original.messageField(SHELF_ITEM_TAP).serializedBytes();
-            if (tap.length == 0) tap = original.messageField(ROW_SECONDARY_TAP).serializedBytes();
+            Entry primary = PlaylistTagsProto.pageRowEntry(tap, "VL" + source.playlist());
+            if (primary == null || !primary.sameTrack(source)) {
+                tap = original.messageField(ROW_SECONDARY_TAP).serializedBytes();
+            }
             result = append(without(result, ROW_STYLE, SHELF_ITEM_TAP), SHELF_ITEM_TAP, tap);
         }
         var track = selection.track();
