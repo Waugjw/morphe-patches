@@ -209,3 +209,16 @@ internal object AudioTrackReleaseFingerprint : Fingerprint(
     // The extension releases the AudioTrack itself.
     custom = { _, classDef -> !classDef.type.startsWith("Lapp/morphe/") },
 )
+
+/** Seeks can flush and reuse the same input ByteBuffer. Clear pending PCM exactly here. */
+internal object AudioTrackFlushFingerprint : Fingerprint(
+    filters = listOf(methodCall(smali = "$AUDIO_TRACK->flush()V")),
+    custom = { _, classDef -> !classDef.type.startsWith("Lapp/morphe/") },
+)
+
+/** Native provider shared by the offload format selection paths, before codec/AudioTrack creation. */
+internal object AudioOffloadSupportFingerprint : Fingerprint(
+    parameters = listOf("L", "L"),
+    returnType = "L",
+    strings = listOf("offloadVariableRateSupported"),
+)

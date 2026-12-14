@@ -8,11 +8,17 @@
 package app.morphe.patches.music.video.audio.loudness
 
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.util.getReference
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
+import app.morphe.patches.music.misc.playservice.is_9_50_or_greater
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.registersUsed
+import app.morphe.patches.music.interaction.casting.castingPatch
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
 import app.morphe.patches.music.misc.playermenu.addPlayerMenuItem
 import app.morphe.patches.music.misc.playermenu.playerMenuItemPatch
@@ -44,6 +50,7 @@ val smartLoudnessPatch = patch(
 ) {
     dependsOn(
         sharedExtensionPatch,
+        castingPatch,
         settingsPatch,
         versionCheckPatch,
         playerMenuItemPatch
@@ -57,6 +64,29 @@ val smartLoudnessPatch = patch(
         )
 
         addPlayerMenuItem(MENU_EXTENSION_CLASS, "SmartLoudness")
+
+        // Keep the existing native software-decoding path while live loudness controls are enabled.
+        // Do not alter AudioTrack.Builder after an encoded format has already been selected.
+        val offload = AudioOffloadSupportFingerprint.matchOrNull()
+        check(offload != null || !is_9_50_or_greater) { "Missing native offload support boundary" }
+        offload?.let { match ->
+            val original = match.originalMethod
+            val fallback = original.implementation!!.instructions.filter { it.opcode == Opcode.SGET_OBJECT }
+                .mapNotNull { it.getReference<FieldReference>() }
+                .filter { it.type == original.returnType && it.definingClass == original.returnType }
+                .distinct()
+            check(fallback.size == 1) { "Ambiguous unsupported offload value" }
+            check(match.method.implementation!!.registerCount > original.parameterTypes.size + 1)
+            match.method.addInstructions(0, """
+                invoke-static {}, $EXTENSION_CLASS->requiresPcm()Z
+                move-result v0
+                if-eqz v0, :native_support
+                sget-object v0, ${fallback.single()}
+                return-object v0
+                :native_support
+                nop
+            """)
+        }
 
         // region Find the audio sinks of a player.
 
@@ -187,6 +217,7 @@ val smartLoudnessPatch = patch(
         mapOf(
             AudioSinkPlayFingerprint to "startAudioTrack",
             AudioSinkStopFingerprint to "stopAudioTrack",
+            AudioTrackFlushFingerprint to "flushAudioTrack",
             AudioTrackReleaseFingerprint to "releaseAudioTrack",
         ).forEach { (fingerprint, methodName) ->
             fingerprint.matchAll().forEach { match ->
@@ -195,7 +226,7 @@ val smartLoudnessPatch = patch(
 
                 match.method.replaceInstruction(
                     call.index,
-                    "invoke-static { v$register }, " +
+                    "invoke-static/range { v$register .. v$register }, " +
                             "$EXTENSION_CLASS->$methodName($AUDIO_TRACK)V"
                 )
             }

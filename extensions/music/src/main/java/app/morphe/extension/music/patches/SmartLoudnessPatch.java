@@ -10,14 +10,12 @@ package app.morphe.extension.music.patches;
 import android.content.SharedPreferences;
 import android.media.AudioTrack;
 import android.media.audiofx.AudioEffect;
-import android.media.audiofx.DynamicsProcessing;
 import android.media.audiofx.LoudnessEnhancer;
 import android.os.Build;
 
 import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
 
-import java.util.IdentityHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
@@ -30,8 +28,8 @@ import app.morphe.extension.shared.settings.Setting;
 
 /**
  * Applies a loudness target and song volume boost on top of the app's normalization.
- * Song volume boost uses per-session post-gain when available. The standard path
- * applies net attenuation to the AudioTrack and net gain with {@link LoudnessEnhancer}.
+ * Song boost processes the decoded PCM with peak protection. Smart loudness keeps
+ * its AudioTrack attenuation and per-session {@link LoudnessEnhancer}.
  */
 @SuppressWarnings("unused")
 public final class SmartLoudnessPatch {
@@ -89,7 +87,7 @@ public final class SmartLoudnessPatch {
      * Keyed by audio sink.
      */
     private static final Map<Object, Output> outputs = new WeakHashMap<>();
-    private static final Map<AudioTrack, Output> tracks = new IdentityHashMap<>();
+    private static final Map<AudioTrack, Output> tracks = new ConcurrentHashMap<>();
 
     /**
      * Song volume boost that doubles the amplitude (+6 dB).
@@ -99,9 +97,6 @@ public final class SmartLoudnessPatch {
      * Song volume boost above which raising it needs to be confirmed.
      */
     static final int SONG_BOOST_CONFIRM_PERCENT = 20;
-    private static final float LIMITER_THRESHOLD_DB = -3.0f;
-    private static final int GAIN_STEP_MB = 25;
-    private static final int GAIN_STEP_INTERVAL_MS = 25;
 
     private static final SharedPreferences.OnSharedPreferenceChangeListener settingListener = (prefs, key) -> {
         if (key == null || Settings.SMART_LOUDNESS_TARGET.key.equals(key)
@@ -125,9 +120,12 @@ public final class SmartLoudnessPatch {
      */
     private static boolean canAdjust() {
         return Settings.SMART_LOUDNESS.get()
-                && !Settings.DISABLE_LOUDNESS_NORMALIZATION.get()
+                && (!Settings.DISABLE_LOUDNESS_NORMALIZATION.get() || songBoostPercent() > 0)
                 && !CastingPatch.isStreamingToSpeaker();
     }
+
+    /** Smart loudness needs decoded output, including when its boost slider is initially zero. */
+    public static boolean requiresPcm() { return Settings.SMART_LOUDNESS.get(); }
 
     public static int target() {
         return Math.max(MIN_TARGET, Math.min(MAX_TARGET, Settings.SMART_LOUDNESS_TARGET.get()));
@@ -138,14 +136,10 @@ public final class SmartLoudnessPatch {
     }
 
     /**
-     * @return The gain of a song volume boost that raises the amplitude by the percentage.
+     * @return A perceptual boost intensity, with an unchanged maximum of +6.02 dB.
      */
     static float songBoostDb(int percent) {
-        return (float) (20.0 * Math.log10(1.0 + percent / 100.0));
-    }
-
-    static int nextGainMb(int current, int target) {
-        return current + Math.max(-GAIN_STEP_MB, Math.min(GAIN_STEP_MB, target - current));
+        return (float) (20.0 * Math.log10(2.0) * Math.sqrt(Math.max(0, Math.min(100, percent)) / 100.0));
     }
 
     private static float dbToLinear(float gainDb) {
@@ -299,6 +293,32 @@ public final class SmartLoudnessPatch {
         }
     }
 
+    /** Reuses the existing decoded-audio write boundary, after native speed/pitch processing. */
+    public static int writeAudio(AudioTrack track, java.nio.ByteBuffer buffer, int bytes, int mode) {
+        if (!Settings.SMART_LOUDNESS.get()) return track.write(buffer, bytes, mode);
+        Output output = tracks.get(track);
+        if (output == null || output.offloaded || output.unsupportedPcm) return track.write(buffer, bytes, mode);
+        // Only the renderer thread owns this state. Never hold the settings/queue lock across write.
+        SongBoostPcm processor = output.pcm;
+        if (processor == null) {
+            if (output.pcmGain == 1) return track.write(buffer, bytes, mode);
+            try { output.pcm = processor = new SongBoostPcm(track); }
+            catch (IllegalArgumentException ex) {
+                output.unsupportedPcm = true;
+                Logger.printDebug(() -> "Song Volume Boost: unsupported PCM output");
+                return track.write(buffer, bytes, mode);
+            }
+        }
+        return processor.write(buffer, bytes, mode, output.pcmGain);
+    }
+
+    /** A seek/flush discards the pending transformed buffer as well as native audio. */
+    public static void flushAudioTrack(AudioTrack track) {
+        Output output = tracks.get(track);
+        if (output != null && output.pcm != null) output.pcm.reset();
+        track.flush();
+    }
+
     /**
      * Injection point.
      */
@@ -338,6 +358,8 @@ public final class SmartLoudnessPatch {
         if (output != null) {
             try {
                 output.stopped = true;
+                if (output.pcm != null) output.pcm.reset();
+                output.resetNativeBoost();
                 output.updateGain();
                 applyVolumes(null, null);
             } catch (Exception ex) {
@@ -364,6 +386,10 @@ public final class SmartLoudnessPatch {
             if (output == null) return;
 
             output.releaseEffect();
+            if (output.pcm != null) output.pcm.reset();
+            output.pcm = null;
+            output.pcmGain = 1;
+            output.resetNativeBoost();
             output.track = null;
             output.volumeScale = 1.0f;
 
@@ -466,18 +492,24 @@ public final class SmartLoudnessPatch {
         boolean mixing;
         @Nullable
         AudioEffect effect;
-        boolean postGainUnavailable;
         int effectGainMb;
         float effectMultiplier = 1.0f;
         int standardGainMb;
-        int songBoostGainMb;
-        boolean gainStepPending;
-        int gainRampGeneration;
+        volatile float pcmGain = 1;
+        volatile SongBoostPcm pcm;
+        boolean unsupportedPcm;
+        float nativeBoost = 1;
+        int nativeBoostMb, nativeBoostTargetMb, nativeRampGeneration;
+        boolean nativeRampPending;
+        Runnable nativeRamp;
 
         void setTrack(AudioTrack track) {
+            resetNativeBoost();
+            pcm = null;
+            unsupportedPcm = false;
+            pcmGain = 1;
             this.track = track;
             stopped = false;
-            postGainUnavailable = false;
             appliedVolume = Float.NaN;
             sessionId = track.getAudioSessionId();
             // Effects do not apply to offloaded playback.
@@ -485,7 +517,7 @@ public final class SmartLoudnessPatch {
         }
 
         float baseVolume(boolean enabled) {
-            return enabled ? nativeVolume * volumeScale : nativeVolume;
+            return enabled ? Math.min(1, nativeVolume * volumeScale * nativeBoost) : nativeVolume;
         }
 
         boolean isPlaying(@Nullable AudioTrack startingTrack) {
@@ -501,109 +533,69 @@ public final class SmartLoudnessPatch {
 
         void updateGain() {
             volumeScale = 1.0f;
+            pcmGain = 1;
             if (!canAdjust() || track == null || stopped || offloaded || sessionId <= 0) {
+                resetNativeBoost();
                 releaseEffect();
                 return;
             }
-
-            final float adjustmentDb = compensationDb(target(), loudness, nativeGain, mode);
-            final float boostDb = songBoostDb(songBoostPercent());
-            songBoostGainMb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                    && !postGainUnavailable && track.getChannelCount() <= 2 ? Math.round(boostDb * 100.0f) : 0;
-            // Keep target attenuation with post-gain. Otherwise, use the standard
-            // Smart Loudness path, including its combined boost on unsupported sessions.
-            final float volumeAdjustmentDb = songBoostGainMb > 0 ? adjustmentDb : adjustmentDb + boostDb;
-            volumeScale = dbToLinear(Math.min(0.0f, volumeAdjustmentDb));
-            standardGainMb = Math.round(Math.max(0.0f, volumeAdjustmentDb) * 100.0f);
-            if (standardGainMb == 0 && songBoostGainMb == 0 && !isPostGain()) {
-                releaseEffect();
-                return;
+            final float requestedBoost = dbToLinear(songBoostDb(songBoostPercent()));
+            final float adjustmentDb = Settings.DISABLE_LOUDNESS_NORMALIZATION.get() ? 0.0f
+                    : compensationDb(target(), loudness, nativeGain, mode);
+            volumeScale = dbToLinear(Math.min(0.0f, adjustmentDb));
+            if (!Settings.DISABLE_LOUDNESS_NORMALIZATION.get() && mode == NORMALIZATION_MODE_TRACK
+                    && nativeGain != null && Float.isFinite(nativeGain) && nativeGain < 0) {
+                // The source is already normalized downstream of PCM. Use its known headroom
+                // without limiting the unattenuated samples first. Keep one constant boost
+                // multiplier for the fade, rather than clipping each fade volume separately.
+                float available = 1 / (dbToLinear(nativeGain) * volumeScale);
+                float boost = Math.min(requestedBoost, available);
+                nativeBoostTargetMb = Math.max(0, (int) Math.floor(2000 * Math.log10(boost)));
+                if (nativeBoostMb != nativeBoostTargetMb) scheduleNativeBoost();
+            } else {
+                resetNativeBoost();
+                pcmGain = requestedBoost;
             }
-
-            // A session with more than one track cannot raise only one of them.
+            standardGainMb = Math.round(Math.max(0.0f, adjustmentDb) * 100.0f);
+            if (standardGainMb == 0) { releaseEffect(); return; }
+            // Smart loudness remains per session; song boost is per AudioTrack.
             for (Output other : tracks.values()) {
-                if (other != this && other.sessionId == sessionId) {
-                    releaseEffect();
-                    return;
-                }
+                if (other != this && other.sessionId == sessionId) { releaseEffect(); return; }
             }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                    && (songBoostGainMb > 0 || isPostGain() || postGainUnavailable && boostDb > 0.0f)) {
-                final boolean usePostGain = songBoostGainMb > 0;
-                final int targetGainMb = usePostGain ? songBoostGainMb : standardGainMb;
-                if (isPostGain() != usePostGain || effectGainMb != targetGainMb) scheduleGainStep();
-            } else if (!gainStepPending && effectGainMb != standardGainMb) {
-                applyEffect(standardGainMb);
-            }
+            if (effectGainMb != standardGainMb) applyEffect(standardGainMb);
         }
 
-        private boolean isPostGain() {
-            return effect != null && !(effect instanceof LoudnessEnhancer);
+        private void resetNativeBoost() {
+            nativeRampGeneration++;
+            nativeRampPending = false;
+            nativeRamp = null;
+            nativeBoost = 1;
+            nativeBoostMb = nativeBoostTargetMb = 0;
         }
 
-        @RequiresApi(Build.VERSION_CODES.P)
-        private void scheduleGainStep() {
-            if (gainStepPending) return;
-            gainStepPending = true;
-            final int generation = gainRampGeneration;
-            Utils.runOnMainThreadDelayed(() -> {
-                synchronized (SmartLoudnessPatch.class) {
-                    if (generation != gainRampGeneration) return;
-                    gainStepPending = false;
-                    if (!canAdjust() || track == null || stopped) {
-                        releaseEffect();
+        private void scheduleNativeBoost() {
+            if (nativeRampPending) return;
+            if (nativeRamp == null) {
+                final int generation = nativeRampGeneration;
+                nativeRamp = () -> {
+                    synchronized (SmartLoudnessPatch.class) {
+                        if (generation != nativeRampGeneration) return;
+                        nativeRampPending = false;
+                        if (track == null || stopped || !canAdjust()) { resetNativeBoost(); return; }
+                        nativeBoostMb += Math.max(-25, Math.min(25, nativeBoostTargetMb - nativeBoostMb));
+                        nativeBoost = dbToLinear(nativeBoostMb / 100f);
                         applyVolumes(null, null);
-                        return;
+                        if (nativeBoostMb != nativeBoostTargetMb) scheduleNativeBoost();
                     }
-                    stepGain();
-                }
-            }, GAIN_STEP_INTERVAL_MS);
-        }
-
-        @RequiresApi(Build.VERSION_CODES.P)
-        private void stepGain() {
-            final boolean boosting = songBoostGainMb > 0;
-            final int target = boosting ? songBoostGainMb : standardGainMb;
-            final int next = nextGainMb(effectGainMb, target);
-            // Step a larger production gain down before switching effects, so DynamicsProcessing
-            // never exceeds the requested song boost. Keep only one effect attached to the session.
-            final boolean usePostGain = boosting ? !(effect instanceof LoudnessEnhancer) || next <= target
-                    : isPostGain() && next > target;
-            final float multiplier = dbToLinear(next / 100.0f);
-            if (multiplier > effectMultiplier && !reserveMixHeadroom(multiplier)) {
-                applyVolumes(null, null);
-                return;
+                };
             }
-            if (usePostGain ? applyPostGain(next) : applyEffect(next)) {
-                if (effectGainMb != target) scheduleGainStep();
-            } else if (usePostGain) {
-                postGainUnavailable = true;
-                updateGain();
-            }
-            applyVolumes(null, null);
-        }
-
-        private boolean reserveMixHeadroom(float multiplier) {
-            if (tracks.size() < 2 || !Settings.CROSSFADE_ENABLED.get()) return true;
-            final float previousMultiplier = effectMultiplier;
-            try {
-                effectMultiplier = multiplier;
-                prepareVolumes(true, null);
-                for (Output output : tracks.values()) {
-                    if (output.mixing && !(output.pendingVolume >= output.appliedVolume)
-                            && !output.writeVolume()) return false;
-                }
-                return true;
-            } finally {
-                effectMultiplier = previousMultiplier;
-            }
+            nativeRampPending = true;
+            Utils.runOnMainThreadDelayed(nativeRamp, 25);
         }
 
         private boolean applyEffect(int gainMb) {
             if (gainMb == 0) return clearEffect();
             try {
-                if (isPostGain() && !clearEffect()) return false;
                 if (effect == null) effect = new LoudnessEnhancer(sessionId);
                 if (effect.hasControl()) {
                     ((LoudnessEnhancer) effect).setTargetGain(gainMb);
@@ -621,58 +613,7 @@ public final class SmartLoudnessPatch {
             return false;
         }
 
-        @RequiresApi(Build.VERSION_CODES.P)
-        private boolean applyPostGain(int gainMb) {
-            try {
-                if (effect instanceof LoudnessEnhancer && !clearEffect()) return false;
-                final boolean checkGain = effect == null || gainMb == songBoostGainMb;
-                if (effect == null) {
-                    final DynamicsProcessing.Config config = new DynamicsProcessing.Config.Builder(
-                            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                            Objects.requireNonNull(track).getChannelCount(),
-                            false, 0, false, 0, false, 0, true).build();
-                    effect = new DynamicsProcessing(0, sessionId, config);
-                }
-                final DynamicsProcessing dynamics = (DynamicsProcessing) effect;
-                if (dynamics.hasControl()) {
-                    final float gainDb = gainMb / 100.0f;
-                    final DynamicsProcessing.Limiter limiter = new DynamicsProcessing.Limiter(
-                            true, true, 0, 1.0f, 60.0f, 10.0f, LIMITER_THRESHOLD_DB, 0.0f);
-                    limiter.setPostGain(gainDb);
-                    dynamics.setLimiterAllChannelsTo(limiter);
-                    if ((!checkGain || hasExpectedPostGain(dynamics, gainDb))
-                            && (dynamics.getEnabled() || dynamics.setEnabled(true) == AudioEffect.SUCCESS)) {
-                        effectGainMb = gainMb;
-                        effectMultiplier = dbToLinear(gainDb);
-                        return true;
-                    }
-                }
-            } catch (Exception ex) {
-                Logger.printException(() -> "Song Volume Boost post-gain failure", ex);
-            }
-            clearEffect();
-            return false;
-        }
-
-        @RequiresApi(Build.VERSION_CODES.P)
-        private static boolean hasExpectedPostGain(DynamicsProcessing dynamics, float gainDb) {
-            final int channels = dynamics.getChannelCount();
-            if (channels < 1 || channels > 2) return false;
-            for (int channel = 0; channel < channels; channel++) {
-                final DynamicsProcessing.Limiter limiter = dynamics.getLimiterByChannelIndex(channel);
-                if (!limiter.isInUse() || !limiter.isEnabled() || limiter.getLinkGroup() != 0
-                        || limiter.getThreshold() != LIMITER_THRESHOLD_DB
-                        || limiter.getPostGain() != gainDb
-                        || dynamics.getInputGainByChannelIndex(channel) != 0.0f) return false;
-            }
-            return true;
-        }
-
-        boolean releaseEffect() {
-            gainRampGeneration++;
-            gainStepPending = false;
-            return clearEffect();
-        }
+        boolean releaseEffect() { return clearEffect(); }
 
         private boolean clearEffect() {
             if (effect == null) return true;

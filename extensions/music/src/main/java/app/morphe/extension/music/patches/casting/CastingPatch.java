@@ -101,7 +101,9 @@ public final class CastingPatch {
      */
     public static int writeAudio(AudioTrack track, ByteBuffer buffer, int sizeInBytes, int writeMode) {
         if (!SpeakerManager.isConnected()) {
-            return track.write(buffer, sizeInBytes, writeMode);
+            return Settings.SMART_LOUDNESS.get()
+                    ? app.morphe.extension.music.patches.SmartLoudnessPatch.writeAudio(track, buffer, sizeInBytes, writeMode)
+                    : track.write(buffer, sizeInBytes, writeMode);
         }
 
         final int position = buffer.position();

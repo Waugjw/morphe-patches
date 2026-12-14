@@ -1347,7 +1347,7 @@ Turning crossfade on changes these settings for you. The app restarts when you l
     <string name="morphe_music_smart_loudness_confirm_gain">Boost quiet tracks up to +%s dB? Loud parts are compressed and Crossfade limits overlapping tracks, but the audio can still clip and distort.</string>
     <string name="morphe_music_smart_loudness_song_boost">Song volume boost</string>
     <string name="morphe_music_smart_loudness_song_boost_value" translatable="false">+%1$s%% (+%2$.1f dB)</string>
-    <string name="morphe_music_smart_loudness_song_boost_summary">Requests up to twice the signal amplitude (+6 dB). Higher gain can cause clipping, especially on loud tracks.</string>
+    <string name="morphe_music_smart_loudness_song_boost_summary">Raises quiet passages with a gradual boost, up to +6 dB. Peak protection limits loud passages. Does not change system volume.</string>
     <string name="morphe_music_smart_loudness_song_boost_confirm">Boost all songs by %s%%? Higher gain can cause clipping and distortion. High volume can damage your hearing, speakers and headphones.</string>
 
     <!-- interaction.downloads.smartDownloadsPatch -->

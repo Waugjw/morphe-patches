@@ -8,6 +8,7 @@
 package app.morphe.extension.music.patches;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.media.AudioTrack;
@@ -43,20 +44,40 @@ public class SmartLoudnessTest {
     }
 
     @Test
-    public void songBoostRaisesTheAmplitudeByThePercentage() {
+    public void songBoostHasUsefulLowSettingsWithoutIncreasingTheMaximum() {
         assertEquals(0.0f, SmartLoudnessPatch.songBoostDb(0), 0.0f);
-        assertEquals(158, Math.round(100 * SmartLoudnessPatch.songBoostDb(20)));
+        assertEquals(190, Math.round(100 * SmartLoudnessPatch.songBoostDb(10)));
+        assertEquals(269, Math.round(100 * SmartLoudnessPatch.songBoostDb(20)));
         assertEquals(602, Math.round(100 * SmartLoudnessPatch.songBoostDb(100)));
-        assertEquals(scale(SmartLoudnessPatch.songBoostDb(50)), 1.5, EPSILON);
         assertEquals(scale(SmartLoudnessPatch.songBoostDb(100)), 2.0, EPSILON);
     }
 
     @Test
-    public void gainRampUsesBoundedStepsInBothDirections() {
-        assertEquals(25, SmartLoudnessPatch.nextGainMb(0, 602));
-        assertEquals(602, SmartLoudnessPatch.nextGainMb(600, 602));
-        assertEquals(577, SmartLoudnessPatch.nextGainMb(602, 0));
-        assertEquals(0, SmartLoudnessPatch.nextGainMb(2, 0));
+    public void disablingNativeNormalizationDoesNotDisableSongBoost() throws Exception {
+        var track = new TestTrack(17);
+        Object sink = new Object();
+        try {
+            Settings.SMART_LOUDNESS.save(true);
+            Settings.DISABLE_LOUDNESS_NORMALIZATION.save(true);
+            Settings.SMART_LOUDNESS_SONG_BOOST.save(100);
+            SmartLoudnessPatch.onNormalization(player(sink), -9.0f, 0.0f, 2);
+            assertTrue(SmartLoudnessPatch.setVolume(sink, track, 0.5f));
+            var tracks = SmartLoudnessPatch.class.getDeclaredField("tracks");
+            tracks.setAccessible(true);
+            Object output = ((java.util.Map<?, ?>) tracks.get(null)).get(track);
+            var pcm = output.getClass().getDeclaredField("pcmGain");
+            pcm.setAccessible(true);
+            assertEquals(2.0f, pcm.getFloat(output), EPSILON);
+            assertEquals(0.5f, track.volume, EPSILON);
+            Settings.SMART_LOUDNESS_SONG_BOOST.save(0);
+            assertEquals(1.0f, pcm.getFloat(output), EPSILON);
+            assertEquals(0.5f, track.volume, EPSILON);
+        } finally {
+            SmartLoudnessPatch.releaseAudioTrack(track);
+            Settings.SMART_LOUDNESS_SONG_BOOST.save(0);
+            Settings.DISABLE_LOUDNESS_NORMALIZATION.save(false);
+            Settings.SMART_LOUDNESS.save(false);
+        }
     }
 
     @Test
@@ -224,21 +245,88 @@ public class SmartLoudnessTest {
     }
 
     @Test
-    public void songBoostOffsetsTheTargetReduction() {
-        var track = new TestTrack(8);
+    public void pcmBoostPreservesTheNativeTargetReduction() {
+        var track = new SongBoostPcmTest.Track(android.media.AudioFormat.ENCODING_PCM_FLOAT);
         Object sink = new Object();
         try {
             Settings.SMART_LOUDNESS.save(true);
             Settings.SMART_LOUDNESS_SONG_BOOST.save(26);
             SmartLoudnessPatch.onNormalization(player(sink), -9.0f, 0.0f, 2);
             assertTrue(SmartLoudnessPatch.setVolume(sink, track, 0.5f));
-            assertEquals(0.5 * scale(-5) * 1.26, track.volume, EPSILON);
+            var audio = SongBoostPcmTest.tone(48000, .06f, true);
+            while (audio.hasRemaining()) assertTrue(SmartLoudnessPatch.writeAudio(track, audio, audio.remaining(), 1) > 0);
+            double mixed = SongBoostPcmTest.rms(track.bytes.toByteArray(), true) * track.volume;
+            assertEquals(.06 / Math.sqrt(2) * .5 * scale(-5 + SmartLoudnessPatch.songBoostDb(26)), mixed, .00001);
+            assertEquals(.5 * scale(-5), track.volume, EPSILON);
 
             Settings.SMART_LOUDNESS_SONG_BOOST.save(0);
-            assertEquals(0.5 * scale(-5), track.volume, EPSILON);
+            track.bytes.reset();
+            audio = SongBoostPcmTest.tone(48000, .06f, true);
+            while (audio.hasRemaining()) assertTrue(SmartLoudnessPatch.writeAudio(track, audio, audio.remaining(), 1) > 0);
+            assertEquals(.06 / Math.sqrt(2) * .5 * scale(-5),
+                    SongBoostPcmTest.rms(track.bytes.toByteArray(), true) * track.volume, .00001);
         } finally {
             SmartLoudnessPatch.releaseAudioTrack(track);
             Settings.SMART_LOUDNESS_SONG_BOOST.save(0);
+            Settings.SMART_LOUDNESS.save(false);
+        }
+    }
+
+    @Test
+    public void reusingSinkForANewTrackNeverWritesIntoTheReleasedTrack() {
+        var first = new SongBoostPcmTest.Track(android.media.AudioFormat.ENCODING_PCM_FLOAT);
+        var second = new SongBoostPcmTest.Track(android.media.AudioFormat.ENCODING_PCM_FLOAT);
+        Object sink = new Object();
+        try {
+            Settings.SMART_LOUDNESS.save(true);
+            Settings.DISABLE_LOUDNESS_NORMALIZATION.save(true);
+            Settings.SMART_LOUDNESS_SONG_BOOST.save(100);
+            SmartLoudnessPatch.setVolume(sink, first, .5f);
+            var data = SongBoostPcmTest.tone(4800, .06f, true);
+            while (data.hasRemaining()) SmartLoudnessPatch.writeAudio(first, data, data.remaining(), 1);
+            int previous = first.bytes.size();
+            SmartLoudnessPatch.setVolume(sink, second, .5f);
+            data = SongBoostPcmTest.tone(4800, .1f, true);
+            while (data.hasRemaining()) SmartLoudnessPatch.writeAudio(second, data, data.remaining(), 1);
+            assertEquals(previous, first.bytes.size());
+            assertEquals(4800 * 8, second.bytes.size());
+        } finally {
+            SmartLoudnessPatch.releaseAudioTrack(first);
+            SmartLoudnessPatch.releaseAudioTrack(second);
+            Settings.SMART_LOUDNESS_SONG_BOOST.save(0);
+            Settings.DISABLE_LOUDNESS_NORMALIZATION.save(false);
+            Settings.SMART_LOUDNESS.save(false);
+        }
+    }
+
+    @Test
+    public void normalizedOutputUsesHeadroomWithoutPreVolumePcmLimitingOrFlatteningFades() throws Exception {
+        var track = new SongBoostPcmTest.Track(android.media.AudioFormat.ENCODING_PCM_FLOAT);
+        Object sink = new Object();
+        try {
+            Settings.SMART_LOUDNESS.save(true);
+            Settings.DISABLE_LOUDNESS_NORMALIZATION.save(false);
+            Settings.SMART_LOUDNESS_SONG_BOOST.save(100);
+            SmartLoudnessPatch.onNormalization(player(sink), -10f, -6f, 2);
+            SmartLoudnessPatch.setVolume(sink, track, .5f);
+            var tracks = SmartLoudnessPatch.class.getDeclaredField("tracks"); tracks.setAccessible(true);
+            Object output = ((java.util.Map<?, ?>) tracks.get(null)).get(track);
+            var task = output.getClass().getDeclaredField("nativeRamp"); task.setAccessible(true);
+            var pending = output.getClass().getDeclaredField("nativeRampPending"); pending.setAccessible(true);
+            for (int i=0; i<32 && pending.getBoolean(output); i++) ((Runnable) task.get(output)).run();
+            assertEquals(.5 * scale(6), track.volume, .002);
+            var audio = SongBoostPcmTest.tone(48000, .89f, true);
+            while (audio.hasRemaining()) SmartLoudnessPatch.writeAudio(track, audio, audio.remaining(), 1);
+            assertEquals(.89 / Math.sqrt(2) * .5 * scale(6),
+                    SongBoostPcmTest.rms(track.bytes.toByteArray(), true) * track.volume, .001);
+            float full = track.volume;
+            SmartLoudnessPatch.setVolume(sink, track, .25f);
+            assertEquals(full / 2, track.volume, .000001);
+            assertFalse(pending.getBoolean(output));
+        } finally {
+            SmartLoudnessPatch.releaseAudioTrack(track);
+            Settings.SMART_LOUDNESS_SONG_BOOST.save(0);
+            Settings.DISABLE_LOUDNESS_NORMALIZATION.save(false);
             Settings.SMART_LOUDNESS.save(false);
         }
     }
