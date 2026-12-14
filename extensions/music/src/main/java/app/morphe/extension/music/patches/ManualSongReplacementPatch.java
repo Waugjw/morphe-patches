@@ -143,6 +143,15 @@ public final class ManualSongReplacementPatch {
         return true;
     }
 
+    /** Exact pending native tap context for an unavailable queue placeholder. */
+    @Nullable
+    static Entry pendingOccurrence(String occurrence) {
+        Session selected = session;
+        return active(selected) && enabled() && selected.switchTapped && selected.tappedVideo.isEmpty()
+                && !occurrence.isEmpty() && selected.tappedOccurrence.equals(occurrence)
+                ? new Entry(selected.playlist, occurrence, "") : null;
+    }
+
     static boolean freshTap(Entry entry) {
         Session selected = session;
         return selected != null && selected.switchTapped && selected.playlist.equals(entry.playlist())

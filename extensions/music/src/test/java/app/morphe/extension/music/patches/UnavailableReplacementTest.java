@@ -335,6 +335,63 @@ public class UnavailableReplacementTest {
         assertThrows(org.json.JSONException.class,()->ReplacementMappings.restore(invalid));
         assertEquals(B,ReplacementMappings.target(A));assertNull(ReplacementMappings.target(B));
     }
+    @Test public void unmappedPayloadCacheInvalidatesOnSaveEditAndRestore() {
+        byte[] original=join(t(10,A),f(7,watch(A,"PLtest","one")));
+        Object unchanged=payload(original);
+        assertSame(unchanged,QueueOrigin.prepare(unchanged));
+        assertSame(unchanged,QueueOrigin.prepare(unchanged));
+        assertTrue(ReplacementMappings.put(A,B,renderer(B)));
+        Object replaced=QueueOrigin.prepare(unchanged);
+        assertEquals(B,QueueOrigin.renderer(bytes(replaced)).stringField(10));
+        assertSame(replaced,QueueOrigin.prepare(replaced));
+        assertTrue(ReplacementMappings.put(A,C,renderer(C)));
+        replaced=QueueOrigin.prepare(replaced);
+        assertEquals(C,QueueOrigin.renderer(bytes(replaced)).stringField(10));
+        ReplacementMappings.remove(A);
+        assertArrayEquals(original,bytes(QueueOrigin.prepare(replaced)));
+    }
+
+    @Test public void nativeUnavailableOccurrenceIsPreparedBeforeFilteringAndSurvivesRestart() throws Exception {
+        String occurrence="native-queue-slot";
+        String key=OccurrenceReplacement.key("PLtest",occurrence);
+        assertTrue(ReplacementMappings.put(key,B,renderer(B)));
+        byte[] original=join(t(26,occurrence),f(7,f(76623563,t(1,"Unavailable"))));
+        Object placeholder=payload(original);
+        assertSame(placeholder,QueueOrigin.prepare(placeholder));
+        ManualSongReplacementPatch.begin("PLtest",occurrence,"");
+        Object unrelated=payload(join(renderer(C),t(26,occurrence)));
+        assertSame(unrelated,QueueOrigin.prepare(unrelated));
+        Object replaced=QueueOrigin.prepare(placeholder);
+        assertEquals(B,QueueOrigin.renderer(bytes(replaced)).stringField(10));
+        assertEquals(occurrence,OccurrenceReplacement.commandSource(QueueOrigin.renderer(bytes(replaced))
+                .messageField(7).serializedBytes()).occurrence());
+        field(ManualSongReplacementPatch.class,"session").set(null,null);
+        assertTrue(ReplacementMappings.put(OccurrenceReplacement.key("PLother",occurrence),C,renderer(C)));
+        ManualSongReplacementPatch.begin("PLother",occurrence,"");
+        Object restored=payload(bytes(replaced));
+        assertSame(restored,QueueOrigin.prepare(restored));
+        assertEquals(B,QueueOrigin.renderer(bytes(restored)).stringField(10));
+        Settings.MANUAL_MUSIC_REPLACEMENT.save(false);
+        assertArrayEquals(original,bytes(QueueOrigin.prepare(restored)));
+    }
+
+    @Test public void likedShelfRegistrationRetainsUnsupportedNativeRow() throws Exception {
+        // A valid unknown protobuf group, accepted by native generated messages.
+        // Our bounded row reader deliberately rejects groups.
+        assertThrows(IllegalArgumentException.class,()->PlaylistShelfBinding.entry(new byte[]{11,12},"VLLM"));
+        Object original=row(new byte[]{11,12});
+        var values=new ArrayList<Object>(List.of(original));
+        var owner=new PlaylistShelfBinding.Owner() {
+            public String patch_shelfPlaylist(){return "LM";}
+            public List<Object> patch_shelfSources(){return values;}
+            public List<Object> patch_shelfItems(){return values;}
+            public void patch_updateShelf(int index,Object value){fail("Unsupported row must stay native");}
+        };
+        PlaylistShelfBinding.register(owner);
+        assertSame(original,values.get(0));
+        ((Map<?,?>)field(PlaylistShelfBinding.class,"owners").get(null)).remove(owner);
+    }
+
     static Object payload(byte[] bytes) {
         Object[] state={null};
         return Proxy.newProxyInstance(UnavailableReplacementTest.class.getClassLoader(),

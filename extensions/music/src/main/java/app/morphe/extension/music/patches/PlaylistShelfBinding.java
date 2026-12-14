@@ -323,7 +323,15 @@ public final class PlaylistShelfBinding {
             Object old = items.get(i);
             Item item = item(old);
             if (item == null || playlist == null) continue;
-            State state = state(item, playlist);
+            State state;
+            try {
+                state = state(item, playlist);
+            } catch (IllegalArgumentException ex) {
+                // Native protobufs may contain fields this optional renderer does not read.
+                // Registration runs on the UI thread: retain the native row, not an exception.
+                Logger.printDebug(() -> "Manual replacement shelf: unsupported row playlist=" + playlist, ex);
+                continue;
+            }
             if (state == null || source != null && !source.equals(ReplacementMappings.key(state.entry))) continue;
             Object rendered = prepare(old, playlist);
             if (rendered == old) continue;

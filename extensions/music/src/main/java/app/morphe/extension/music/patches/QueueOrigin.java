@@ -47,6 +47,8 @@ public final class QueueOrigin {
     // A payload is a renderer, or a wrapper with the renderer in field 1 > 51779701.
     private static final int RENDERER_VIDEO_ID = 10;
     private static final int RENDERER_NAVIGATION = 7;
+    // Native queue items read this when an unavailable row has no Watch descriptor.
+    private static final int RENDERER_OCCURRENCE = 26;
     private static final int WATCH_ENDPOINT = 48_687_757;
     private static final int WRAPPER_RENDERER = 1;
     private static final int WRAPPER_FIELD_2 = 2;
@@ -62,6 +64,9 @@ public final class QueueOrigin {
      * Cached state of a payload without a source.
      */
     private static final Object NO_SOURCE = new Object();
+
+    /** A native protobuf is immutable; repeat hooks need no work until mappings change. */
+    private record Prepared(Source source, long version) {}
 
     private QueueOrigin() {
     }
@@ -80,8 +85,11 @@ public final class QueueOrigin {
         if (scoped != null) return scoped;
         Entry entry = PlaylistTagsProto.entry(navigation.serializedBytes());
         if (entry != null || !ReplacementPlayback.supported()) return entry;
-        String video = row.stringField(RENDERER_VIDEO_ID);
         String endpoint = navigation.messageField(WATCH_ENDPOINT).stringField(1);
+        Entry pending = endpoint.isEmpty()
+                ? ManualSongReplacementPatch.pendingOccurrence(row.stringField(RENDERER_OCCURRENCE)) : null;
+        if (pending != null) return pending;
+        String video = row.stringField(RENDERER_VIDEO_ID);
         return ReplacementMappings.isVideoId(video) && (endpoint.isEmpty() || endpoint.equals(video))
                 ? new Entry("", "", video) : null;
     }
@@ -95,14 +103,21 @@ public final class QueueOrigin {
             byte[] original = marker.messageField(ORIGIN_PAYLOAD).serializedBytes();
             if (original.length == 0 || original.length > MAX_PAYLOAD_BYTES) return null;
             Entry entry = entry(original);
+            Entry markedSource = OccurrenceReplacement.commandSource(renderer(payload)
+                    .messageField(RENDERER_NAVIGATION).serializedBytes());
+            if (markedSource != null && renderer(original).messagePath(RENDERER_NAVIGATION, WATCH_ENDPOINT)
+                    .stringField(2).isEmpty()
+                    && markedSource.occurrence().equals(renderer(original).stringField(RENDERER_OCCURRENCE))) {
+                // The stored local provenance supplies the playlist after process death;
+                // the original native placeholder independently confirms its occurrence.
+                entry = markedSource;
+            }
             String target = marker.stringField(ORIGIN_TARGET);
             if (entry == null || !ReplacementMappings.isVideoId(target) || entry.video().equals(target)) return null;
 
             boolean video = ORIGIN_VIDEO_VALUE.equals(marker.stringField(ORIGIN_VIDEO));
             String current = renderer(payload).stringField(RENDERER_VIDEO_ID);
             if (!current.equals(target) && !(video && current.equals(entry.video()))) return null;
-            Entry markedSource = OccurrenceReplacement.commandSource(renderer(payload)
-                    .messageField(RENDERER_NAVIGATION).serializedBytes());
             boolean scopedCommand = markedSource != null && markedSource.playlist().equals(entry.playlist())
                     && markedSource.occurrence().equals(entry.occurrence());
             if (scopedCommand) entry = markedSource;
@@ -158,10 +173,17 @@ public final class QueueOrigin {
 
         Object state = cache.patch_queueOriginState();
         if (state instanceof Source known) return known;
+        if (state instanceof Prepared prepared) return prepared.source;
         if (state == NO_SOURCE) return null;
         Source decoded = source(PlaylistTagsPatch.serialize(payload));
         cache.patch_queueOriginState(decoded == null ? NO_SOURCE : decoded);
         return decoded;
+    }
+
+    private static boolean needsTapContext(byte[] payload) {
+        var row = renderer(payload);
+        return row.messagePath(RENDERER_NAVIGATION, WATCH_ENDPOINT).stringField(1).isEmpty()
+                && !row.stringField(RENDERER_OCCURRENCE).isEmpty();
     }
 
     /**
@@ -174,11 +196,16 @@ public final class QueueOrigin {
         if (!(payload instanceof Payload parser)) return payload;
         try {
             Object state = parser.patch_queueOriginState();
-            if (!ManualSongReplacementPatch.enabled() && state == NO_SOURCE) return payload;
+            boolean enabled = ManualSongReplacementPatch.enabled();
+            long version = ReplacementMappings.version;
+            if (state instanceof Prepared prepared && (enabled ? prepared.version == version
+                    : prepared.source == null)) return payload;
+            if (!enabled && state == NO_SOURCE) return payload;
             var queue = EnableAudioVideoSwitchPatch.capturedQueue();
             if (queue != null && !queue.patch_atvLocal()) return payload;
 
-            Source saved = state instanceof Source known ? known : null;
+            Source saved = state instanceof Source known ? known
+                    : state instanceof Prepared prepared ? prepared.source : null;
             byte[] bytes = saved == null ? PlaylistTagsPatch.serialize(payload) : null;
             if (saved == null && bytes == null) return payload;
             if (state == null) {
@@ -189,17 +216,30 @@ public final class QueueOrigin {
             if (original.length > MAX_PAYLOAD_BYTES) return payload;
 
             Entry entry = saved == null ? entry(original) : saved.entry;
-            if (entry == null) return payload;
-            Selection selection = ManualSongReplacementPatch.enabled()
+            if (entry == null) {
+                // A native placeholder can become identifiable when its exact tap arrives.
+                if (!needsTapContext(original)) {
+                    parser.patch_queueOriginState(new Prepared(null, version));
+                }
+                return payload;
+            }
+            Selection selection = enabled
                     ? ReplacementMappings.selection(entry)
                     : null;
 
             if (selection == null) {
                 // Restore the source of a replacement that was removed.
-                return saved == null ? payload : parser.patch_parseQueuePayload(original);
+                if (saved != null) return parser.patch_parseQueuePayload(original);
+                if (!entry.playlist().isEmpty() || !needsTapContext(original)) {
+                    parser.patch_queueOriginState(new Prepared(null, version));
+                }
+                return payload;
             }
             if (saved != null && saved.target.equals(selection.target())) {
-                if (!ReplacementPlayback.supported() || saved.entry.playlist().isEmpty() || saved.playlistCommand) return payload;
+                if (!ReplacementPlayback.supported() || saved.entry.playlist().isEmpty() || saved.playlistCommand) {
+                    parser.patch_queueOriginState(new Prepared(saved, version));
+                    return payload;
+                }
                 return parser.patch_parseQueuePayload(mark(PlaylistTagsPatch.serialize(payload),
                         original, saved.target, saved.video));
             }
