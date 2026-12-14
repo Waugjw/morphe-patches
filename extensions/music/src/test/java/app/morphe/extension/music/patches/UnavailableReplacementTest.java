@@ -392,6 +392,26 @@ public class UnavailableReplacementTest {
         ((Map<?,?>)field(PlaylistShelfBinding.class,"owners").get(null)).remove(owner);
     }
 
+    @Test public void nativeRebindUsesRenderedTargetInsteadOfTaggedUnavailableSource() {
+        String occurrence="recycled-native-row";
+        byte[] original=join(f(3,text("Unavailable source")),f(12,t(1,occurrence)),
+                f(17,f(178386532,new byte[0])),new byte[]{(byte)160,1,2});
+        Object source=row(original);
+        Object menu=prepare(source,"PLtest");
+        String key=OccurrenceReplacement.key("PLtest",occurrence);
+        assertTrue(ReplacementMappings.put(key,B,renderer(B)));
+        Object target=prepare(menu,"PLtest");
+        assertSame(target,PlaylistShelfBinding.bindKnown(source));
+        assertEquals(0,new ProtoMessage(bytes(PlaylistShelfBinding.bindKnown(source))).varintField(20));
+        assertTrue(new ProtoMessage(bytes(target)).repeatedMessageField(17).isEmpty());
+        ReplacementMappings.remove(key);
+        Object restored=PlaylistShelfBinding.bindKnown(target);
+        assertEquals(2,new ProtoMessage(bytes(restored)).varintField(20));
+        assertFalse(new ProtoMessage(bytes(restored)).repeatedMessageField(17).isEmpty());
+        Object unrelated=row(original);
+        assertSame(unrelated,PlaylistShelfBinding.bindKnown(unrelated));
+    }
+
     static Object payload(byte[] bytes) {
         Object[] state={null};
         return Proxy.newProxyInstance(UnavailableReplacementTest.class.getClassLoader(),

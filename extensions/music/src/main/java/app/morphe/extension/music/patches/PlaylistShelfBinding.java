@@ -245,6 +245,13 @@ public final class PlaylistShelfBinding {
         }
     }
 
+    /** Native rebinding can still hold the tagged source row after an adapter update. */
+    public static Object bindKnown(Object row) {
+        Item item = item(row);
+        return item != null && item.patch_shelfState() instanceof State state
+                ? prepare(row, state.entry.playlist()) : row;
+    }
+
     /**
      * Injection point.
      * Called with each batch of loaded rows, before they are added to the adapter.

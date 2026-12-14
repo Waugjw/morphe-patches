@@ -518,6 +518,17 @@ public class CrossfadePatch {
             pauseFadeTrackPlaying = false;
         }
 
+        if (reason == REASON_DIRECTOR_RESET && ReplacementPlayback.needsStopTrace()) {
+            try {
+                ExoPlayerAccess player = pendingInPlayer;
+                if (player == null) {
+                    PlayerCoordinatorAccess coordinator = getCoordinatorFromAtad(atadInstance, false);
+                    if (coordinator != null) player = (ExoPlayerAccess) coordinator.patch_getExoPlayer();
+                }
+                if (player != null) ReplacementPlayback.traceStop(CROSSFADE_ENABLED, player.patch_getPlaybackState(),
+                        queueAdvancedByMonitor, internalPlayNext);
+            } catch (Exception ignored) { /* Optional diagnostics must not affect native stop. */ }
+        }
         if (!CROSSFADE_ENABLED) return false;
 
         // A crossfade here would create a player that never loads and keep the old track
@@ -752,8 +763,6 @@ public class CrossfadePatch {
             logInfo(() -> "CHAINED SKIP suppressed, activity not running (likely teardown)");
             return;
         }
-        logDebug(() -> "stopVideo(5): CHAINED SKIP, creating new player, deferring demotion until READY");
-
         long elapsed = System.currentTimeMillis() - swapStartTimeMs;
         if (elapsed < INTERNAL_CALL_WINDOW_MS) {
             logDebug(() -> "9.x: internal second stopVideo(5) after " + elapsed
@@ -780,6 +789,8 @@ public class CrossfadePatch {
             }
 
             ExoPlayerAccess oldPending = pendingInPlayer;
+            logDebug(() -> "stopVideo(5): CHAINED SKIP accepted after " + elapsed
+                    + "ms, pendingState=" + (oldPending == null ? -1 : oldPending.patch_getPlaybackState()));
             pendingInPlayer = null;
 
             ExoPlayerAccess newExo = createNewPlayer(coordinator);
@@ -802,7 +813,7 @@ public class CrossfadePatch {
             if (oldPending != null) {
                 logDebug(() -> "Chained skip: releasing old pending @"
                         + System.identityHashCode(oldPending)
-                        + " (never reached READY)");
+                        + " (superseded by native stop)");
                 detachPlayerListeners(oldPending);
                 releasePlayer(oldPending);
             }

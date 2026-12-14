@@ -43,6 +43,23 @@ class UnavailableReplacementHookTest {
         val testPatch = patch {
             dependsOn(manualSongReplacementPatch)
             execute {
+                val logger=classDefBy("Lapp/morphe/extension/shared/Logger;")
+                val append=logger.methods.single { it.name=="appendToLogBuffer" }
+                assertTrue(append.implementation!!.instructions.none {
+                    it.getReference<MethodReference>()?.let { ref -> ref.definingClass=="Ljava/util/Deque;" && ref.name=="size" }==true
+                }, "Logger append must not traverse the whole deque")
+                assertEquals(1,logger.fields.count { it.name=="patch_logEntries" })
+                for (bind in listOf(PlaylistShelfBindFingerprint.method, WrappedPlaylistShelfBindFingerprint.method)) {
+                    val instructions = bind.implementation!!.instructions.toList()
+                    val call = instructions.first()
+                    assertEquals("bindKnown", call.getReference<MethodReference>()?.name)
+                    assertEquals(Opcode.INVOKE_STATIC_RANGE, call.opcode)
+                    assertEquals(1, (call as RegisterRangeInstruction).registerCount)
+                    val parameter = bind.implementation!!.registerCount - 1
+                    assertEquals(parameter, call.startRegister)
+                    assertEquals(Opcode.MOVE_RESULT_OBJECT, instructions[1].opcode)
+                    assertEquals(parameter, (instructions[1] as OneRegisterInstruction).registerA)
+                }
                 browse = BrowseFragmentOnCreateFingerprint.classDef
                 model = BrowseModelBrowseIdFingerprint.classDef
                 assertEquals("Ljava/lang/String;", BrowseModelBrowseIdFingerprint.originalMethod.returnType)

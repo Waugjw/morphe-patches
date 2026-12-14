@@ -10,6 +10,8 @@
 
 package app.morphe.extension.shared.patches.components;
 
+import android.os.SystemClock;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -22,6 +24,7 @@ import java.util.Iterator;
 import java.util.List;
 
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.patches.DebugLogBudget;
 import app.morphe.extension.shared.StringTrieSearch;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.SharedYouTubeSettings;
@@ -275,10 +278,12 @@ public final class LithoFilterPatch {
                                         parameters.buffer(), parameters.asciiStrings(),
                                         group, type, matchedStartIndex);
 
-                                if (isFiltered) {
-                                    Logger.printDebug(() -> type == Filter.FilterContentType.IDENTIFIER
+                                if (isFiltered && Logger.isDebugEnabled()) {
+                                    int skipped = DebugLogBudget.renderer(false, SystemClock.uptimeMillis());
+                                    if (skipped >= 0) Logger.printDebug(() -> (type == Filter.FilterContentType.IDENTIFIER
                                             ? filterSimpleName + " filtered identifier: " + parameters.identifier
-                                            : filterSimpleName + " filtered path: " + parameters.path);
+                                            : filterSimpleName + " filtered path: " + parameters.path)
+                                            + " (suppressed renderer logs=" + skipped + ")");
                                 }
 
                                 return isFiltered;
@@ -310,8 +315,10 @@ public final class LithoFilterPatch {
             LithoFilterParameters parameter = new LithoFilterParameters(
                     contextInterface, identifier, pathBuilder,
                     accessibilityId, accessibilityText, element);
-            if (SharedYouTubeSettings.DEBUG_LITHO.get() != LithoLogging.DISABLED) {
-                Logger.printDebug(() -> "Searching " + parameter);
+            if (SharedYouTubeSettings.DEBUG_LITHO.get() != LithoLogging.DISABLED && Logger.isDebugEnabled()) {
+                int skipped = DebugLogBudget.renderer(true, SystemClock.uptimeMillis());
+                if (skipped >= 0) Logger.printDebug(() -> "Searching " + parameter
+                        + " (suppressed renderer logs=" + skipped + ")");
             }
 
             if (identifierSearchTree.matches(identifier, parameter)

@@ -135,6 +135,7 @@ val manualSongReplacementPatch = patch(
     finalize { hookReplacementPlayback() }
 
     execute {
+        hookLoggingCost()
         Fingerprint(definingClass = "$EXTENSION/ReplacementPlayback;", name = "supported")
             .method.returnEarly(is_9_50_or_greater)
         PreferenceScreen.PLAYER.addPreferences(
@@ -331,7 +332,12 @@ private fun hookPlaylistMenus() {
 private fun hookPlaylistShelf() {
     val rowType = playlistShelfRowType()
     // Resolve the bind fingerprints, so the row type is a shelf row.
-    PlaylistShelfBindFingerprint.method
+    for (bind in listOf(PlaylistShelfBindFingerprint.method, WrappedPlaylistShelfBindFingerprint.method)) {
+        bind.addInstructions(0,"""
+            invoke-static/range {p2 .. p2}, $SHELF->bindKnown(Ljava/lang/Object;)Ljava/lang/Object;
+            move-result-object p2
+        """)
+    }
 
     PlaylistShelfBatchFingerprint.let {
         val owner = it.classDef

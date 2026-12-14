@@ -20,6 +20,48 @@ public final class ReplacementPlayback {
         Object patch_manualPlaylistOrigin(byte[] watch);
     }
 
+    private static final class Trace {
+        final PlaylistTagsProto.Entry source;
+        final String target;
+        final java.util.concurrent.atomic.AtomicBoolean stopped = new java.util.concurrent.atomic.AtomicBoolean();
+        Trace(PlaylistTagsProto.Entry source, String target) { this.source = source; this.target = target; }
+    }
+    private static volatile Trace trace;
+
+    static boolean needsStopTrace() {
+        Trace selected = trace;
+        return selected != null && ManualSongReplacementPatch.enabled() && !selected.stopped.get() && Logger.isDebugEnabled()
+                && selected.target.equals(app.morphe.extension.music.shared.VideoInformation.getVideoId());
+    }
+
+    /** One concise native caller/queue snapshot after a mapped H3 player is READY. */
+    static void traceStop(boolean crossfade, int state, boolean monitorAdvanced, boolean internalNext) {
+        Trace selected = trace;
+        if (selected == null || state != 3 || !needsStopTrace() || !selected.stopped.compareAndSet(false, true)) return;
+        Logger.printDebug(() -> {
+            String queueState = "absent";
+            try {
+                var queue = EnableAudioVideoSwitchPatch.capturedQueue();
+                if (queue != null) {
+                    // This callback can run on the main thread. Read the native index,
+                    // never snapshot a lane here: its subList can wait on the queue lock.
+                    queueState = "index=" + queue.patch_atvCurrentIndex();
+                }
+            } catch (Exception ex) { queueState = "unreadable:" + ex.getClass().getSimpleName(); }
+            StringBuilder callers = new StringBuilder();
+            for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
+                String name = frame.getClassName();
+                if (name.equals("java.lang.Thread") || name.startsWith("app.morphe.")) continue;
+                if (callers.length() != 0) callers.append(" > ");
+                callers.append(name).append('.').append(frame.getMethodName());
+                if (callers.length() > 320) break;
+            }
+            return "Manual replacement ready-stop: source=" + selected.source + " target=" + selected.target
+                    + " crossfade=" + crossfade + " monitorAdvanced=" + monitorAdvanced
+                    + " internalNext=" + internalNext + " queue={" + queueState + "} callers=" + callers;
+        });
+    }
+
     private static final int WATCH = 48_687_757;
     private static final int POSITION = 7;
 
@@ -115,6 +157,7 @@ public final class ReplacementPlayback {
                         descriptor.patch_manualPlaylistOrigin(OccurrenceReplacement.playlistWatch(scoped)),
                         OccurrenceReplacement.navigation(selection.renderer(), scoped));
             }
+            if (scoped != null && Logger.isDebugEnabled()) trace = new Trace(scoped, selection.target());
             Logger.printDebug(() -> "Manual replacement playback: entry=" + entry + " target=" + selection.target()
                     + " result=prepared mediaCommand=" + (prepared instanceof Descriptor actual
                     ? new ProtoMessage(actual.patch_manualWatchCommand()).messageField(WATCH).stringField(1) : "absent")
