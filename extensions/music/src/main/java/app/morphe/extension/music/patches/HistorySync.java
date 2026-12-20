@@ -18,6 +18,7 @@ public final class HistorySync {
     private static volatile SharedPreferences prefs;
     private static volatile TrackStore store;
     private static volatile boolean enabled;
+    private static volatile HistoryRefresh refresh=new HistoryRefresh();
     private static final AtomicBoolean claimed=new AtomicBoolean();
     static boolean claim(HistoryQueue q) {
         return enabled && queue==q && claimed.compareAndSet(false,true);
@@ -32,7 +33,7 @@ public final class HistorySync {
     static TrackStore boundStore() { return store; }
     static boolean enabled() { return enabled; }
     private static synchronized void toggle(boolean on) {
-        if(on) claimed.set(false);
+        if(on) { claimed.set(false); refresh=new HistoryRefresh(); }
         enabled=on;
         HistoryLog.enable(on);
         if(timer!=null) { timer.cancel(false); timer=null; }
@@ -80,7 +81,7 @@ public final class HistorySync {
         opt.setPersistent(false);
         opt.setOrder(-120);
         opt.setTitle("2.0 · Thử một bài trong phiên này");
-        opt.setSummary("Theo dõi lệnh gốc. Bật Debug Logs trước khi thử. Tắt để dừng và xóa hồ sơ.");
+        opt.setSummary("Yêu cầu Google làm mới một lần nếu chỉ mục trống. Google quyết định số bài. Theo dõi một bài, tắt để dừng theo dõi.");
         opt.setChecked(enabled);
         opt.setOnPreferenceChangeListener((p,v)->{ toggle(Boolean.TRUE.equals(v)); return true; });
         group.addPreference(opt);
@@ -134,7 +135,9 @@ public final class HistorySync {
                 TrackStore value=currentStore();
                 if(value==null) { HistoryLog.event("BLOCKED no_native_track_store"); return; }
                 if(value!=store) { queue=null; store=value; }
+                HistoryRefresh attempt=refresh;
                 new HistorySync(id).sync();
+                if(enabled && attempt==refresh && !claimed.get()) attempt.request(queue);
             } catch(SecurityException e) { clear(); }
             catch(InterruptedException stopped) { Thread.currentThread().interrupt(); }
             catch(Exception e) { HistoryLog.event("BLOCKED sync_or_store_unavailable"); queue=null; status="ERROR · Không xác minh được phiên, hồ sơ hoặc dữ liệu"; }
@@ -194,10 +197,12 @@ public final class HistorySync {
                 check();
                 queue=next;
             }
-            HistoryLog.event(next.ids().isEmpty()?"BLOCKED no_local_candidate":"LOCAL_SELECTED yes waiting_for_native_PPSDST");
-            jobs.schedule(()->{
-                if(enabled && queue==next && !next.hasTrial()) HistoryLog.event(next.waitReason());
-            },90,TimeUnit.SECONDS);
+            HistoryLog.event(next.ids().isEmpty()?"BLOCKED no_local_candidate":"LOCAL_SELECTED yes preflight_native_refresh");
+            int trialVersion=version;
+            HistoryTransfer.watchdog(()->{
+                if(!enabled || trialVersion!=generation || next.hasTrial()) return;
+                HistoryLog.event(queue==next ? next.waitReason() : "WAIT plan_replaced_before_callback");
+            });
 
         }
     }

@@ -117,6 +117,27 @@ val smartDownloadsPatch = patch(
                 invoke-static { p2, p3 }, Lapp/morphe/extension/music/patches/HistorySync;->start(Landroid/content/SharedPreferences;Landroid/content/Context;)V
             """)
             val controller = requireNotNull(mutableClassDefByOrNull("Lhmt;"))
+            val refresh = "Lapp/morphe/extension/music/patches/HistoryRefresh;"
+            val scheduler = requireNotNull(mutableClassDefByOrNull("Lhmw;")).methods.single {
+                it.name == "<init>" && it.parameterTypes.toString() == "[Lmco;, Ltmi;, Laaya;, Laach;, Lhci;, Lhsc;, Lwak;, Lwak;, Lavzw;]"
+            }
+            val body = requireNotNull(scheduler.implementation)
+            check(body.registerCount == 10 && body.instructions.last().opcode == com.android.tools.smali.dexlib2.Opcode.RETURN_VOID)
+            scheduler.addInstruction(body.instructions.count() - 1, "invoke-static { p0 }, $refresh->bind(Ljava/lang/Object;)V")
+            val runNative = controller.methods.single {
+                it.name == "d" && it.parameterTypes.toString() == "[Z, Ljava/lang/String;, Laayh;]"
+            }
+            val ops = requireNotNull(runNative.implementation).instructions.toList()
+            val result = ops.indices.single {
+                (ops[it] as? ReferenceInstruction)?.reference.toString() == "Laajx;->c(Ljava/lang/String;Laayh;)I"
+            } + 1
+            check(ops[result].opcode == com.android.tools.smali.dexlib2.Opcode.MOVE_RESULT)
+            check((ops[result] as com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction).registerA == 1)
+            runNative.addInstruction(result + 1, "invoke-static { v1 }, $refresh->serviceResult(I)V")
+            runNative.addInstruction(0, "invoke-static {}, $refresh->controller()V")
+            requireNotNull(mutableClassDefByOrNull("Lhqo;")).methods.single {
+                it.name == "b" && it.parameterTypes.toString() == "[Laacg;, Laoxf;]"
+            }.addInstruction(0, "invoke-static {}, $refresh->entity()V")
             val native = "Lapp/morphe/extension/music/patches/HistoryNative;"
             val register = "$native->register(Ljava/lang/Object;Ljava/lang/Object;)V"
             requireNotNull(mutableClassDefByOrNull("Lhqo;")).methods.single {

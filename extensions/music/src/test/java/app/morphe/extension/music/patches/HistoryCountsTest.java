@@ -401,4 +401,32 @@ public class HistoryCountsTest {
         assertEquals("hidden",HistoryLog.mask("session@example.invalid"));
         assertEquals("UNKNOWN",HistoryLog.code("ERROR_POLICY cookie=secret"));
     }
+    @Test public void nativeRefreshGuardAndNoFalseDispatch() throws Exception {
+        var refresh=new HistoryRefresh();
+        var plan=new HistoryQueue("active",java.util.List.of("id"));
+        var requests=new java.util.concurrent.atomic.AtomicInteger();
+        assertFalse(refresh.once(plan,false,true,requests::incrementAndGet));
+        assertFalse(refresh.once(plan,true,false,requests::incrementAndGet));
+        assertFalse(refresh.once(new HistoryQueue("active",java.util.List.of()),true,true,requests::incrementAndGet));
+        assertTrue(refresh.once(plan,true,true,requests::incrementAndGet));
+        assertFalse(refresh.once(plan,true,true,requests::incrementAndGet));
+        assertEquals(1,requests.get());
+        assertEquals(HistoryQueue.State.QUEUED,plan.state("id"));
+        HistoryNative.registerVerified(plan,new NativeResponse());
+        assertFalse(new HistoryRefresh().once(plan,true,true,requests::incrementAndGet));
+        assertEquals(0,plan.count(HistoryQueue.State.DISPATCHED));
+        assertEquals(0,plan.count(HistoryQueue.State.REJECTED));
+        HistoryNative.clear();
+    }
+    @Test public void noRetryAfterUncertainSchedule() throws Exception {
+        var refresh=new HistoryRefresh();
+        var plan=new HistoryQueue("active",java.util.List.of("id"));
+        assertThrows(java.io.IOException.class,()->refresh.once(plan,true,true,()->{throw new java.io.IOException();}));
+        assertFalse(refresh.once(plan,true,true,()->fail()));
+        var empty=java.util.List.of();
+        assertTrue(HistoryRefresh.emptyIndex(empty,empty,empty));
+        assertFalse(HistoryRefresh.emptyIndex(empty,null,empty));
+        assertFalse(HistoryRefresh.emptyIndex(empty,empty,java.util.List.of("existing")));
+        assertFalse(HistoryRefresh.emptyIndex(empty,empty));
+    }
 }

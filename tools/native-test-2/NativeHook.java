@@ -16,6 +16,28 @@ public final class NativeHook {
  private static void integrate(){
   var edit=InstructionExtensions.INSTANCE;
   var end=new ExternalLabel[0];
+  var scheduler=method("Lhmw;","<init>","[Lmco;, Ltmi;, Laaya;, Laach;, Lhci;, Lhsc;, Lwak;, Lwak;, Lavzw;]");
+  var body=scheduler.getImplementation();
+  int last=body.getInstructions().size()-1;
+  if(body.getRegisterCount()!=10 || !body.getInstructions().get(last).getOpcode().name().equals("RETURN_VOID"))
+   throw new IllegalStateException("Unexpected scheduler constructor");
+  edit.addInstructions(scheduler,last,"invoke-static {p0}, "+EXT+"HistoryRefresh;->bind(Ljava/lang/Object;)V",end);
+  var run=method("Lhmt;","d","[Z, Ljava/lang/String;, Laayh;]");
+  var ops=run.getImplementation().getInstructions();
+  int results=0;
+  for(int i=ops.size()-3;i>=0;i--){
+   if(ops.get(i) instanceof ReferenceInstruction &&
+      ((ReferenceInstruction)ops.get(i)).getReference().toString().equals("Laajx;->c(Ljava/lang/String;Laayh;)I")){
+    if(!ops.get(i+1).getOpcode().name().equals("MOVE_RESULT") ||
+       ((com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction)ops.get(i+1)).getRegisterA()!=1)
+      throw new IllegalStateException("Unexpected native result register");
+    edit.addInstructions(run,i+2,"invoke-static {v1}, "+EXT+"HistoryRefresh;->serviceResult(I)V",end);
+    results++;
+   }
+  }
+  if(results!=1) throw new IllegalStateException("Unexpected auto offline service calls");
+  edit.addInstructions(run,0,"invoke-static {}, "+EXT+"HistoryRefresh;->controller()V",end);
+  edit.addInstructions(method("Lhqo;","b","[Laacg;, Laoxf;]"),0,"invoke-static {}, "+EXT+"HistoryRefresh;->entity()V",end);
   String reg=EXT+"HistoryNative;->register(Ljava/lang/Object;Ljava/lang/Object;)V";
   edit.addInstructions(method("Lhqo;","e","[Laacg;, Lamcu;, Lahah;]"),0,"invoke-static {p1,p2}, "+reg,end);
   edit.addInstructions(method("Lhmt;","g","[Laayh;, Ljava/lang/String;, Lamcu;, Lahah;]"),0,"invoke-static {p2,p3}, "+reg,end);

@@ -18,6 +18,7 @@ final class HistoryQueue {
     private final Map<String,java.lang.ref.WeakReference<Object>> matches=new HashMap<>();
     private final Set<String> submitted=new HashSet<>();
     private int responses, groups;
+    synchronized boolean hasResponse() { return responses>0; }
     synchronized void response(int singles) { responses++; groups+=singles; }
     synchronized void match(String id,Object item) {
         if(item!=null && state(id)==State.QUEUED)

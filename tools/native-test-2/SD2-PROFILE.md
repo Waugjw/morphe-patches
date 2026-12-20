@@ -51,3 +51,13 @@ The trial observes one matching item of a native PPSDST dispatch, preserving bot
 Filter logcat with adb logcat -s MorpheSD2:I or export Debug Logs and search for [MorpheSD2]. Only native status codes and fixed messages are logged, with a masked ID for the matched candidate. At most 40 distinct entries per trial. Filter other app logs before sharing. Debug buffer export requires enabling debug before the events.
 
 The personal MPP manual DownloadsPatch, InAppDownloadState and original 1.0 worker are unchanged. The 1.0 removal guard remains closed for shared PPSV ownership. Legacy 1.0 worker flags are not 2.0 evidence. The only deliverable is the five-part MPP.
+
+## Refresh 8 — guarded native refresh
+
+Galaxy A03 evidence from Isolated 7: ARMED observer_only then LOCAL_SELECTED after 6.438 s, 131 candidates, zero verified responses or dispatches. No native refresh was initiated by the observer. The missing 90-second entry cannot establish that the application was still running, that the plan stayed current or that the server refused a request.
+
+9.50.51 hml.c calls aajw.c after a deferred auto-offline run. hmw implements that scheduler. Its c(String) routes to the native job or the entity scheduler with zero initial delay. hqo.e uses aacg.i for scheduling. Refresh 8 captures hmw after its fields are initialized, checks the provider against the plan and uses the live sync identity without persisting it. One invocation per opt-in, no forced sync, no synthetic Lamcu, no fabricated entitlement or PPSDST write. hmt.d still performs the original checks. The aajx.c return 0 means the request returned a response, 1 means the native wqu error path. Neither is proof of a single-track download. hqo.b entry alone does not prove a network request.
+
+A native refresh is account-wide and the application can reconcile its own collection. To avoid initiating a refresh over existing smart content, any nonempty or unreadable aofn.j/k/l blocks the request. There is no delete call in this feature. This check is a snapshot, not a lock on concurrent native work. Turning the trial off stops Morphe monitoring and future attempts but cannot recall an already scheduled native job. Normal Google activity is independent.
+
+Enable debug logging before the trial. REFRESH_REQUEST and REFRESH_RETURN refer only to scheduling. WAIT is checked on a separate timer at 15 and 90 seconds, duplicate reasons are suppressed. No device evidence yet for the new scheduler path. The 131-ID JVM fixture uses synthetic IDs and fake providers and does not reproduce a live server response.

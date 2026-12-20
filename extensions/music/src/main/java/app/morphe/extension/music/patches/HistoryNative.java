@@ -25,9 +25,10 @@ public final class HistoryNative {
             if (identity instanceof String) {
                 Object active=Class.forName("aach").getMethod("e").invoke(HistoryCheck.provider);
                 if (!identity.equals(Class.forName("aacg").getMethod("i").invoke(active))
-                        || !queue.account.equals(HistoryAccount.key(active))) return;
-            } else if (!queue.account.equals(HistoryAccount.key(identity))) return;
+                        || !queue.account.equals(HistoryAccount.key(active))) { HistoryLog.event("BLOCKED callback_scope_mismatch hmt.g"); return; }
+            } else if (!queue.account.equals(HistoryAccount.key(identity))) { HistoryLog.event("BLOCKED callback_scope_mismatch hqo.e"); return; }
             int groups=registerVerified(queue,response);
+            if(groups>0) HistoryLog.event("NATIVE_RESPONSE verified_singles");
             if(groups==0) {
                 boolean empty=!((Iterable<?>)response.getClass().getField("e").get(response)).iterator().hasNext();
                 HistoryLog.event((empty?"NATIVE_EMPTY":"NO_SINGLES")+" local_selected="+!queue.ids().isEmpty()

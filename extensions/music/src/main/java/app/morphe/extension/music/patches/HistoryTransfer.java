@@ -7,6 +7,11 @@ import app.morphe.extension.music.patches.HistoryOutcome.State;
 /** Read-only observer of one original smart singles dispatch. Never calls a resolver. */
 final class HistoryTransfer {
     private static final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
+    // Separate timer: the sync executor can be busy waiting on browse or the track store.
+    static void watchdog(Runnable check) {
+        worker.schedule(check,15,TimeUnit.SECONDS);
+        worker.schedule(check,90,TimeUnit.SECONDS);
+    }
     private final String account,id;
     private final TrackStore tracks;
     private final HistoryQueue queue;
@@ -66,16 +71,19 @@ final class HistoryTransfer {
     }
 
     // Same read-only singles index as both hfz.jx handlers. No writes or entitlement changes.
-    private String singlesIndex() {
-        try {
-            if(!valid()) return "UNVERIFIED";
+    static Object library(TrackStore tracks) throws Exception {
             var field=tracks.getClass().getDeclaredField("d");
             field.setAccessible(true);
             Object library=field.get(tracks);
             Object key=Class.forName("gwt").getMethod("j").invoke(null);
             Future<?> result=(Future<?>)Class.forName("hov").getMethod("a",String.class).invoke(library,key);
             Object optional=result.get(4,TimeUnit.SECONDS);
-            Object entity=optional.getClass().getMethod("get").invoke(optional);
+            return optional.getClass().getMethod("get").invoke(optional);
+    }
+    private String singlesIndex() {
+        try {
+            if(!valid()) return "UNVERIFIED";
+            Object entity=library(tracks);
             Object keys=Class.forName("aofn").getMethod("l").invoke(entity);
             var decode=Class.forName("wip").getMethod("h",String.class);
             for(Object item:(Iterable<?>)keys)
