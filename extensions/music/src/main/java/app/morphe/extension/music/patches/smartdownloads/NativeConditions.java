@@ -25,6 +25,7 @@ public final class NativeConditions {
             Preference parent = manager.findPreference(SCREEN);
             if (!(parent instanceof PreferenceGroup)) return;
             PreferenceGroup group = (PreferenceGroup) parent;
+            app.morphe.extension.music.patches.HistoryCheck.attach(group);
             Context context = status.getContext();
             SharedPreferences prefs = context.getSharedPreferences(FILE, 0);
             for (int i = 0; i < KEYS.length; i++) {

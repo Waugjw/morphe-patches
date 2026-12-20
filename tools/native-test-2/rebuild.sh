@@ -15,11 +15,12 @@ unzip -p base.mpp classes.dex >patch.dex
 unzip -p base.mpp extensions/music.mpe >base-music.dex
 cp "$src/../../extensions/music/src/main/java/app/morphe/extension/music/patches/smartdownloads/NativeConditions.java" .
 ecj() { java -jar "$j/ecj-3.39.0.jar" -proc:none -nowarn "$@"; }
-ecj -11 -cp "$j/android.jar" -d ext NativeConditions.java
+music="$src/../../extensions/music/src/main/java/app/morphe/extension/music/patches"
+ecj -11 -cp "$j/android.jar:$j/protobuf.jar:$j/guava.jar" -d ext NativeConditions.java "$src"/stubs/*.java "$music"/{HistoryCheck,HistoryCounts,HistoryIndex,HistoryScan,ProtoMessage}.java
 ecj -11 -cp "$j/cli.jar" -d helper "$src/NativeHook.java"
 ecj -17 -cp "$j/asm.jar:$j/dex.jar:$j/guava.jar" -d . "$src/Edit.java" "$src/Combine.java"
 java -cp ".:$j/asm.jar" Edit
-java -cp "$j/r8.jar" com.android.tools.r8.D8 --min-api 26 --output extdex ext/app/morphe/extension/music/patches/smartdownloads/*.class
+java -cp "$j/r8.jar" com.android.tools.r8.D8 --min-api 26 --output extdex ext/app/morphe/extension/music/patches/smartdownloads/NativeConditions*.class ext/app/morphe/extension/music/patches/History*.class
 java -cp "$j/r8.jar" com.android.tools.r8.D8 --min-api 26 --output patchdex "helper/$pkg/NativeHook.class"
 cp=".:$j/dex.jar:$j/guava.jar:$j/util-2.5.2.jar:$j/jcommander-1.64.jar"
 java -cp "$cp:$j/bak.jar" org.jf.baksmali.Main d base-music.dex -o sm

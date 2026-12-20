@@ -6,6 +6,17 @@ import app.morphe.patcher.util.smali.ExternalLabel;
 public final class NativeHook {
  public static void install(){
   if (!"9.50.51".equals(PatchFunctionsKt.getPackageMetadata().getVersionName())) return;
+  var prefs=PatchFunctionsKt.mutableClassDefByOrNull("Lhmi;");
+  boolean installed=false;
+  if(prefs!=null) for(Object item:prefs.getMethods()){
+   MutableMethod m=(MutableMethod)item;
+   if(m.getName().equals("<init>") && m.getParameterTypes().toString().equals("[Landroid/content/SharedPreferences;, Ljll;, Landroid/content/Context;, Ltmi;, Laach;, Ljava/util/concurrent/Executor;]")){
+    InstructionExtensions.INSTANCE.addInstructions(m,1,
+      "invoke-static {p5}, Lapp/morphe/extension/music/patches/HistoryCheck;->accounts(Ljava/lang/Object;)V",new ExternalLabel[0]);
+    installed=true;
+   }
+  }
+  if(!installed) throw new IllegalStateException("Missing account-scoped offline preferences");
   var cls=PatchFunctionsKt.mutableClassDefByOrNull("Lhmt;");
   if(cls!=null) for(Object item:cls.getMethods()){
    MutableMethod m=(MutableMethod)item;

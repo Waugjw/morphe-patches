@@ -28,3 +28,13 @@ p=next(Path('pt').rglob('SmartDownloadsPatchKt.smali'))
 s=p.read_text()
 i=s.index('\n',s.index('.registers',s.index('.method private static final smartDownloadsPatch$lambda$0$0()')))
 Path('ptedit/'+p.name).write_text(s[:i]+'\n    invoke-static {}, Lapp/morphe/patches/music/interaction/downloads/NativeHook;->install()V\n'+s[i:])
+
+p=sd.parent/'AndroidAutoPatch.smali'
+s=p.read_text()
+a=s.index(' setPhoneBrowseClient(')
+i=s.index('\n',s.index('.registers',a))
+typ=s[a:s.index(')',a)].split('(')[1]
+Path('extedit/'+p.name).write_text(s[:i]+'\n    invoke-static {p0}, Lapp/morphe/extension/music/patches/HistoryCheck;->bind('+typ+')V\n'+s[i:])
+p=sd.parent/'AndroidAutoBrowseResponseParser.smali'
+s=p.read_text().replace('.method private static sectionList(','.method public static sectionList(')
+Path('extedit/'+p.name).write_text(s)

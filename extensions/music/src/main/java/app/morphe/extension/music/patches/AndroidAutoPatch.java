@@ -398,6 +398,7 @@ public final class AndroidAutoPatch {
      * Clear saved requests and pending refreshes so they cannot use the previous service's connection.
      */
     public static synchronized void setPhoneBrowseClient(PhoneBrowseClient client) {
+        HistoryCheck.bind(client);
         phoneBrowseClient = client;
         settingsSubscription = null;
         resetBrowseTabs(null, null);

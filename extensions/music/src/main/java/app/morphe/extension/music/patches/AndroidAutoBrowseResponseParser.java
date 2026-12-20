@@ -220,7 +220,7 @@ final class AndroidAutoBrowseResponseParser {
 
     // Response layouts shared by Home and Library.
 
-    private static ProtoMessage sectionList(BrowseResponse response) {
+    static ProtoMessage sectionList(BrowseResponse response) {
         // Home's later shelves arrive as a section-list continuation, without the initial tab wrapper.
         var contents = response.getContinuationContents();
         if (!contents.hasSectionListRenderer()) contents = response.getContents();

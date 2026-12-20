@@ -110,6 +110,9 @@ val smartDownloadsPatch = patch(
         // 9.50.51 DefaultMusicAutoOfflineController.runAutoOffline. Return the same
         // deferred result as the native low-battery path, before acquiring the monitor.
         if (packageMetadata.versionName == "9.50.51") {
+            requireNotNull(mutableClassDefByOrNull("Lhmi;")).methods.single {
+                it.name == "<init>" && it.parameterTypes.size == 6 && it.parameterTypes[4].toString() == "Laach;"
+            }.addInstruction(1, "invoke-static { p5 }, Lapp/morphe/extension/music/patches/HistoryCheck;->accounts(Ljava/lang/Object;)V")
             val controller = requireNotNull(mutableClassDefByOrNull("Lhmt;"))
             controller.methods.single {
                 it.name == "d" && it.returnType == "I" &&

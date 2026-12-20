@@ -1,0 +1,1 @@
+package app.morphe.extension.shared.innertube; public class BrowseResponseOuterClass {public static class BrowseResponse{public static native BrowseResponse parseFrom(byte[] x);}}

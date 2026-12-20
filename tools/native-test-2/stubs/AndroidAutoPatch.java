@@ -1,0 +1,3 @@
+package app.morphe.extension.music.patches; public class AndroidAutoPatch {
+public interface PhoneBrowseClient {com.google.common.util.concurrent.ListenableFuture<PhoneBrowseResponse> patch_requestBrowseContinuation(String cursor,java.util.concurrent.Executor e);com.google.common.util.concurrent.ListenableFuture<PhoneBrowseResponse> patch_requestBrowse(String id,java.util.concurrent.Executor e);}
+public interface PhoneBrowseResponse {com.google.protobuf.MessageLite patch_getResponse();}}
