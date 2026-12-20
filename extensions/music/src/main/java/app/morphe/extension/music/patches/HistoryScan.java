@@ -15,6 +15,8 @@ final class HistoryScan implements Closeable {
     private final HistoryIndex index;
     final HistoryCounts counts;
     int pages, errors, emptyPages;
+    enum Status { COMPLETE, PARTIAL, ERROR }
+    Status status = Status.ERROR;
     boolean finished;
     private final java.util.Deque<String> pending = new java.util.ArrayDeque<>();
     private int loops;
@@ -26,7 +28,7 @@ final class HistoryScan implements Closeable {
     }
 
     String report(String reason) {
-        return pages+" trang · "+(errors+counts.malformed)+" lỗi · "+emptyPages+" trang không nhận diện mục\n"
+        return status+" · "+pages+" trang · "+(errors+counts.malformed)+" lỗi · "+emptyPages+" trang không nhận diện mục\n"
                 +counts.summary()+"\n"+reason;
     }
 
@@ -49,7 +51,7 @@ final class HistoryScan implements Closeable {
                 }
             }
             source.check();
-            int before=counts.rows;
+            int before=counts.withId;
             java.util.Set<String> next;
             try {
                 next=page.consume(counts);
@@ -60,9 +62,11 @@ final class HistoryScan implements Closeable {
             }
             page=null;
             pages++;
-            if (counts.rows==before) emptyPages++;
+            if (counts.withId==before) emptyPages++;
+            status = counts.distinct>0 ? Status.PARTIAL : Status.ERROR;
             pending.removeFirst();
             for (String cursor : next) {
+                if (cursor.length()>16384 || pending.size()>=128) { counts.unsupported++; continue; }
                 if (index.put('c',cursor,0)>=0) {
                     loops++;
                     errors++;
@@ -71,8 +75,11 @@ final class HistoryScan implements Closeable {
             if (pending.isEmpty()) {
                 finished=true;
                 if (loops>0) return report("Dừng · Mã phân trang lặp, kết quả một phần");
+                if (counts.unsupported>0) return report("Đã bỏ "+counts.unsupported+" mã không hỗ trợ hoặc quá giới hạn");
+                if (counts.distinct>0 && emptyPages==0 && counts.malformed==0 && counts.rows==counts.withId)
+                    status=Status.COMPLETE;
                 return report(counts.distinct==0 ? "Chưa xác nhận có lịch sử · Không thấy trang tiếp"
-                        : "Không thấy trang tiếp · Chỉ tính dữ liệu API trả về và đọc được");
+                        : "Hết chuỗi nhận diện được · Không xác nhận toàn bộ lịch sử tài khoản");
             }
             source.progress(report("Đang đọc · Chạm để tạm dừng"));
         }

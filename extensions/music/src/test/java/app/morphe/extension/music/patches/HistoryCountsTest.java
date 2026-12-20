@@ -65,6 +65,7 @@ public class HistoryCountsTest {
             assertEquals(java.util.List.of(1500L,1500L),m.delays);
             assertEquals(3,s.pages);
             assertEquals(5,s.counts.rows);
+            assertEquals(HistoryScan.Status.COMPLETE,s.status);
             assertEquals(5,s.counts.withId);
             assertEquals(4,s.counts.distinct);
             assertEquals(1,s.counts.audio);
@@ -80,6 +81,7 @@ public class HistoryCountsTest {
             Mock m=new Mock(); m.cycle=true;
             assertTrue(s.run(m).contains("lặp"));
             assertEquals(3,m.requests.size());
+            assertEquals(HistoryScan.Status.PARTIAL,s.status);
             assertEquals(1,s.errors);
         }
     }
@@ -90,6 +92,7 @@ public class HistoryCountsTest {
             assertEquals(java.util.List.of("","A","A","A","B"),m.requests);
             assertEquals(java.util.List.of(1500L,3000L,6000L,1500L),m.delays);
             assertEquals(5,s.counts.rows);
+            assertEquals(HistoryScan.Status.COMPLETE,s.status);
             assertEquals(2,s.errors);
         }
     }
@@ -102,6 +105,7 @@ public class HistoryCountsTest {
             s.run(m);
             assertEquals(3,s.pages);
             assertEquals(5,s.counts.rows);
+            assertEquals(HistoryScan.Status.COMPLETE,s.status);
             assertEquals("A",m.requests.get(4));
         }
     }
@@ -153,10 +157,10 @@ public class HistoryCountsTest {
         }
     }
 
-    @Test public void sectionAndShelfBranches() throws Exception {
+    @Test public void multipleSectionBranches() throws Exception {
         var data = new ByteArrayOutputStream();
         data.write(field(2,field(52047593,field(1,new byte[]{65}))));
-        data.write(field(1,field(91303872,field(3,field(52047593,field(1,new byte[]{66}))))));
+        data.write(field(2,field(52047593,field(1,new byte[]{66}))));
         try(var s=scan()) {
             Mock m=new Mock(){public HistoryScan.Page fetch(String c) {
                 requests.add(c);
@@ -180,5 +184,85 @@ public class HistoryCountsTest {
         var sections = new ProtoMessage(field(1,field(91303872,field(2,field(161429595,item.toByteArray())))));
         assertEquals("Example artist",HistoryCounts.artists(sections).get("aaaaaaaaaaa"));
         assertTrue(HistoryCounts.artists(new ProtoMessage(new byte[0])).isEmpty());
+    }
+
+    @Test public void stableScope() throws Exception {
+        String key=HistoryAccount.key("a","b","sync",false);
+        assertEquals(key,HistoryAccount.key(new String("a"),"b","sync",false));
+        assertNotEquals(key,HistoryAccount.key("ab","","sync",false));
+        assertNotEquals(key,HistoryAccount.key("a","b","other",false));
+        assertNull(HistoryAccount.key("a","b","sync",true));
+        assertNull(HistoryAccount.key(null,"b","sync",false));
+        assertNull(HistoryAccount.key("a","b","",false));
+    }
+
+    @Test public void isolatedSnapshot() throws Exception {
+        var p=new HistoryProfile();
+        p.pages=7; p.retryAt=128;
+        for(int i=0;i<2200;i++) p.heard("a"+(1000000000L+i),"Artist",i);
+        p.heard("a1000000000","Artist",3000);
+        assertEquals(HistoryProfile.CAP,p.songs.size());
+        var key=javax.crypto.KeyGenerator.getInstance("AES").generateKey();
+        byte[] bytes=HistoryVault.seal(key,"one",p);
+        assertFalse(new String(bytes,StandardCharsets.ISO_8859_1).contains("a1000000000"));
+        var restored=HistoryVault.open(key,"one",bytes);
+        assertEquals(7,restored.pages);
+        assertEquals(128,restored.retryAt);
+        assertEquals(2,restored.songs.get("a1000000000").plays);
+        assertThrows(javax.crypto.AEADBadTagException.class,()->HistoryVault.open(key,"two",bytes));
+        bytes[22]^=1;
+        assertThrows(javax.crypto.AEADBadTagException.class,()->HistoryVault.open(key,"one",bytes));
+    }
+
+    @Test public void audioProfileAndHome() throws Exception {
+        try(var reader=scan()) {
+            var p=new HistoryProfile();
+            reader.counts.profile=p;
+            reader.run(new Mock());
+            assertEquals(1,p.songs.size());
+            assertEquals(2,p.songs.get("aaaaaaaaaaa").plays);
+            p.recommend("unrelated","Unknown");
+            p.recommend("linked","Artist");
+            p.recommend("linked","Artist");
+            p.recommend("skip","Artist");
+            assertEquals(java.util.List.of("linked","aaaaaaaaaaa","unrelated"),p.choose(4,java.util.Set.of("skip")));
+            assertEquals(1,p.choose(1,java.util.Set.of()).size());
+            assertTrue(p.choose(0,java.util.Set.of()).isEmpty());
+        }
+    }
+
+    @Test public void queueEvidence() {
+        var q=new HistoryQueue("x",java.util.List.of("a","b","b","c"));
+        assertEquals(3,q.ids().size());
+        assertFalse(q.observe("y","a",HistoryQueue.State.COMPLETED));
+        assertFalse(q.observe("x","a",HistoryQueue.State.OFFLINE_PLAYABLE));
+        assertTrue(q.observe("x","b",HistoryQueue.State.ACCEPTED));
+        assertTrue(q.observe("x","b",HistoryQueue.State.DOWNLOADING));
+        assertTrue(q.observe("x","b",HistoryQueue.State.FAILED));
+        assertFalse(q.observe("x","b",HistoryQueue.State.COMPLETED));
+        var input=java.util.List.of("other","c","b","a");
+        assertEquals(java.util.List.of("a","c","other","b"),q.order(input,id->id));
+        assertEquals("other",input.get(0));
+        assertTrue(q.observe("x","a",HistoryQueue.State.COMPLETED));
+        assertEquals(0,q.count(HistoryQueue.State.OFFLINE_PLAYABLE));
+    }
+
+    @Test public void partialBranchAndUnknown() throws Exception {
+        try(var s=scan()) {
+            s.run(new Mock(){ public HistoryScan.Page fetch(String c) {
+                requests.add(c);
+                return counts -> {
+                    if(!c.isEmpty()) { counts.row(watch("aaaaaaaaaaa",1),"A",null); return next(""); }
+                    var bytes=new ByteArrayOutputStream();
+                    bytes.write(field(2,field(44,new byte[]{1})));
+                    bytes.write(field(2,field(52047593,field(1,new byte[]{65}))));
+                    return HistoryCounts.next(new ProtoMessage(bytes.toByteArray()),counts);
+                };
+            }});
+            assertEquals(HistoryScan.Status.PARTIAL,s.status);
+            assertEquals(1,s.counts.unsupported);
+            assertEquals(2,s.pages);
+            assertEquals(1,s.emptyPages);
+        }
     }
 }

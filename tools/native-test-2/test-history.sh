@@ -7,6 +7,6 @@ pkg=app/morphe/extension/music/patches
 out=$(mktemp -d)
 cp="$out:$j/protobuf.jar:$j/junit-4.13.2.jar:$j/hamcrest-core-1.3.jar"
 java -jar "$j/ecj-3.39.0.jar" -17 -nowarn -d "$out" -cp "$cp" \
-    "$src/main/java/$pkg"/{ProtoMessage,HistoryCounts,HistoryIndex,HistoryScan}.java \
+    "$src/main/java/$pkg"/{ProtoMessage,HistoryCounts,HistoryIndex,HistoryScan,HistoryAccount,HistoryProfile,HistoryQueue,HistoryVault}.java \
     "$src/test/java/$pkg/HistoryCountsTest.java"
 java -Xmx32m -cp "$cp" org.junit.runner.JUnitCore app.morphe.extension.music.patches.HistoryCountsTest

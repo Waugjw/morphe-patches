@@ -38,3 +38,8 @@ Path('extedit/'+p.name).write_text(s[:i]+'\n    invoke-static {p0}, Lapp/morphe/
 p=sd.parent/'AndroidAutoBrowseResponseParser.smali'
 s=p.read_text().replace('.method private static sectionList(','.method public static sectionList(')
 Path('extedit/'+p.name).write_text(s)
+
+p=sd.parent/'downloads/InAppDownloadState.smali'
+s=p.read_text()
+i=s.index('\n',s.index('.registers',s.index(' setTrackStore(')))
+Path('extedit/'+p.name).write_text(s[:i]+'\n    invoke-static {p0}, Lapp/morphe/extension/music/patches/HistorySync;->bindStore(Lapp/morphe/extension/music/patches/downloads/InAppDownloadState$TrackStore;)V\n'+s[i:])

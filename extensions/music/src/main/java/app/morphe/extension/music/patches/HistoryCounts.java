@@ -4,6 +4,8 @@ import java.io.IOException;
 
 final class HistoryCounts {
     private final HistoryIndex index;
+    HistoryProfile profile;
+    int unsupported;
     int rows, withId, distinct, audio, mv, other, titles, artists, malformed;
 
     HistoryCounts(HistoryIndex index) { this.index=index; }
@@ -17,6 +19,7 @@ final class HistoryCounts {
             int type=(int)watch.messagePath(136_656_028,136_657_325).varintField(2);
             int bits=(title!=null && !title.trim().isEmpty()?1:0) | (artist!=null && !artist.isEmpty()?2:0);
             int old=index.put('v',id,bits | (type>=1 && type<=3 ? 4:0));
+            if (profile!=null && type==1) profile.heard(id,artist,rows);
             withId++;
             if (old<0) { distinct++; old=0; }
             if ((old&1)==0 && (bits&1)!=0) titles++;
@@ -30,24 +33,23 @@ final class HistoryCounts {
     }
 
     static java.util.Set<String> next(ProtoMessage sections) {
-        java.util.Set<String> found = new java.util.LinkedHashSet<>();
-        for (ProtoMessage entry : sections.repeatedMessageField(2)) {
-            String cursor = entry.messageField(52_047_593).stringField(1);
-            if (cursor.isEmpty()) throw new IllegalArgumentException("Unsupported continuation");
-            found.add(cursor);
-        }
-        for (ProtoMessage section : sections.repeatedMessageField(1)) {
-            collect(section.messageField(91303872), 3, found);
-            collect(section.messageField(175617300), 4, found);
-        }
-        return found;
+        return next(sections, null);
     }
 
-    private static void collect(ProtoMessage shelf, int field, java.util.Set<String> found) {
-        for (ProtoMessage entry : shelf.repeatedMessageField(field)) {
-            String cursor = entry.messageField(52_047_593).stringField(1);
-            if (!cursor.isEmpty()) found.add(cursor);
+    // Laqhl.i is repeated field 2. Only Laqhn.c (Laott.e) is verified as next-page.
+    static java.util.Set<String> next(ProtoMessage sections, HistoryCounts stats) {
+        java.util.Set<String> found = new java.util.LinkedHashSet<>();
+        for (ProtoMessage entry : sections.repeatedMessageField(2)) {
+            try {
+                String cursor = entry.messageField(52_047_593).stringField(1);
+                if (cursor.isEmpty() || cursor.length()>16384 || found.size()>=128) throw new IllegalArgumentException("Unknown continuation");
+                found.add(cursor);
+            } catch (IllegalArgumentException unsupported) {
+                if (stats == null) throw unsupported;
+                stats.unsupported++;
+            }
         }
+        return found;
     }
 
     String summary() {

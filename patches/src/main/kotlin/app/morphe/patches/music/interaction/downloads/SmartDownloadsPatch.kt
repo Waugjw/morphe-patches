@@ -7,6 +7,7 @@
 
 package app.morphe.patches.music.interaction.downloads
 
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.mutableClassDefByOrNull
@@ -112,8 +113,32 @@ val smartDownloadsPatch = patch(
         if (packageMetadata.versionName == "9.50.51") {
             requireNotNull(mutableClassDefByOrNull("Lhmi;")).methods.single {
                 it.name == "<init>" && it.parameterTypes.size == 6 && it.parameterTypes[4].toString() == "Laach;"
-            }.addInstruction(1, "invoke-static { p5 }, Lapp/morphe/extension/music/patches/HistoryCheck;->accounts(Ljava/lang/Object;)V")
+            }.addInstructions(1, """
+                invoke-static { p5 }, Lapp/morphe/extension/music/patches/HistoryCheck;->accounts(Ljava/lang/Object;)V
+                invoke-static { p2, p3 }, Lapp/morphe/extension/music/patches/HistorySync;->start(Landroid/content/SharedPreferences;Landroid/content/Context;)V
+            """)
             val controller = requireNotNull(mutableClassDefByOrNull("Lhmt;"))
+            val native = "Lapp/morphe/extension/music/patches/HistoryNative;"
+            val register = "$native->register(Ljava/lang/Object;Ljava/lang/Object;)V"
+            requireNotNull(mutableClassDefByOrNull("Lhqo;")).methods.single {
+                it.name == "e" && it.parameterTypes.toString() == "[Laacg;, Lamcu;, Lahah;]"
+            }.addInstruction(0, "invoke-static { p1, p2 }, $register")
+            controller.methods.single {
+                it.name == "g" && it.parameterTypes.toString() == "[Laayh;, Ljava/lang/String;, Lamcu;, Lahah;]"
+            }.addInstruction(0, "invoke-static { p2, p3 }, $register")
+            val accept = requireNotNull(mutableClassDefByOrNull("Lhmq;")).methods.single { it.name == "accept" }
+            val ins = requireNotNull(accept.implementation).instructions.toList()
+            val indexes = ins.indices.filter {
+                (ins[it] as? ReferenceInstruction)?.reference.toString() == "Lamcw;->b:Laiyh;" &&
+                    (ins.getOrNull(it + 1) as? ReferenceInstruction)?.reference.toString().contains("->stream(Ljava/util/Collection;)")
+            }
+            check(indexes.size == 2)
+            indexes.reversed().forEach {
+                accept.addInstructions(it + 1, """
+                    invoke-static { v4, v1 }, $native->order(Ljava/lang/Object;Ljava/util/Collection;)Ljava/util/Collection;
+                    move-result-object v1
+                """)
+            }
             controller.methods.single {
                 it.name == "d" && it.returnType == "I" &&
                     it.parameterTypes.map { type -> type.toString() } == listOf("Z", "Ljava/lang/String;", "Laayh;")
@@ -127,7 +152,7 @@ val smartDownloadsPatch = patch(
                     const/4 v0, 0x1
                     return v0
                     :allowed
-                    nop
+                    invoke-static {}, Lapp/morphe/extension/music/patches/HistorySync;->kick()V
                 """
             )
         }

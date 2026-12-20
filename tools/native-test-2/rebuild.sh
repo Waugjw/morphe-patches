@@ -16,7 +16,7 @@ unzip -p base.mpp extensions/music.mpe >base-music.dex
 cp "$src/../../extensions/music/src/main/java/app/morphe/extension/music/patches/smartdownloads/NativeConditions.java" .
 ecj() { java -jar "$j/ecj-3.39.0.jar" -proc:none -nowarn "$@"; }
 music="$src/../../extensions/music/src/main/java/app/morphe/extension/music/patches"
-ecj -11 -cp "$j/android.jar:$j/protobuf.jar:$j/guava.jar" -d ext NativeConditions.java "$src"/stubs/*.java "$music"/{HistoryCheck,HistoryCounts,HistoryIndex,HistoryScan,ProtoMessage}.java
+ecj -11 -cp "$j/android.jar:$j/protobuf.jar:$j/guava.jar" -d ext NativeConditions.java "$src"/stubs/*.java "$music"/{HistoryCheck,HistoryCounts,HistoryIndex,HistoryScan,HistoryAccount,HistoryProfile,HistoryQueue,HistoryVault,HistorySync,HistoryNative,ProtoMessage}.java
 ecj -11 -cp "$j/cli.jar" -d helper "$src/NativeHook.java"
 ecj -17 -cp "$j/asm.jar:$j/dex.jar:$j/guava.jar" -d . "$src/Edit.java" "$src/Combine.java"
 java -cp ".:$j/asm.jar" Edit

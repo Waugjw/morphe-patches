@@ -17,8 +17,8 @@ import app.morphe.extension.shared.innertube.BrowseResponseOuterClass.BrowseResp
 /** Explicit read-only probe. Never call Home, change history settings, or submit downloads. */
 @SuppressWarnings("deprecation")
 public final class HistoryCheck {
-    private static volatile Object provider;
-    private static volatile PhoneBrowseClient client;
+    static volatile Object provider;
+    static volatile PhoneBrowseClient client;
 
     public static void accounts(Object value) { provider = value; }
     public static void bind(PhoneBrowseClient value) { client = value; }
@@ -36,11 +36,10 @@ public final class HistoryCheck {
         }
     };
 
-    private static Object active(Object source) throws Exception {
+    static String active(Object source) throws Exception {
         if (source == null) return null;
         Object value = Class.forName("aach").getMethod("e").invoke(source);
-        if (value == null || Boolean.TRUE.equals(Class.forName("aacg").getMethod("h").invoke(value))) return null;
-        return value;
+        return HistoryAccount.key(value);
     }
 
     private static void discard() {
@@ -61,6 +60,7 @@ public final class HistoryCheck {
     public static void attach(PreferenceGroup group) {
         String key = "morphe_history_check";
         if (group.findPreference(key) != null) return;
+        HistorySync.attach(group);
         Preference check = new Preference(group.getContext());
         check.setKey(key);
         check.setPersistent(false);
@@ -99,7 +99,7 @@ public final class HistoryCheck {
         report.setOnPreferenceClickListener(p -> {
             new android.app.AlertDialog.Builder(p.getContext())
                     .setTitle("History Check 2")
-                    .setMessage(last + "\n\nSố liệu chỉ phản ánh các mục đọc được. Không xác nhận toàn bộ lịch sử tài khoản.")
+                    .setMessage("Smart Downloads 2.0\n"+HistorySync.summary()+"\n\nKiểm tra thủ công\n"+last + "\n\nSố liệu chỉ phản ánh các mục đọc được. Không xác nhận toàn bộ lịch sử tài khoản.")
                     .setPositiveButton(android.R.string.ok, null).show();
             return true;
         });
@@ -153,11 +153,15 @@ public final class HistoryCheck {
     }
 
     private static void checkSession() throws Exception {
-        if (owner == null || provider != owner || account == null || active(owner) != account)
+        if (owner == null || account == null || !account.equals(active(provider)))
             throw new SecurityException();
     }
 
     private static String read(Context context) throws Exception {
+        return browse(context,saved,null);
+    }
+
+    static synchronized String browse(Context context, HistoryScan scan, HistorySync job) throws Exception {
         CountDownLatch ready = new CountDownLatch(1);
         ServiceConnection conn = new ServiceConnection() {
             public void onServiceConnected(ComponentName name, IBinder binder) { ready.countDown(); }
@@ -168,18 +172,18 @@ public final class HistoryCheck {
         boolean bound = context.bindService(intent,conn,Context.BIND_AUTO_CREATE);
         try {
             if (!bound || !ready.await(10,TimeUnit.SECONDS) || client == null) {
-                saved.errors++;
-                return saved.report("Kiểm tra patch Android Auto · Chạm để tiếp tục");
+                scan.errors++;
+                return scan.report("Kiểm tra patch Android Auto · Chạm để tiếp tục");
             }
             PhoneBrowseClient current = client;
-            return saved.run(new HistoryScan.Source() {
+            String result=scan.run(new HistoryScan.Source() {
                 public void check() throws Exception {
                     if (Thread.interrupted()) throw new InterruptedException();
-                    checkSession();
+                    if (job==null) checkSession(); else job.check();
                     if (current != client) throw new SecurityException();
                 }
                 public void waitMs(long ms) throws InterruptedException { Thread.sleep(ms); }
-                public void progress(String message) { main.post(() -> show(message)); }
+                public void progress(String message) { if (job==null) main.post(() -> show(message)); else job.progress(message); }
                 public HistoryScan.Page fetch(String cursor) throws Exception {
                     var future = cursor.isEmpty()
                             ? current.patch_requestBrowse("FEmusic_history",Runnable::run)
@@ -191,20 +195,23 @@ public final class HistoryCheck {
                     return counts -> consume(page, counts);
                 }
             });
+            if (job!=null && scan.pages>0) job.home(current);
+            return result;
         } finally { if (bound) context.unbindService(conn); }
     }
 
-    private static java.util.Set<String> consume(AndroidAutoPatch.PhoneBrowseResponse page, HistoryCounts counts) throws Exception {
+    static java.util.Set<String> consume(AndroidAutoPatch.PhoneBrowseResponse page, HistoryCounts counts) throws Exception {
         var response = BrowseResponse.parseFrom(page.patch_getResponse().toByteArray());
         ProtoMessage sections = AndroidAutoBrowseResponseParser.sectionList(response);
         java.util.Map<String,String> artists = HistoryCounts.artists(sections);
         for (var item : AndroidAutoBrowseResponseParser.libraryItems(response)) {
             byte[] play = item.tapStartsPlayback() ? item.tapCommandBytes() : item.playCommandBytes();
+            if (play==null) play=new byte[0];
             String artist = null;
             try { artist = artists.get(new ProtoMessage(play).messageField(48687757).stringField(1)); }
             catch (IllegalArgumentException ignored) { }
             counts.row(play, item.title(), artist);
         }
-        return HistoryCounts.next(sections);
+        return HistoryCounts.next(sections, counts);
     }
 }
