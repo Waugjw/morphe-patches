@@ -14,9 +14,9 @@ import app.morphe.extension.shared.innertube.BrowseResponseOuterClass.BrowseResp
 public final class HistorySync {
     private static final ScheduledExecutorService jobs=Executors.newSingleThreadScheduledExecutor();
     private static final AtomicBoolean busy=new AtomicBoolean();
-    private static volatile Context context;
+    static volatile Context context;
     private static volatile SharedPreferences prefs;
-    private static volatile TrackStore store;
+    static volatile TrackStore store;
     private static volatile HistoryQueue queue;
     private static volatile String status="Chờ Smart Downloads gốc";
     private static volatile int generation;
@@ -140,16 +140,6 @@ public final class HistorySync {
             check();
             queue=next;
 
-        } else inspect(queue);
-    }
-    private void inspect(HistoryQueue q) throws Exception {
-        TrackStore tracks=store;
-        if(tracks==null || !q.account.equals(scope())) return;
-        for(String id:q.ids()) {
-            if(q.state(id)!=HistoryQueue.State.QUEUED && q.state(id)!=HistoryQueue.State.SUBMITTED) continue;
-            try {
-                if(completed(tracks,id)) q.observe(account,id,HistoryQueue.State.COMPLETED);
-            } catch(ExecutionException | TimeoutException unavailable) { return; }
         }
     }
     private boolean completed(TrackStore tracks,String id) throws Exception {
@@ -159,7 +149,8 @@ public final class HistorySync {
         try {
             Object state=result.get(4,TimeUnit.SECONDS);
             if(version!=generation || !account.equals(scope()) || tracks!=store) throw new InterruptedException();
-            return state!=null && tracks.patch_isDownloadComplete(state);
+            if(state==null || tracks.patch_isDownloadComplete(state)) return true;
+            return !HistoryTransfer.fresh(tracks,state);
         } finally { if(!result.isDone()) result.cancel(true); }
     }
     void home(AndroidAutoPatch.PhoneBrowseClient client) throws Exception {

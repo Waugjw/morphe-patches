@@ -4,7 +4,7 @@ import java.util.*;
 
 /** States represent evidence, never a successful return from a void resolver. */
 final class HistoryQueue {
-    enum State { QUEUED, SUBMITTED, ACCEPTED, DOWNLOADING, COMPLETED, OFFLINE_PLAYABLE, FAILED }
+    enum State { QUEUED, SUBMITTED, ACCEPTED, DOWNLOADING, COMPLETED, OFFLINE_PLAYABLE, FAILED, REJECTED }
     final String account;
     private final Map<String,Integer> priorities = new LinkedHashMap<>();
     private final Map<String,State> states = new LinkedHashMap<>();
@@ -31,19 +31,28 @@ final class HistoryQueue {
         if(failed) { observe(scope,id,State.FAILED); return; }
         if(observe(scope,id,State.SUBMITTED)) submitted.add(id);
     }
+    private String trial="";
+    synchronized void timeout(String scope,String id) {
+        if(account.equals(scope) && submitted.contains(id))
+            trial="\n"+state(id)+" · Hết thời gian theo dõi · Chưa có kết quả cuối";
+    }
+    synchronized void finishTrial(String scope,String id,State outcome,String reason,String index) {
+        if(!submitted.contains(id) || !observe(scope,id,outcome)) return;
+        trial="\n"+outcome+" · "+reason+" · Chỉ mục bài đơn: "+index;
+    }
     synchronized String evidence() {
         int complete=0;
         for(String id:submitted) if(state(id)==State.COMPLETED) complete++;
         return "Phản hồi đúng phiên: "+responses+" · Nhóm bài đơn: "+groups
                 +"\nKhớp đề xuất: "+matches.size()+" · Có trong lệnh PPSDST: "+submitted.size()+" · Lỗi lưu: "+count(State.FAILED)
-                +"\nKho chung báo hoàn tất sau lệnh: "+complete;
+                +"\nKho chung báo hoàn tất sau lệnh: "+complete+trial;
     }
 
     synchronized boolean observe(String scope,String id,State update) {
         State before=states.get(id);
-        if (!account.equals(scope) || before==null || before==State.FAILED || before==State.OFFLINE_PLAYABLE) return false;
+        if (!account.equals(scope) || before==null || before==State.REJECTED || before==State.FAILED || before==State.OFFLINE_PLAYABLE) return false;
         if (update==State.OFFLINE_PLAYABLE && before!=State.COMPLETED) return false;
-        if (update.ordinal()<=before.ordinal() || (before==State.COMPLETED && update==State.FAILED)) return false;
+        if (update.ordinal()<=before.ordinal() || (before==State.COMPLETED && update!=State.OFFLINE_PLAYABLE)) return false;
         states.put(id,update);
         return true;
     }

@@ -99,9 +99,12 @@ public final class DownloadsPatch extends BaseInAppDownloadsPatch {
     @Nullable
     public static byte[] replaceDeclinedOfflinePlayerResponse(@Nullable Object playerResponse,
                                                                boolean saveStoryboards) {
-        byte[] response = BaseInAppDownloadsPatch.replaceDeclinedOfflinePlayerResponse(
-                playerResponse, saveStoryboards);
-        return response == null ? null : withSongDetails(response);
+        // No account-scoped request ID in this callback. Preserve Google's refusal.
+        return null;
+    }
+
+    public static byte[] unlockOfflineability(Object renderer) {
+        return HistoryTransfer.originalOnly() ? null : BaseInAppDownloadsPatch.unlockOfflineability(renderer);
     }
 
     /**

@@ -15,8 +15,9 @@ class HistorySync {
     static HistoryQueue inSession(){throw new AssertionError();}
 }
 class HistoryCheck { static Object provider; }
+class HistoryTransfer { static void monitor(HistoryQueue q){throw new AssertionError();} }
 JAVA
 java -jar "$j/ecj-3.39.0.jar" -17 -nowarn -d "$out" -cp "$cp" \
-    "$src/main/java/$pkg"/{ProtoMessage,HistoryCounts,HistoryIndex,HistoryScan,HistoryAccount,HistoryProfile,HistorySelector,HistoryQueue,HistoryVault,HistoryNative}.java "$out/Bridge.java" \
+    "$src/main/java/$pkg"/{ProtoMessage,HistoryCounts,HistoryIndex,HistoryScan,HistoryAccount,HistoryProfile,HistorySelector,HistoryOutcome,HistoryQueue,HistoryVault,HistoryNative}.java "$out/Bridge.java" \
     "$src/test/java/$pkg/HistoryCountsTest.java"
 java -Xmx32m -cp "$cp" org.junit.runner.JUnitCore app.morphe.extension.music.patches.HistoryCountsTest

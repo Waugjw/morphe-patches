@@ -129,78 +129,11 @@ public final class SmartDownloadsPatch {
         }
     }
 
-    /**
-     * Saves a song with the offline video endpoint of the app.
-     *
-     * @return If the save was started.
-     */
-    static boolean saveTrack(String videoId) {
-        InAppDownloadState.EndpointResolver endpointResolver = InAppDownloadState.getEndpointResolver();
-        List<CommandResolver> resolvers = new ArrayList<>();
-        if (endpointResolver == null) {
-            for (WeakReference<CommandResolver> ref : commandResolvers) {
-                CommandResolver r = ref.get();
-                if (r != null) {
-                    resolvers.add(r);
-                }
-            }
-            if (resolvers.isEmpty()) {
-                Logger.printDebug(() -> "saveTrack: no resolvers for " + videoId);
-                return false;
-            }
-        }
-
-        byte[] command = DownloadsPatch.saveVideoCommand(videoId);
-        Utils.runOnMainThreadNowOrLater(() -> {
-            try {
-                InAppDownloadState.EndpointResolver currentEndpoint = InAppDownloadState.getEndpointResolver();
-                if (currentEndpoint != null) {
-                    Logger.printDebug(() -> "saveTrack via EndpointResolver: " + videoId);
-                    currentEndpoint.patch_resolveCommand(command);
-                    return;
-                }
-                for (CommandResolver resolver : resolvers) {
-                    Logger.printDebug(() -> "saveTrack trying CommandResolver "
-                            + Integer.toHexString(System.identityHashCode(resolver)) + " for " + videoId);
-                    resolver.patch_resolveCommand(command);
-                    if (InAppDownloadState.getEndpointResolver() != null) {
-                        Logger.printDebug(() -> "CommandResolver initialized EndpointResolver for " + videoId);
-                        break;
-                    }
-                }
-                if (InAppDownloadState.getEndpointResolver() == null) {
-                    Logger.printDebug(() -> "saveTrack: CommandResolver finished without creating EndpointResolver for " + videoId);
-                }
-            } catch (Exception ex) {
-                Logger.printException(() -> "saveTrack failure: " + videoId, ex);
-            }
-        });
-        return true;
+    static void saveTrack(String videoId,SmartDownloadsManager manager) {
+        app.morphe.extension.music.patches.HistoryTransfer.start(manager,videoId);
     }
 
-    /**
-     * @return If the app created a download controller, which removes the songs.
-     */
-    static boolean canRemoveTracks() {
-        return trackRemover != null;
-    }
-
-    /**
-     * Removes a song that Smart downloads saved. Check {@link #canRemoveTracks()} first.
-     */
-    static void removeTrack(String videoId) {
-        TrackRemover remover = trackRemover;
-        if (remover == null) {
-            Logger.printException(() -> "No download controller to remove: " + videoId);
-            return;
-        }
-
-        Utils.runOnMainThreadNowOrLater(() -> {
-            try {
-                remover.patch_removeTrack(videoId, SAVED_VIDEOS_PLAYLIST_ID);
-            } catch (Exception ex) {
-                Logger.printException(() -> "removeTrack failure: " + videoId, ex);
-            }
-        });
-    }
+    // PPSV is shared with manual downloads. Legacy flags do not establish ownership.
+    static boolean canRemoveTracks() { return false; }
+    static void removeTrack(String videoId) { }
 }

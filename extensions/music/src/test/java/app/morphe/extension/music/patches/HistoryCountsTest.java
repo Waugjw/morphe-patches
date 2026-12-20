@@ -346,4 +346,60 @@ public class HistoryCountsTest {
         }).ids());
         assertNull(HistorySelector.mix(watch("aaaaaaaaaaa",1)));
     }
+    @Test public void postedIsNotDispatchedOrAccepted() {
+        var state=new java.util.concurrent.atomic.AtomicReference<>(HistoryOutcome.State.WAITING);
+        var posted=new java.util.ArrayDeque<Runnable>();
+        posted.add(()->state.set(HistoryOutcome.dispatch(()->assertEquals(HistoryOutcome.State.WAITING,state.get()))));
+        assertEquals(HistoryOutcome.State.WAITING,state.get());
+        posted.remove().run();
+        assertEquals(HistoryOutcome.State.DISPATCHED,state.get());
+        assertEquals(HistoryOutcome.State.FAILED,HistoryOutcome.dispatch(()->{throw new IllegalStateException();}));
+    }
+
+    @Test public void nativeEvidenceRequired() {
+        assertEquals(HistoryOutcome.State.WAITING,HistoryOutcome.classify("TRANSFER_WAITING_IN_QUEUE","TRANSFER_STATE_UNKNOWN",false));
+        assertEquals(HistoryOutcome.State.ACCEPTED,HistoryOutcome.classify("TRANSFER_WAITING_IN_QUEUE","TRANSFER_STATE_TRANSFER_IN_QUEUE",false));
+        assertEquals(HistoryOutcome.State.DOWNLOADING,HistoryOutcome.classify("TRANSFER_IN_PROGRESS","TRANSFER_STATE_TRANSFERRING",false));
+        assertEquals(HistoryOutcome.State.REJECTED,HistoryOutcome.classify("ERROR_POLICY","TRANSFER_STATE_FAILED",false));
+        assertEquals(HistoryOutcome.State.FAILED,HistoryOutcome.classify("ERROR_GENERIC","TRANSFER_STATE_FAILED",false));
+        assertEquals(HistoryOutcome.State.WAITING,HistoryOutcome.classify("PLAYABLE","TRANSFER_STATE_COMPLETE",false));
+        assertEquals(HistoryOutcome.State.WAITING,HistoryOutcome.classify("PLAYABLE","TRANSFER_STATE_UNKNOWN",true));
+        assertEquals(HistoryOutcome.State.COMPLETED,HistoryOutcome.classify("PLAYABLE","TRANSFER_STATE_COMPLETE",true));
+    }
+
+    private static ProtoMessage shelf(String rowId,String endpointId,int action,int allow) throws Exception {
+        var ep=new ByteArrayOutputStream();
+        ep.write(field(1,endpointId.getBytes(StandardCharsets.UTF_8)));
+        ep.write(new byte[]{16,(byte)action});
+        ep.write(field(4,field(60572968,new byte[]{8,(byte)allow})));
+        var row=new ByteArrayOutputStream();
+        row.write(field(5,watch(rowId,1)));
+        byte[] item=field(66441155,field(3,field(73080600,ep.toByteArray())));
+        row.write(field(9,field(66439850,field(1,item))));
+        return new ProtoMessage(field(1,field(91303872,field(2,field(161429595,row.toByteArray())))));
+    }
+    @Test public void onlyOriginalAllowedAddForSameRow() throws Exception {
+        String a="aaaaaaaaaaa",b="bbbbbbbbbbb";
+        assertNull(HistoryOutcome.command(shelf(a,b,1,1),a));
+        assertNull(HistoryOutcome.command(shelf(a,b,1,1),b));
+        assertNull(HistoryOutcome.command(shelf(a,a,2,1),a));
+        assertNull(HistoryOutcome.command(shelf(a,a,1,0),a));
+        var command=new ProtoMessage(HistoryOutcome.command(shelf(a,a,1,1),a));
+        assertEquals(a,command.messageField(73080600).stringField(1));
+        assertTrue(command.messageField(48687757).isEmpty());
+    }
+
+    @Test public void timeoutNeverInventsServerRejection() {
+        var q=new HistoryQueue("one",java.util.List.of("id"));
+        var item=new Object();
+        q.match("id",item);
+        q.dispatch("one","PPSDST","id",item,false);
+        q.timeout("one","id");
+        assertEquals(HistoryQueue.State.SUBMITTED,q.state("id"));
+        q.finishTrial("two","id",HistoryQueue.State.COMPLETED,"PLAYABLE","PRESENT");
+        assertEquals(HistoryQueue.State.SUBMITTED,q.state("id"));
+        q.finishTrial("one","id",HistoryQueue.State.REJECTED,"ERROR_POLICY","UNVERIFIED");
+        assertEquals(HistoryQueue.State.REJECTED,q.state("id"));
+        assertFalse(q.observe("one","id",HistoryQueue.State.COMPLETED));
+    }
 }

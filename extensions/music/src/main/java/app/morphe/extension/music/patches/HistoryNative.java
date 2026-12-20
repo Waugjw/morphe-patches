@@ -68,7 +68,7 @@ public final class HistoryNative {
                 Object track=item.getClass().getField("c").get(item);
                 if(track!=null) q.dispatch(q.account,playlist,(String)track.getClass().getField("c").get(track),item,failed);
             }
-            HistorySync.kick();
+            if(!failed) HistoryTransfer.monitor(q);
         } catch(Exception ignored) { }
     }
 
