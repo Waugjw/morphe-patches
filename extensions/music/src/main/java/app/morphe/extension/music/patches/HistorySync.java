@@ -42,7 +42,7 @@ public final class HistorySync {
         try {
             HistoryQueue q=queue;
             if(q==null || !q.account.equals(scope())) return "Chưa có danh sách ưu tiên cho phiên này";
-            return status+"\nỨng viên: "+q.ids().size()+" · Đã tải theo kho chung: "+q.count(HistoryQueue.State.COMPLETED)
+            return status+"\n"+q.evidence()+"\nỨng viên: "+q.ids().size()+" · Đã tải theo kho chung: "+q.count(HistoryQueue.State.COMPLETED)
                     +"\nChưa xác minh bộ sưu tập và khả năng phát ngoại tuyến.";
         } catch(Exception ignored) { return "Không xác minh được phiên"; }
     }
@@ -70,6 +70,10 @@ public final class HistorySync {
     }
     private static String scope() throws Exception {
         return prefs!=null && prefs.getBoolean(ENABLE,false) ? HistoryCheck.active(HistoryCheck.provider) : null;
+    }
+    static HistoryQueue inSession() throws Exception {
+        HistoryQueue q=queue;
+        return q!=null && q.account.equals(scope()) ? q : null;
     }
     static HistoryQueue current() throws Exception {
         HistoryQueue q=queue;
@@ -140,7 +144,7 @@ public final class HistorySync {
         TrackStore tracks=store;
         if(tracks==null || !q.account.equals(scope())) return;
         for(String id:q.ids()) {
-            if(q.state(id)!=HistoryQueue.State.QUEUED) continue;
+            if(q.state(id)!=HistoryQueue.State.QUEUED && q.state(id)!=HistoryQueue.State.SUBMITTED) continue;
             if(version!=generation || !q.account.equals(scope())) throw new SecurityException();
             var result=tracks.patch_readTrackState(id);
             try {

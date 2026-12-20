@@ -4,7 +4,7 @@ import java.util.*;
 
 /** States represent evidence, never a successful return from a void resolver. */
 final class HistoryQueue {
-    enum State { QUEUED, ACCEPTED, DOWNLOADING, COMPLETED, OFFLINE_PLAYABLE, FAILED }
+    enum State { QUEUED, SUBMITTED, ACCEPTED, DOWNLOADING, COMPLETED, OFFLINE_PLAYABLE, FAILED }
     final String account;
     private final Map<String,Integer> priorities = new LinkedHashMap<>();
     private final Map<String,State> states = new LinkedHashMap<>();
@@ -14,6 +14,29 @@ final class HistoryQueue {
             priorities.putIfAbsent(id,priorities.size());
             states.put(id,State.QUEUED);
         }
+    }
+
+    // Only correlate the original object from the account-verified singles group.
+    private final Map<String,java.lang.ref.WeakReference<Object>> matches=new HashMap<>();
+    private final Set<String> submitted=new HashSet<>();
+    private int responses, groups;
+    synchronized void response(int singles) { responses++; groups+=singles; }
+    synchronized void match(String id,Object item) {
+        if(item!=null && state(id)==State.QUEUED)
+            matches.put(id,new java.lang.ref.WeakReference<>(item));
+    }
+    synchronized void dispatch(String scope,String playlist,String id,Object item,boolean failed) {
+        if(!"PPSDST".equals(playlist) || item==null || !matches.containsKey(id)
+                || matches.get(id).get()!=item) return;
+        if(failed) { observe(scope,id,State.FAILED); return; }
+        if(observe(scope,id,State.SUBMITTED)) submitted.add(id);
+    }
+    synchronized String evidence() {
+        int complete=0;
+        for(String id:submitted) if(state(id)==State.COMPLETED) complete++;
+        return "Phản hồi đúng phiên: "+responses+" · Nhóm bài đơn: "+groups
+                +"\nKhớp đề xuất: "+matches.size()+" · Có trong lệnh PPSDST: "+submitted.size()+" · Lỗi lưu: "+count(State.FAILED)
+                +"\nKho chung báo hoàn tất sau lệnh: "+complete;
     }
 
     synchronized boolean observe(String scope,String id,State update) {

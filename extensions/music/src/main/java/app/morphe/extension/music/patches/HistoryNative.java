@@ -24,6 +24,7 @@ public final class HistoryNative {
                 Object singles=entry.getClass().getField("c").get(entry);
                 if (singles!=null) groups.add(new WeakReference<>(singles));
             }
+            queue.response(groups.size());
         } catch(Exception ignored) { groups.clear(); }
     }
 
@@ -38,10 +39,32 @@ public final class HistoryNative {
                     ids.put(item,(String)track.getClass().getField("c").get(track));
                 }
                 List<Object> result=queue.order(new ArrayList<Object>(entries),ids::get);
-                if (queue==HistorySync.current()) return result;
+                if (queue==HistorySync.current()) {
+                    for(Object item:entries) queue.match(ids.get(item),item);
+                    return result;
+                }
             }
         } catch(Exception ignored) { }
         return entries;
+    }
+
+    // hfz.jx, after aavm.a returned. This is NOT a download callback.
+    public static void submitted(Object request) { record(request,false); }
+    public static void saveFailed(Object request) { record(request,true); }
+
+    private static synchronized void record(Object request,boolean failed) {
+        try {
+            HistoryQueue q=registered;
+            if(q==null || q!=HistorySync.inSession()) return;
+            Class<?> type=request.getClass();
+            String playlist=(String)type.getField("c").get(request);
+            if(!"PPSDST".equals(playlist)) return;
+            for(Object item:(Iterable<?>)type.getField("f").get(request)) {
+                Object track=item.getClass().getField("c").get(item);
+                if(track!=null) q.dispatch(q.account,playlist,(String)track.getClass().getField("c").get(track),item,failed);
+            }
+            HistorySync.kick();
+        } catch(Exception ignored) { }
     }
 
     static synchronized void clear() { registered=null; groups.clear(); }

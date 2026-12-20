@@ -15,3 +15,9 @@ Experimental overlay over the pinned personal MPP. Enable Android Auto (phone br
 1. On a test account note existing manual and 1.0 tracks, slider, available storage and currently playing item. Enable Smart Downloads with Wi-Fi. Inspect Morphe history statistics after eligible idle time. Test network loss, app restart, account change and incognito. Never export responses or credentials.
 2. Compare a native suggestion with the device's actual Smart Downloads collection. Observe the real system notification, download completion and ownership separately. Reopen in airplane mode and play a previously uncached track beyond its first minute. A shared-store match alone fails this test.
 3. Exercise Oto Boost, Manual Song Replacement and playlist shelves. Check no manual or 1.0 tracks disappeared and no playback interruption or extra snackbar occurred.
+
+## Profile 4 — native command evidence
+
+In the six original 9.50.51 DEX files the only direct calls to hlr.l(Laoxs;Laozv;)Laoxf; are both in hfz.jx. hlr.l selects gwt.q("PPSDST"). aixi.cc appends the original Laoza to Laoxs.f. The new hooks inspect v4 after the dispatch block and immediately after move-exception on the two native "Failure saving smart downloaded single tracks" handlers. No change to the original exception handling or collection membership.
+
+Counts are per in-memory queue. Submission requires a match on the current account, PPSDST, video ID and exact original candidate object. Concurrent replacement or copies can undercount. The synchronous save error is distinct from an asynchronous download failure. Neither successful dispatch nor a later shared-store completion proves offline rights, membership or playback. Zero observed responses may mean the queue was not ready or identity could not be verified. No independent authorized submission path established when recommendations are absent.

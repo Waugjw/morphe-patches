@@ -265,4 +265,38 @@ public class HistoryCountsTest {
             assertEquals(1,s.emptyPages);
         }
     }
+    @Test public void nativeCommandRequiresExactCandidateAndScope() {
+        var q=new HistoryQueue("active",java.util.List.of("track","other"));
+        var payload=new String("native");
+        q.response(1);
+        q.match("track",payload);
+        q.dispatch("other","PPSDST","track",payload,false);
+        q.dispatch("active","manual","track",payload,false);
+        q.dispatch("active","PPSDST","track",new String("native"),false);
+        q.dispatch("active","PPSDST","other",payload,false);
+        assertEquals(2,q.count(HistoryQueue.State.QUEUED));
+        q.dispatch("active","PPSDST","track",payload,false);
+        q.dispatch("active","PPSDST","track",payload,false);
+        assertEquals(1,q.count(HistoryQueue.State.SUBMITTED));
+        assertEquals(0,q.count(HistoryQueue.State.ACCEPTED));
+        assertEquals(0,q.count(HistoryQueue.State.COMPLETED));
+        assertTrue(q.observe("active","track",HistoryQueue.State.COMPLETED));
+        assertTrue(q.evidence().contains("sau lệnh: 1"));
+        assertFalse(q.evidence().contains("track"));
+        assertEquals(0,q.count(HistoryQueue.State.OFFLINE_PLAYABLE));
+    }
+
+    @Test public void nativeSaveFailureAndPreexistingDownload() {
+        var q=new HistoryQueue("x",java.util.List.of("a","b"));
+        Object a=new Object(), b=new Object();
+        q.observe("x","b",HistoryQueue.State.COMPLETED);
+        q.match("a",a);
+        q.match("b",b);
+        q.dispatch("x","PPSDST","a",a,true);
+        q.dispatch("x","PPSDST","b",b,false);
+        assertEquals(HistoryQueue.State.FAILED,q.state("a"));
+        assertEquals(0,q.count(HistoryQueue.State.SUBMITTED));
+        assertTrue(q.evidence().contains("sau lệnh: 0"));
+        assertFalse(q.observe("x","a",HistoryQueue.State.COMPLETED));
+    }
 }

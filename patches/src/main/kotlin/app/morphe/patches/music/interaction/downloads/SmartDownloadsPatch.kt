@@ -126,6 +126,19 @@ val smartDownloadsPatch = patch(
             controller.methods.single {
                 it.name == "g" && it.parameterTypes.toString() == "[Laayh;, Ljava/lang/String;, Lamcu;, Lahah;]"
             }.addInstruction(0, "invoke-static { p2, p3 }, $register")
+            val send = requireNotNull(mutableClassDefByOrNull("Lhfz;")).methods.single { it.name == "jx" }
+            val code = requireNotNull(send.implementation).instructions.toList()
+            val calls = code.indices.filter {
+                (code[it] as? ReferenceInstruction)?.reference.toString() == "Lhlr;->l(Laoxs;Laozv;)Laoxf;" &&
+                    (code.getOrNull(it + 2) as? ReferenceInstruction)?.reference.toString() == "Laavm;->a(Laoxf;)Lavzl;"
+            }
+            check(calls.size == 2)
+            calls.reversed().forEach {
+                check(code[it + 9].opcode == com.android.tools.smali.dexlib2.Opcode.MOVE_EXCEPTION)
+                check((code[it + 7] as ReferenceInstruction).reference.toString().startsWith("Lawbl;->c("))
+                send.addInstruction(it + 10, "invoke-static { v4 }, $native->saveFailed(Ljava/lang/Object;)V")
+                send.addInstruction(it + 8, "invoke-static { v4 }, $native->submitted(Ljava/lang/Object;)V")
+            }
             val accept = requireNotNull(mutableClassDefByOrNull("Lhmq;")).methods.single { it.name == "accept" }
             val ins = requireNotNull(accept.implementation).instructions.toList()
             val indexes = ins.indices.filter {

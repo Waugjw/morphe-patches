@@ -19,6 +19,22 @@ public final class NativeHook {
   String reg=EXT+"HistoryNative;->register(Ljava/lang/Object;Ljava/lang/Object;)V";
   edit.addInstructions(method("Lhqo;","e","[Laacg;, Lamcu;, Lahah;]"),0,"invoke-static {p1,p2}, "+reg,end);
   edit.addInstructions(method("Lhmt;","g","[Laayh;, Ljava/lang/String;, Lamcu;, Lahah;]"),0,"invoke-static {p2,p3}, "+reg,end);
+  var send=method("Lhfz;","jx","[Ljava/lang/Object;]");
+  var code=send.getImplementation().getInstructions();
+  int calls=0;
+  for(int i=code.size()-4;i>=0;i--){
+   if(code.get(i) instanceof ReferenceInstruction &&
+       ((ReferenceInstruction)code.get(i)).getReference().toString().equals("Lhlr;->l(Laoxs;Laozv;)Laoxf;") &&
+       ((ReferenceInstruction)code.get(i+2)).getReference().toString().equals("Laavm;->a(Laoxf;)Lavzl;")){
+    if(!code.get(i+9).getOpcode().name().equals("MOVE_EXCEPTION") ||
+       !((ReferenceInstruction)code.get(i+7)).getReference().toString().startsWith("Lawbl;->c("))
+        throw new IllegalStateException("Unknown native save block");
+    edit.addInstructions(send,i+10,"invoke-static {v4}, "+EXT+"HistoryNative;->saveFailed(Ljava/lang/Object;)V",end);
+    edit.addInstructions(send,i+8,"invoke-static {v4}, "+EXT+"HistoryNative;->submitted(Ljava/lang/Object;)V",end);
+    calls++;
+   }
+  }
+  if(calls!=2) throw new IllegalStateException("Unexpected smart singles dispatch count");
   var accept=method("Lhmq;","accept","[Ljava/lang/Object;]");
   var ins=accept.getImplementation().getInstructions();
   int count=0;
