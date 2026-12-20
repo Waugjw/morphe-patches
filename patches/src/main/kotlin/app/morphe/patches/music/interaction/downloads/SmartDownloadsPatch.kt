@@ -9,6 +9,8 @@ package app.morphe.patches.music.interaction.downloads
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.patch.mutableClassDefByOrNull
+import app.morphe.patcher.patch.packageMetadata
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
@@ -105,6 +107,28 @@ val smartDownloadsPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
 
     execute {
+        // 9.50.51 DefaultMusicAutoOfflineController.runAutoOffline. Return the same
+        // deferred result as the native low-battery path, before acquiring the monitor.
+        if (packageMetadata.versionName == "9.50.51") {
+            val controller = requireNotNull(mutableClassDefByOrNull("Lhmt;"))
+            controller.methods.single {
+                it.name == "d" && it.returnType == "I" &&
+                    it.parameterTypes.map { type -> type.toString() } == listOf("Z", "Ljava/lang/String;", "Laayh;")
+            }.addInstructions(
+                0,
+                """
+                    iget-object v0, p0, Lhmt;->b:Landroid/content/Context;
+                    invoke-static { v0 }, Lapp/morphe/extension/music/patches/smartdownloads/NativeConditions;->allow(Landroid/content/Context;)Z
+                    move-result v0
+                    if-nez v0, :allowed
+                    const/4 v0, 0x1
+                    return v0
+                    :allowed
+                    nop
+                """
+            )
+        }
+
         // Counts the plays of the songs.
         musicVideoTimeHook(EXTENSION_CLASS, "onVideoTimeUpdate")
 

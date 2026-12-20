@@ -58,10 +58,6 @@ public final class SmartDownloadsManager {
     private static final int MIN_PLAY_THRESHOLD = 1;
     private static final double EXPLICIT_DEFAULT_SCORE = 50.0;
     private static final long MAINTENANCE_INTERVAL_MS = TimeUnit.MINUTES.toMillis(30);
-    /**
-     * Tracks that are not downloaded and were not played for this long are forgotten.
-     */
-    private static final long STALE_TRACK_DAYS = 90;
     private static final int THUMBNAIL_SIZE_PX = 120;
     /**
      * How long metadata of the next song can wait for its video id.
@@ -445,30 +441,10 @@ public final class SmartDownloadsManager {
     private void runMaintenance() {
         try {
             syncWithOfflineStorage();
-            final long now = System.currentTimeMillis();
-            store.removeStaleTracks(now - TimeUnit.DAYS.toMillis(STALE_TRACK_DAYS));
-
-            if (!SmartDownloadsPatch.canRemoveTracks()) return;
-
-            final int resetDays = Settings.SMART_DOWNLOADS_RESET_DAYS.get();
-            if (resetDays > 0 && now - store.getLastPersonalizationResetMs() >= TimeUnit.DAYS.toMillis(resetDays)) {
-                resetNow();
-                return;
-            }
-
-            CleanupMode cleanupMode = getCleanupMode();
-            if (cleanupMode == CleanupMode.NEVER) return;
+            if (!NativeConditions.cleanup(Utils.getContext()) || !SmartDownloadsPatch.canRemoveTracks()
+                    || getCleanupMode() == CleanupMode.NEVER) return;
 
             List<SmartDownloadTrack> tracks = store.getAllTracksSorted();
-            if (cleanupMode == CleanupMode.AUTOMATIC) {
-                String reason = str("morphe_music_smart_downloads_reason_inactive", getInactivityDays());
-                for (SmartDownloadTrack track : SmartCleanupEngine.findInactiveTracks(
-                        tracks, getInactivityDays(), getStorageMode(), now)) {
-                    evictTrack(track.videoId, reason);
-                }
-                tracks = store.getAllTracksSorted();
-            }
-
             String reason = str("morphe_music_smart_downloads_reason_limits");
             for (SmartDownloadTrack track : SmartCleanupEngine.findTracksOverLimits(
                     tracks, getMaxSongs(), getMaxStorageBytes(), getStorageMode(), false)) {
@@ -488,7 +464,8 @@ public final class SmartDownloadsManager {
         List<SmartDownloadTrack> overLimits = SmartCleanupEngine.findTracksOverLimits(
                 store.getAllTracksSorted(), getMaxSongs(), getMaxStorageBytes(), getStorageMode(), true);
         if (overLimits.isEmpty()) return true;
-        if (getCleanupMode() == CleanupMode.NEVER || !SmartDownloadsPatch.canRemoveTracks()) return false;
+        if (!NativeConditions.cleanup(Utils.getContext()) || getCleanupMode() == CleanupMode.NEVER
+                || !SmartDownloadsPatch.canRemoveTracks()) return false;
 
         String reason = str("morphe_music_smart_downloads_reason_limits");
         for (SmartDownloadTrack track : overLimits) {

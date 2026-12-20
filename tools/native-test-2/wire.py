@@ -1,0 +1,30 @@
+from pathlib import Path
+sd=Path('sm/app/morphe/extension/music/patches/smartdownloads')
+h='Lapp/morphe/extension/music/patches/smartdownloads/NativeConditions;'
+p=sd/'SmartDownloadsManager.smali'
+s=p.read_text()
+def check(reg,label):
+ return f'''    invoke-static {{}}, Lapp/morphe/extension/shared/Utils;->getContext()Landroid/content/Context;
+    move-result-object {reg}
+    invoke-static {{{reg}}}, {h}->cleanup(Landroid/content/Context;)Z
+    move-result {reg}
+    if-eqz {reg}, :{label}
+'''
+i=s.index('    invoke-static {}, Ljava/lang/System;->currentTimeMillis',s.index('.method private runMaintenance'))
+j=s.index('    invoke-static {}, Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsPatch;->canRemoveTracks',i)
+s=s[:i]+check('v2','cond_b6')+s[j:]
+i=s.index('    sget-object v2, Lapp/morphe/extension/music/settings/Settings;->SMART_DOWNLOADS_RESET_DAYS',i)
+s=s[:i]+s[s.index('    :cond_3c',i):]
+i=s.index('    sget-object v4, Lapp/morphe/extension/music/patches/smartdownloads/SmartCleanupEngine$CleanupMode;->AUTOMATIC',i)
+s=s[:i]+s[s.index('    :cond_88',i):]
+i=s.index('    :cond_1f\n',s.index('.method public makeRoomForNewTrack'))+len('    :cond_1f\n')
+s=s[:i]+check('v1','cond_4a')+s[i:]
+Path('extedit/'+p.name).write_text(s)
+p=sd/'../../settings/preference/SmartDownloadsStatusPreference.smali'
+s=p.read_text()
+i=s.index('    return-void',s.index('.method public constructor'))
+Path('extedit/'+p.name).write_text(s[:i]+'    invoke-static {p0}, '+h+'->attach(Landroid/preference/Preference;)V\n'+s[i:])
+p=next(Path('pt').rglob('SmartDownloadsPatchKt.smali'))
+s=p.read_text()
+i=s.index('\n',s.index('.registers',s.index('.method private static final smartDownloadsPatch$lambda$0$0()')))
+Path('ptedit/'+p.name).write_text(s[:i]+'\n    invoke-static {}, Lapp/morphe/patches/music/interaction/downloads/NativeHook;->install()V\n'+s[i:])

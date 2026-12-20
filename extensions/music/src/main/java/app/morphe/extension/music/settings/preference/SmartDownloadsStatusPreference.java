@@ -96,6 +96,7 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
 
     public SmartDownloadsStatusPreference(Context context, AttributeSet attrs) {
         super(context, attrs);
+        app.morphe.extension.music.patches.smartdownloads.NativeConditions.attach(this);
     }
 
     @Override
