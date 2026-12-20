@@ -299,4 +299,51 @@ public class HistoryCountsTest {
         assertTrue(q.evidence().contains("sau lệnh: 0"));
         assertFalse(q.observe("x","a",HistoryQueue.State.COMPLETED));
     }
+
+    public static class NativeResponse {
+        public java.util.List<NativeEntry> e=new java.util.ArrayList<>();
+    }
+    public static class NativeEntry { public Object c=new Object(); }
+
+    @Test public void independentPlanSurvivesEmptySmartResponse() throws Exception {
+        try(var reader=scan()) {
+            var profile=new HistoryProfile();
+            reader.counts.profile=profile;
+            reader.run(new Mock());
+            var artist=java.util.Map.of("hhhhhhhhhhh","Artist");
+            HistorySelector.audio(profile,watch("hhhhhhhhhhh",1),artist);
+            HistorySelector.audio(profile,watch("vvvvvvvvvvv",2),artist);
+            byte[] mix=field(48687626,field(2,"VLRDexample".getBytes(StandardCharsets.UTF_8)));
+            assertEquals("VLRDexample",HistorySelector.mix(mix));
+            HistorySelector.audio(profile,watch("mmmmmmmmmmm",1),artist);
+            HistorySelector.audio(profile,watch("hhhhhhhhhhh",1),java.util.Map.of());
+            var q=HistorySelector.plan("account",profile,3,id->false);
+            var expected=java.util.List.of("hhhhhhhhhhh","aaaaaaaaaaa","mmmmmmmmmmm");
+            assertEquals(expected,q.ids());
+            var response=new NativeResponse();
+            response.e.add(new NativeEntry());
+            assertEquals(1,HistoryNative.registerVerified(q,response));
+            response.e.clear();
+            assertEquals(0,HistoryNative.registerVerified(q,response));
+            assertEquals(expected,q.ids());
+            assertEquals(3,q.count(HistoryQueue.State.QUEUED));
+            assertEquals(0,q.count(HistoryQueue.State.SUBMITTED));
+            assertEquals(0,q.count(HistoryQueue.State.COMPLETED));
+        } finally { HistoryNative.clear(); }
+    }
+
+    @Test public void emptyHistoryAndDownloadedBeforeSliderLimit() throws Exception {
+        var p=new HistoryProfile();
+        for(String id:java.util.List.of("aaaaaaaaaaa","bbbbbbbbbbb","ccccccccccc"))
+            HistorySelector.audio(p,watch(id,1),java.util.Map.of());
+        var q=HistorySelector.plan("account",p,2,id->id.equals("aaaaaaaaaaa"));
+        assertEquals(java.util.List.of("bbbbbbbbbbb","ccccccccccc"),q.ids());
+        assertTrue(HistorySelector.plan("account",p,0,id->{throw new AssertionError();}).ids().isEmpty());
+        assertTrue(HistorySelector.plan("account",p,2,id->true).ids().isEmpty());
+        assertEquals(q.ids(),HistorySelector.plan("account",p,2,id->{
+            if(id.equals("aaaaaaaaaaa")) throw new java.util.concurrent.ExecutionException(new java.io.IOException());
+            return false;
+        }).ids());
+        assertNull(HistorySelector.mix(watch("aaaaaaaaaaa",1)));
+    }
 }

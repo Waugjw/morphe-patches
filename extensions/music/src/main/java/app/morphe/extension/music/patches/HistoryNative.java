@@ -18,14 +18,19 @@ public final class HistoryNative {
                 if (!identity.equals(Class.forName("aacg").getMethod("i").invoke(active))
                         || !queue.account.equals(HistoryAccount.key(active))) return;
             } else if (!queue.account.equals(HistoryAccount.key(identity))) return;
-            groups.clear();
-            registered=queue;
-            for(Object entry:(Iterable<?>)response.getClass().getField("e").get(response)) {
-                Object singles=entry.getClass().getField("c").get(entry);
-                if (singles!=null) groups.add(new WeakReference<>(singles));
-            }
-            queue.response(groups.size());
-        } catch(Exception ignored) { groups.clear(); }
+            registerVerified(queue,response);
+        } catch(Exception ignored) { clear(); }
+    }
+
+    static synchronized int registerVerified(HistoryQueue queue,Object response) throws Exception {
+        clear();
+        registered=queue;
+        for(Object entry:(Iterable<?>)response.getClass().getField("e").get(response)) {
+            Object singles=entry.getClass().getField("c").get(entry);
+            if (singles!=null) groups.add(new WeakReference<>(singles));
+        }
+        queue.response(groups.size());
+        return groups.size();
     }
 
     public static synchronized Collection<?> order(Object group,Collection<?> entries) {

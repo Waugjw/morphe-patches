@@ -172,10 +172,12 @@ public final class HistoryCheck {
         boolean bound = context.bindService(intent,conn,Context.BIND_AUTO_CREATE);
         try {
             if (!bound || !ready.await(10,TimeUnit.SECONDS) || client == null) {
+                if(scan==null) return "Home chưa sẵn sàng";
                 scan.errors++;
                 return scan.report("Kiểm tra patch Android Auto · Chạm để tiếp tục");
             }
             PhoneBrowseClient current = client;
+            if(scan==null) { job.home(current); return ""; }
             String result=scan.run(new HistoryScan.Source() {
                 public void check() throws Exception {
                     if (Thread.interrupted()) throw new InterruptedException();
@@ -195,7 +197,7 @@ public final class HistoryCheck {
                     return counts -> consume(page, counts);
                 }
             });
-            if (job!=null && scan.pages>0) job.home(current);
+            if (job!=null) job.home(current);
             return result;
         } finally { if (bound) context.unbindService(conn); }
     }

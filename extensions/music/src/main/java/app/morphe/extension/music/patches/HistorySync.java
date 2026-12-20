@@ -130,11 +130,13 @@ public final class HistorySync {
         }
         check();
         if(queue==null) {
-            if(scan==null) status="Hồ sơ cục bộ · "+profile.pages+" trang";
+            if(scan==null) {
+                status="Hồ sơ cục bộ · "+profile.pages+" trang";
+                HistoryCheck.browse(context,null,this);
+            }
             int slots=prefs.getInt(LIMIT,250);
-            List<String> plan=profile.choose(slots,Collections.emptySet());
-            HistoryQueue next=new HistoryQueue(account,plan);
-            inspect(next);
+            TrackStore tracks=store;
+            HistoryQueue next=HistorySelector.plan(account,profile,slots,id -> completed(tracks,id));
             check();
             queue=next;
 
@@ -145,17 +147,20 @@ public final class HistorySync {
         if(tracks==null || !q.account.equals(scope())) return;
         for(String id:q.ids()) {
             if(q.state(id)!=HistoryQueue.State.QUEUED && q.state(id)!=HistoryQueue.State.SUBMITTED) continue;
-            if(version!=generation || !q.account.equals(scope())) throw new SecurityException();
-            var result=tracks.patch_readTrackState(id);
             try {
-                Object state=result.get(4,TimeUnit.SECONDS);
-                if(version!=generation || !q.account.equals(scope())) throw new SecurityException();
-                if(tracks!=store) return;
-                if(state!=null && tracks.patch_isDownloadComplete(state))
-                    q.observe(account,id,HistoryQueue.State.COMPLETED);
-            } catch(ExecutionException | TimeoutException ex) { return; }
-            finally { if(!result.isDone()) result.cancel(true); }
+                if(completed(tracks,id)) q.observe(account,id,HistoryQueue.State.COMPLETED);
+            } catch(ExecutionException | TimeoutException unavailable) { return; }
         }
+    }
+    private boolean completed(TrackStore tracks,String id) throws Exception {
+        if(tracks==null) return false; // Unknown: native still must validate every candidate.
+        if(version!=generation || !account.equals(scope()) || tracks!=store) throw new InterruptedException();
+        var result=tracks.patch_readTrackState(id);
+        try {
+            Object state=result.get(4,TimeUnit.SECONDS);
+            if(version!=generation || !account.equals(scope()) || tracks!=store) throw new InterruptedException();
+            return state!=null && tracks.patch_isDownloadComplete(state);
+        } finally { if(!result.isDone()) result.cancel(true); }
     }
     void home(AndroidAutoPatch.PhoneBrowseClient client) throws Exception {
         String browse="FEmusic_home";
@@ -172,18 +177,11 @@ public final class HistorySync {
                 var items=page==0 ? AndroidAutoBrowseResponseParser.homePage(response).items()
                                   : AndroidAutoBrowseResponseParser.libraryItems(response);
                 browse=null;
-                for(var item:items) try {
+                for(var item:items) {
                     byte[] command=item.tapCommandBytes();
-                    var tap=new ProtoMessage(command==null ? new byte[0] : command);
-                    String list=tap.messageField(48687626).stringField(2);
-                    if(browse==null && list.startsWith("VLRD")) browse=list;
-                    byte[] play=item.tapStartsPlayback()?command:item.playCommandBytes();
-                    if(play==null) continue;
-                    var watch=new ProtoMessage(play).messageField(48687757);
-                    String id=watch.stringField(1);
-                    if(id.matches("[a-zA-Z0-9_-]{11}") && watch.messagePath(136656028,136657325).varintField(2)==1)
-                        profile.recommend(id,artists.get(id));
-                } catch(IllegalArgumentException ignored) {}
+                    if(page==0 && browse==null) browse=HistorySelector.mix(command);
+                    HistorySelector.audio(profile,item.tapStartsPlayback()?command:item.playCommandBytes(),artists);
+                }
             } catch(ExecutionException | TimeoutException | IllegalArgumentException ex) { return; }
             finally { if(!future.isDone()) future.cancel(true); }
         }

@@ -29,7 +29,9 @@ final class HistoryProfile {
     }
 
     void recommend(String id, String artist) {
-        if (home.size()<CAP) home.put(id,artist!=null && artist.length()<=64 ? artist : "");
+        if (home.size()>=CAP && !home.containsKey(id)) return;
+        if(artist!=null && !artist.isEmpty() && artist.length()<=64) home.put(id,artist);
+        else home.putIfAbsent(id,"");
     }
 
     List<String> choose(int slots, Set<String> skip) {
