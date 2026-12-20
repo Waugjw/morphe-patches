@@ -70,6 +70,18 @@ val changeStartPagePatch = patch(
                         move-result-object v$browseIdRegister
                     """
                 )
+                if (packageMetadata.versionName == "9.50.51") {
+                    // The native fallback loads Home after branching past the stored browse ID.
+                    val homeBrowseIdIndex = indexOfFirstStringInstructionOrThrow("FEmusic_home")
+                    val homeBrowseIdRegister = getInstruction<OneRegisterInstruction>(homeBrowseIdIndex).registerA
+                    addInstructions(
+                        homeBrowseIdIndex + 1,
+                        """
+                            invoke-static { v$homeBrowseIdRegister }, $EXTENSION_CLASS->overrideOfflineMixtapeFallback(Ljava/lang/String;)Ljava/lang/String;
+                            move-result-object v$homeBrowseIdRegister
+                        """
+                    )
+                }
             } else {
                 findInstructionIndicesReversed(Opcode.RETURN_OBJECT).forEach { returnIndex ->
                     val returnRegister = getInstruction<OneRegisterInstruction>(returnIndex).registerA
@@ -103,9 +115,29 @@ val changeStartPagePatch = patch(
             }
         }
 
+        if (packageMetadata.versionName == "9.50.51") {
+            OfflineMixtapePageRequestFingerprint.method.addInstructions(
+                0,
+                """
+                    move-object/from16 v0, p1
+                    iget-object v0, v0, Lasvm;->c:Ljava/lang/String;
+                    invoke-static { v0 }, $EXTENSION_CLASS->observeOfflineMixtapePageRequest(Ljava/lang/String;)V
+                """
+            )
+            OfflineMixtapePageDataFingerprint.method.addInstructions(
+                0,
+                """
+                    invoke-virtual/range { p1 .. p1 }, Laomg;->getPlaylistId()Ljava/lang/String;
+                    move-result-object v0
+                    move-object/from16 v1, p2
+                    invoke-static { v0, v1 }, $EXTENSION_CLASS->observeOfflineMixtapeData(Ljava/lang/String;Ljava/util/List;)V
+                """
+            )
+        }
+
         MusicActivityOnCreateFingerprint.method.addInstruction(
             0,
-            "invoke-static { p0, p1 }, $EXTENSION_CLASS->overrideIntentActionOnCreate(Landroid/app/Activity;Landroid/os/Bundle;)V"
+            "invoke-static/range { p0 .. p1 }, $EXTENSION_CLASS->overrideIntentActionOnCreate(Landroid/app/Activity;Landroid/os/Bundle;)V"
         )
     }
 }

@@ -196,6 +196,7 @@ public final class SmartDownloadStore {
             track.activeDayCount++;
             track.lastActiveDayEpoch = dayEpoch;
         }
+        if (track.firstPlayedMs == 0L) track.firstPlayedMs = nowMs;
         track.playCount++;
         track.lastPlayedMs = nowMs;
         track.isExcluded = false;
@@ -219,8 +220,7 @@ public final class SmartDownloadStore {
 
     public synchronized void markQualified(String videoId, final int priority) {
         ensureLoaded();
-        SmartDownloadTrack track = tracks.get(videoId);
-        if (track == null) return;
+        SmartDownloadTrack track = tracks.computeIfAbsent(videoId, SmartDownloadTrack::new);
         track.priorityLevel = priority;
         addActivityLocked("QUALIFIED", videoId, track.displayName(),
                 str("morphe_music_smart_downloads_activity_score", track.recommendationScore),

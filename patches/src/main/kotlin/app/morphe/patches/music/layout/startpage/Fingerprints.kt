@@ -38,3 +38,21 @@ internal object OpenInLibraryTabFingerprint : Fingerprint(
         )
     )
 )
+
+// YouTube Music 9.50.51 native offline playlist details service.
+internal object OfflineMixtapePageRequestFingerprint : Fingerprint(
+    definingClass = "Lhnd;",
+    name = "f",
+    returnType = "V",
+    parameters = listOf("Lasvm;", "Lmcn;"),
+    custom = { method, _ -> (method.implementation?.registerCount ?: 0) >= 4 },
+)
+
+// YouTube Music 9.50.51 native offline playlist page builder.
+internal object OfflineMixtapePageDataFingerprint : Fingerprint(
+    definingClass = "Lhnd;",
+    name = "d",
+    returnType = "Lamdg;",
+    parameters = listOf("Laomg;", "Ljava/util/List;", "Ljava/util/List;", "Z", "Lj\$/util/Optional;"),
+    custom = { method, _ -> (method.implementation?.registerCount ?: 0) >= 8 },
+)

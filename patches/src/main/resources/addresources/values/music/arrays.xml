@@ -44,6 +44,7 @@
         <item>@string/morphe_change_start_page_entry_new_releases</item>
         <item>@string/morphe_change_start_page_entry_new_releases_albums</item>
         <item>@string/morphe_change_start_page_entry_new_releases_videos</item>
+        <item>@string/morphe_change_start_page_entry_offline_mixtape</item>
         <item>@string/morphe_change_start_page_entry_playlists</item>
         <item>@string/morphe_change_start_page_entry_search</item>
         <item>@string/morphe_change_start_page_entry_subscriptions</item>
@@ -63,6 +64,7 @@
         <item>NEW_RELEASES</item>
         <item>NEW_RELEASES_ALBUMS</item>
         <item>NEW_RELEASES_VIDEOS</item>
+        <item>OFFLINE_MIXTAPE</item>
         <item>PLAYLISTS</item>
         <item>SEARCH</item>
         <item>SUBSCRIPTIONS</item>

@@ -9,7 +9,9 @@ package app.morphe.extension.music.patches;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import app.morphe.extension.shared.innertube.BrowseResponseOuterClass.BrowseResponse;
 import app.morphe.extension.shared.innertube.BrowseResponseOuterClass.TabRenderer;
@@ -75,9 +77,9 @@ final class AndroidAutoBrowseResponseParser {
     private static final int CARD_SHELF_CONTENT = 1;
     private static final int CARD_SHELF_ITEMS = 3;
     private static final int CARD_SHELF_HEADER = 5;
-    private static final int ROW_SHELF = 405_953_475;
+    static final int ROW_SHELF = 405_953_475;
     private static final int ROW_SHELF_HEADER = 5;
-    private static final int ROW_SHELF_ITEMS = 6;
+    static final int ROW_SHELF_ITEMS = 6;
     private static final int SHELF_HEADER_TITLE = 1;
     private static final int SHELF_HEADER_TAP = 5;
 
@@ -97,6 +99,10 @@ final class AndroidAutoBrowseResponseParser {
     static final int WATCH = 48_687_757;
     private static final int WATCH_VIDEO_ID = 1;
     private static final int WATCH_PLAYLIST_ID = 2;
+    private static final int WATCH_SUPPORTED_CONFIG = 136_656_028;
+    private static final int WATCH_MUSIC_CONFIG = 136_657_325;
+    private static final int MUSIC_VIDEO_TYPE = 2;
+    private static final long VIDEO_TYPE_AUDIO_TRACK = 1;
     static final int WATCH_PLAYLIST = 52_666_186;
     static final int PLAYLIST_ID = 1;
 
@@ -178,6 +184,30 @@ final class AndroidAutoBrowseResponseParser {
             if (!continuation.isEmpty()) break;
         }
         return new HomePage(List.copyOf(items), continuation);
+    }
+
+    /** Home recommendations explicitly marked as audio tracks, in their original order. */
+    static List<String> homeSongVideoIds(HomePage page, int limit) {
+        if (limit <= 0) return List.of();
+        Set<String> ids = new LinkedHashSet<>();
+        for (BrowseItem item : page.items()) {
+            if (!item.tapStartsPlayback()) continue;
+            try {
+                ProtoMessage command = new ProtoMessage(item.tapCommandBytes());
+                ProtoMessage watch = command.messageField(WATCH);
+                String videoId = watch.stringField(WATCH_VIDEO_ID);
+                if (command.messageField(BROWSE).isEmpty()
+                        && !videoId.isBlank()
+                        && watch.messagePath(WATCH_SUPPORTED_CONFIG, WATCH_MUSIC_CONFIG)
+                                .varintField(MUSIC_VIDEO_TYPE) == VIDEO_TYPE_AUDIO_TRACK) {
+                    ids.add(videoId);
+                    if (ids.size() == limit) break;
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Skip the row if its watch metadata is malformed.
+            }
+        }
+        return List.copyOf(ids);
     }
 
     /**

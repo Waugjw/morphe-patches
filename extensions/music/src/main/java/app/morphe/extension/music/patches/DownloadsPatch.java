@@ -13,6 +13,7 @@ import static app.morphe.extension.shared.StringRef.str;
 import android.app.Activity;
 import android.net.Uri;
 import android.util.Base64;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 
@@ -58,6 +59,7 @@ public final class DownloadsPatch extends BaseInAppDownloadsPatch {
     private static final String ELEMENTS_SENDER_VIEW =
             "com.google.android.libraries.youtube.rendering.elements.sender_view";
     private static final int IGNORE_DOUBLE_CLICK_DURATION_MS = 1000;
+    private static final String DOWNLOAD_SOURCE_LOG_TAG = "MorpheDownloadSource";
 
     /**
      * Command that does nothing, which replaces a command that was handled.
@@ -338,7 +340,17 @@ public final class DownloadsPatch extends BaseInAppDownloadsPatch {
         if (Settings.EXTERNAL_DOWNLOADER_MENU.get()) {
             return null;
         }
-        return BaseInAppDownloadsPatch.replaceOfflineUpsell(command, response);
+        byte[] replacement = BaseInAppDownloadsPatch.replaceOfflineUpsell(command, response);
+        if (replacement != null) {
+            logDownloadSource("offline_response_replaced");
+        }
+        return replacement;
+    }
+
+    private static void logDownloadSource(String source) {
+        if (Log.isLoggable(DOWNLOAD_SOURCE_LOG_TAG, Log.DEBUG)) {
+            Log.d(DOWNLOAD_SOURCE_LOG_TAG, source);
+        }
     }
 
     /**
@@ -475,6 +487,7 @@ public final class DownloadsPatch extends BaseInAppDownloadsPatch {
                     }
                     // Commands the app resolves itself have no sender view.
                     if (map != null && map.get(ELEMENTS_SENDER_VIEW) instanceof View) {
+                        logDownloadSource("original_endpoint_at_resolver");
                         InAppDownloadState.onDownloadTapped(videoId);
                     }
                 }
@@ -529,6 +542,7 @@ public final class DownloadsPatch extends BaseInAppDownloadsPatch {
         }
         if (isInAppDownloadMode()) {
             InAppDownloadState.onDownloadTapped(videoId);
+            logDownloadSource("morphe_generated_endpoint");
             return saveVideoCommand(videoId);
         }
         return null;

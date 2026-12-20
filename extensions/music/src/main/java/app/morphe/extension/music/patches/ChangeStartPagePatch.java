@@ -15,6 +15,8 @@ import android.os.Bundle;
 
 import androidx.annotation.Nullable;
 
+import java.util.List;
+
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
@@ -41,7 +43,8 @@ public final class ChangeStartPagePatch extends BaseChangeStartPagePatch {
         UPLOADS("FEmusic_library_privately_owned_landing", TRUE),
         EPISODES_FOR_LATER("VLSE", TRUE),
         LIKED_MUSIC("VLLM", TRUE),
-        SEARCH("", false);
+        SEARCH("", false),
+        OFFLINE_MIXTAPE("FEoffline_mixtape", TRUE);
 
         final String id;
 
@@ -103,7 +106,37 @@ public final class ChangeStartPagePatch extends BaseChangeStartPagePatch {
         }
 
         StartPage startPage = Settings.CHANGE_START_PAGE.get();
+        if (startPage == StartPage.OFFLINE_MIXTAPE) {
+            return overrideOfflineMixtapeFallback(original);
+        }
         return processBrowseId(original, TRUE.equals(startPage.isBrowseId), startPage.id, startPage.name());
+    }
+
+    public static String overrideOfflineMixtapeFallback(@Nullable String original) {
+        if (!"FEmusic_home".equals(original) || !isOfflineMixtapeProbeEnabled()) {
+            return original;
+        }
+        Logger.printInfo(() -> "Offline Mixtape test: requesting FEoffline_mixtape");
+        return StartPage.OFFLINE_MIXTAPE.id;
+    }
+
+    private static boolean isOfflineMixtapeProbeEnabled() {
+        return Settings.CHANGE_START_PAGE.get() == StartPage.OFFLINE_MIXTAPE
+                && "9.50.51".equals(Utils.getAppVersionName());
+    }
+
+    public static void observeOfflineMixtapePageRequest(String playlistId) {
+        if ("PPOM".equals(playlistId) && isOfflineMixtapeProbeEnabled()) {
+            Logger.printInfo(() -> "Offline Mixtape test: native details requested PPOM");
+        }
+    }
+
+    public static void observeOfflineMixtapeData(String playlistId, List<?> tracks) {
+        if ("PPOM".equals(playlistId) && isOfflineMixtapeProbeEnabled()) {
+            Logger.printInfo(() -> tracks == null || tracks.isEmpty()
+                    ? "Offline Mixtape test: native page builder received no tracks"
+                    : "Offline Mixtape test: native page builder received tracks");
+        }
     }
 
     /**
