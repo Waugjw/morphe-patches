@@ -12,10 +12,12 @@ import app.morphe.patcher.InstructionLocation.MatchAfterWithin
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
+import app.morphe.patcher.newInstance
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.addPatchInterface
+import app.morphe.patcher.util.registersUsed
 import app.morphe.util.findInstructionIndicesReversedOrThrow
 import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
 import app.morphe.patcher.util.proxy.mutableTypes.MutableField.Companion.toMutable
@@ -45,7 +47,9 @@ import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.immutable.ImmutableField
 import com.android.tools.smali.dexlib2.immutable.reference.ImmutableFieldReference
 
@@ -345,7 +349,11 @@ private fun hookPlaylistShelf() {
         owner.addPatchInterface(
             SHELF_OWNER, "patch_shelfPlaylist", """
                 iget-object v0, p0, $shelf
+                if-eqz v0, :none
                 iget-object v0, v0, $playlistId
+                return-object v0
+                :none
+                const/4 v0, 0x0
                 return-object v0
             """
         )
@@ -387,11 +395,35 @@ private fun hookPlaylistShelf() {
             )
         }
 
-        owner.methods.filter { method -> method.name == "<init>" }.forEach { constructor ->
-            constructor.findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
-                constructor.addInstructions(index, "invoke-static/range { p0 .. p0 }, $SHELF->register($SHELF_OWNER)V")
+        val constructionSites = Fingerprint(
+            filters = listOf(newInstance(owner.type), methodCall(definingClass = owner.type, name = "<init>"))
+        ).matchAll()
+        check(constructionSites.isNotEmpty()) { "Missing playlist shelf construction sites" }
+        constructionSites.forEach { match ->
+            val method = match.method
+            method.findInstructionIndicesReversedOrThrow {
+                val reference = (this as? ReferenceInstruction)?.reference as? MethodReference
+                (opcode == Opcode.INVOKE_DIRECT || opcode == Opcode.INVOKE_DIRECT_RANGE) &&
+                    reference?.name == "<init>" && reference.definingClass == owner.type
+            }.forEach { index ->
+                val register = method.implementation!!.instructions[index].registersUsed.first()
+                method.addInstructions(
+                    index + 1, "invoke-static/range { v$register .. v$register }, $SHELF->register(Ljava/lang/Object;)V"
+                )
             }
         }
+
+        val dispose = Fingerprint(
+            definingClass = owner.type,
+            returnType = "V",
+            parameters = emptyList(),
+            filters = listOf(
+                methodCall(name = "dispose", parameters = emptyList(), returnType = "V"),
+                methodCall(definingClass = owner.superclass!!, opcode = Opcode.INVOKE_SUPER,
+                    parameters = emptyList(), returnType = "V")
+            )
+        ).method
+        dispose.addInstructions(0, "invoke-static/range { p0 .. p0 }, $SHELF->unregister($SHELF_OWNER)V")
     }
 
     mutableClassDefBy(rowType).apply {

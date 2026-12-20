@@ -13,6 +13,7 @@ import static app.morphe.extension.music.patches.PlaylistDisplay.without;
 
 import androidx.annotation.Nullable;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,7 @@ import java.util.WeakHashMap;
 import app.morphe.extension.music.patches.PlaylistTagsProto.Entry;
 import app.morphe.extension.music.patches.ReplacementMappings.Selection;
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.innertube.Menu.MenuText;
 import app.morphe.extension.shared.innertube.Menu.MenuTextRun;
 
@@ -173,31 +175,63 @@ public final class PlaylistShelfBinding {
      * Injection point.
      * Called when a shelf is created. Rows restored from the app cache skip the batch conversion.
      */
-    public static void register(Owner owner) {
+    public static void register(Object shelf) {
+        if (!(shelf instanceof Owner owner)) return;
         synchronized (owners) {
-            owners.put(owner, Boolean.TRUE);
+            if (owners.putIfAbsent(owner, Boolean.TRUE) != null) return;
+            ManualSongReplacementPatch.listenForToggle();
+            WeakReference<Owner> reference = new WeakReference<>(owner);
+            Utils.runOnMainThread(() -> {
+                Owner current = reference.get();
+                if (current != null) refreshRegistered(current, null);
+            });
         }
-        ManualSongReplacementPatch.listenForToggle();
-        refresh(owner, null);
+    }
+
+    /** Injection point called when the shelf controller is disposed. */
+    public static void unregister(Owner owner) {
+        synchronized (owners) {
+            owners.put(owner, Boolean.FALSE);
+        }
+    }
+
+    private static boolean registered(Owner owner) {
+        synchronized (owners) {
+            return Boolean.TRUE.equals(owners.get(owner));
+        }
+    }
+
+    private static void refreshRegistered(Owner owner, @Nullable String source) {
+        if (!registered(owner)) return;
+        try {
+            refresh(owner, source);
+        } catch (Exception ex) {
+            Logger.printException(() -> "Could not refresh playlist shelf", ex);
+        }
     }
 
     private static void refresh(Owner owner, @Nullable String source) {
         String playlist = owner.patch_shelfPlaylist();
+        if (playlist == null || !PlaylistTagsProto.isPlaylistId(playlist)) return;
         List<Object> sources = owner.patch_shelfSources();
         List<Object> items = owner.patch_shelfItems();
+        if (sources == null || items == null) return;
+        boolean enabled = ManualSongReplacementPatch.enabled();
         for (int i = 0; i < items.size(); i++) {
             Object old = items.get(i);
             Item item = item(old);
-            if (item == null || playlist == null) continue;
+            if (item == null || !enabled && item.patch_shelfState() == null) continue;
             State state = state(item, playlist);
             if (state == null || source != null && !source.equals(state.entry.video())) continue;
             Object rendered = prepare(old, playlist);
             if (rendered == old) continue;
+            if (!registered(owner)) return;
             // Compare by identity, as duplicate tracks are equal.
             for (int j = 0; j < sources.size(); j++) {
                 if (sources.get(j) == old) sources.set(j, rendered);
             }
             owner.patch_updateShelf(i, rendered);
+            if (!registered(owner)) return;
         }
     }
 
@@ -206,16 +240,16 @@ public final class PlaylistShelfBinding {
      */
     static void refresh(@Nullable String source) {
         PlaylistMenuContext.refresh(source);
+        refreshShelves(source);
+    }
+
+    static void refreshShelves(@Nullable String source) {
         List<Owner> snapshot;
         synchronized (owners) {
             snapshot = new ArrayList<>(owners.keySet());
         }
         for (Owner owner : snapshot) {
-            try {
-                refresh(owner, source);
-            } catch (Exception ex) {
-                Logger.printException(() -> "Could not refresh playlist shelf", ex);
-            }
+            refreshRegistered(owner, source);
         }
     }
 

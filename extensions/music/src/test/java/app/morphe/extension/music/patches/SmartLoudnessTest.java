@@ -52,6 +52,16 @@ public class SmartLoudnessTest {
     }
 
     @Test
+    public void otoBoostClampsPercentAndCombinedGain() {
+        assertEquals(0.0f, SmartLoudnessPatch.otoBoostDb(-1), 0.0f);
+        assertEquals(12.0f, SmartLoudnessPatch.otoBoostDb(50), 0.0f);
+        assertEquals(24.0f, SmartLoudnessPatch.otoBoostDb(150), 0.0f);
+        assertEquals(1200, SmartLoudnessPatch.otoEffectGainMb(-3.0f, 50));
+        assertEquals(1500, SmartLoudnessPatch.otoEffectGainMb(3.0f, 50));
+        assertEquals(2400, SmartLoudnessPatch.otoEffectGainMb(6.0f, 100));
+    }
+
+    @Test
     public void gainRampUsesBoundedStepsInBothDirections() {
         assertEquals(25, SmartLoudnessPatch.nextGainMb(0, 602));
         assertEquals(602, SmartLoudnessPatch.nextGainMb(600, 602));

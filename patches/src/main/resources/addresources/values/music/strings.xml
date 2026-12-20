@@ -1354,6 +1354,9 @@ Turning crossfade on changes these settings for you. The app restarts when you l
     <string name="morphe_music_smart_loudness_song_boost">Song volume boost</string>
     <string name="morphe_music_smart_loudness_song_boost_value" translatable="false">+%1$s%% (+%2$.1f dB)</string>
     <string name="morphe_music_smart_loudness_song_boost_summary">Requests up to twice the signal amplitude (+6 dB). Higher gain can cause clipping, especially on loud tracks.</string>
+    <string name="morphe_music_smart_loudness_oto_boost">Oto-style strong boost (experimental)</string>
+    <string name="morphe_music_smart_loudness_oto_boost_summary">Uses Android LoudnessEnhancer. Up to +24 dB requested, with compression; real loudness depends on the audio and output device. Start low.</string>
+    <string name="morphe_music_smart_loudness_oto_boost_confirm">Enable stronger experimental boost? It uses the Android LoudnessEnhancer path with up to +24 dB requested gain, like Oto Music 5.1.2. Boost resets to 0%. Increase slowly: loud sound can damage your hearing, headphones or speakers.</string>
     <string name="morphe_music_smart_loudness_song_boost_confirm">Boost all songs by %s%%? Higher gain can cause clipping and distortion. High volume can damage your hearing, speakers and headphones.</string>
 
     <!-- interaction.downloads.smartDownloadsPatch -->

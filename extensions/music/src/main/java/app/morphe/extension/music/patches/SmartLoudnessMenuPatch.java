@@ -290,8 +290,39 @@ public final class SmartLoudnessMenuPatch {
             }
         });
         content.addView(slider);
-        content.addView(CustomDialog.createText(context,
-                str("morphe_music_smart_loudness_song_boost_summary"), TEXT_SIZE_BODY));
+        TextView boostSummary = CustomDialog.createText(context,
+                str(Settings.SMART_LOUDNESS_OTO_BOOST.get()
+                        ? "morphe_music_smart_loudness_oto_boost_summary"
+                        : "morphe_music_smart_loudness_song_boost_summary"), TEXT_SIZE_BODY);
+        content.addView(boostSummary);
+
+        Switch otoSwitch = CustomDialog.createSwitch(context,
+                str("morphe_music_smart_loudness_oto_boost"),
+                Settings.SMART_LOUDNESS_OTO_BOOST.get());
+        otoSwitch.setOnClickListener(view -> {
+            if (!otoSwitch.isChecked()) {
+                Settings.SMART_LOUDNESS_OTO_BOOST.save(false);
+                boostValue.setText(songBoostText(slider.getProgress()));
+                boostSummary.setText(str("morphe_music_smart_loudness_song_boost_summary"));
+                return;
+            }
+            // Never promote a pre-existing 100% (+6 dB) setting straight to +24 dB.
+            otoSwitch.setChecked(false);
+            new CustomDialog.Builder(context)
+                    .setTitle(str("morphe_music_smart_loudness_oto_boost"))
+                    .setMessage(str("morphe_music_smart_loudness_oto_boost_confirm"))
+                    .setOkButton(() -> {
+                        Settings.SMART_LOUDNESS_SONG_BOOST.save(0);
+                        slider.setProgress(0);
+                        Settings.SMART_LOUDNESS_OTO_BOOST.save(true);
+                        otoSwitch.setChecked(true);
+                        boostValue.setText(songBoostText(0));
+                        boostSummary.setText(str("morphe_music_smart_loudness_oto_boost_summary"));
+                    })
+                    .setCancelButton()
+                    .show();
+        });
+        content.addView(otoSwitch);
     }
 
     private static void saveSongBoost(SeekBar slider) {
@@ -317,7 +348,7 @@ public final class SmartLoudnessMenuPatch {
     }
 
     private static String songBoostText(int percent) {
-        return str("morphe_music_smart_loudness_song_boost_value", percent, SmartLoudnessPatch.songBoostDb(percent));
+        return str("morphe_music_smart_loudness_song_boost_value", percent, SmartLoudnessPatch.displayedBoostDb(percent));
     }
 
     private static boolean needsHighGainConfirmation(int gain) {

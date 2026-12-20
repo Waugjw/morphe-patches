@@ -102,6 +102,7 @@ public final class SmartLoudnessPatch {
     private static final float LIMITER_THRESHOLD_DB = -3.0f;
     private static final int GAIN_STEP_MB = 25;
     private static final int GAIN_STEP_INTERVAL_MS = 25;
+    private static final int MAX_OTO_BOOST_MB = 2400;
 
     private static final SharedPreferences.OnSharedPreferenceChangeListener settingListener = (prefs, key) -> {
         if (key == null || Settings.SMART_LOUDNESS_TARGET.key.equals(key)
@@ -109,6 +110,7 @@ public final class SmartLoudnessPatch {
                 || Settings.SMART_LOUDNESS_AUTO_LIMIT.key.equals(key)
                 || Settings.SMART_LOUDNESS_CONFIRMED_GAIN.key.equals(key)
                 || Settings.SMART_LOUDNESS_SONG_BOOST.key.equals(key)
+                || Settings.SMART_LOUDNESS_OTO_BOOST.key.equals(key)
                 || Settings.CROSSFADE_ENABLED.key.equals(key)
                 || Settings.DISABLE_LOUDNESS_NORMALIZATION.key.equals(key)
                 || Settings.CASTING.key.equals(key)) {
@@ -124,8 +126,10 @@ public final class SmartLoudnessPatch {
      * Turning Smart loudness on or off restarts the app, so the hooks do nothing while it is off.
      */
     private static boolean canAdjust() {
+        // Boost may work independently from track loudness normalization.
         return Settings.SMART_LOUDNESS.get()
-                && !Settings.DISABLE_LOUDNESS_NORMALIZATION.get()
+                && (!Settings.DISABLE_LOUDNESS_NORMALIZATION.get()
+                    || Settings.SMART_LOUDNESS_OTO_BOOST.get() && songBoostPercent() > 0)
                 && !CastingPatch.isStreamingToSpeaker();
     }
 
@@ -142,6 +146,20 @@ public final class SmartLoudnessPatch {
      */
     static float songBoostDb(int percent) {
         return (float) (20.0 * Math.log10(1.0 + percent / 100.0));
+    }
+
+    // Oto Music 5.1.2 MediaPlayer path requests 0..24 dB via LoudnessEnhancer.
+    // Only used with the explicitly enabled Oto-style option.
+    static float otoBoostDb(int percent) {
+        return Math.max(0, Math.min(MAX_SONG_BOOST_PERCENT, percent)) * MAX_OTO_BOOST_MB / 10000.0f;
+    }
+
+    static float displayedBoostDb(int percent) {
+        return Settings.SMART_LOUDNESS_OTO_BOOST.get() ? otoBoostDb(percent) : songBoostDb(percent);
+    }
+
+    static int otoEffectGainMb(float adjustmentDb, int percent) {
+        return Math.min(MAX_OTO_BOOST_MB, Math.round((Math.max(0.0f, adjustmentDb) + otoBoostDb(percent)) * 100.0f));
     }
 
     static int nextGainMb(int current, int target) {
@@ -321,6 +339,10 @@ public final class SmartLoudnessPatch {
 
         if (output != null) {
             try {
+                if (output.effect == null && !output.gainStepPending
+                        && Settings.SMART_LOUDNESS_OTO_BOOST.get() && songBoostPercent() > 0) {
+                    output.updateGain();
+                }
                 applyVolumes(null, null);
             } catch (Exception ex) {
                 Logger.printException(() -> "startAudioTrack failure", ex);
@@ -501,20 +523,31 @@ public final class SmartLoudnessPatch {
 
         void updateGain() {
             volumeScale = 1.0f;
+            final int boostPercent = songBoostPercent();
+            final boolean otoStyle = Settings.SMART_LOUDNESS_OTO_BOOST.get() && boostPercent > 0;
             if (!canAdjust() || track == null || stopped || offloaded || sessionId <= 0) {
+                if (otoStyle && track != null && !stopped && (offloaded || sessionId <= 0)) {
+                    Logger.printDebug(() -> "Oto-style boost unavailable on audio session " + sessionId
+                            + " (offloaded=" + offloaded + ")");
+                }
                 releaseEffect();
                 return;
             }
 
-            final float adjustmentDb = compensationDb(target(), loudness, nativeGain, mode);
-            final float boostDb = songBoostDb(songBoostPercent());
-            songBoostGainMb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                    && !postGainUnavailable && track.getChannelCount() <= 2 ? Math.round(boostDb * 100.0f) : 0;
-            // Keep target attenuation with post-gain. Otherwise, use the standard
-            // Smart Loudness path, including its combined boost on unsupported sessions.
-            final float volumeAdjustmentDb = songBoostGainMb > 0 ? adjustmentDb : adjustmentDb + boostDb;
+            final float adjustmentDb = Settings.DISABLE_LOUDNESS_NORMALIZATION.get()
+                    ? 0.0f : compensationDb(target(), loudness, nativeGain, mode);
+            final float boostDb = otoStyle ? otoBoostDb(boostPercent) : songBoostDb(boostPercent);
+            songBoostGainMb = !otoStyle && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    && !postGainUnavailable && track.getChannelCount() <= 2
+                    ? Math.round(boostDb * 100.0f) : 0;
+            // Preserve the old PostGain and fallback paths in standard mode.
+            // In Oto-style mode keep normalization attenuation on the AudioTrack,
+            // but request boost independently using LoudnessEnhancer.
+            final float volumeAdjustmentDb = otoStyle || songBoostGainMb > 0
+                    ? adjustmentDb : adjustmentDb + boostDb;
             volumeScale = dbToLinear(Math.min(0.0f, volumeAdjustmentDb));
-            standardGainMb = Math.round(Math.max(0.0f, volumeAdjustmentDb) * 100.0f);
+            standardGainMb = otoStyle ? otoEffectGainMb(adjustmentDb, boostPercent)
+                    : Math.round(Math.max(0.0f, volumeAdjustmentDb) * 100.0f);
             if (standardGainMb == 0 && songBoostGainMb == 0 && !isPostGain()) {
                 releaseEffect();
                 return;
@@ -528,7 +561,7 @@ public final class SmartLoudnessPatch {
                 }
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+            if (otoStyle || Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                     && (songBoostGainMb > 0 || isPostGain() || postGainUnavailable && boostDb > 0.0f)) {
                 final boolean usePostGain = songBoostGainMb > 0;
                 final int targetGainMb = usePostGain ? songBoostGainMb : standardGainMb;
@@ -542,7 +575,6 @@ public final class SmartLoudnessPatch {
             return effect != null && !(effect instanceof LoudnessEnhancer);
         }
 
-        @RequiresApi(Build.VERSION_CODES.P)
         private void scheduleGainStep() {
             if (gainStepPending) return;
             gainStepPending = true;
@@ -561,7 +593,6 @@ public final class SmartLoudnessPatch {
             }, GAIN_STEP_INTERVAL_MS);
         }
 
-        @RequiresApi(Build.VERSION_CODES.P)
         private void stepGain() {
             final boolean boosting = songBoostGainMb > 0;
             final int target = boosting ? songBoostGainMb : standardGainMb;
@@ -575,11 +606,20 @@ public final class SmartLoudnessPatch {
                 applyVolumes(null, null);
                 return;
             }
-            if (usePostGain ? applyPostGain(next) : applyEffect(next)) {
-                if (effectGainMb != target) scheduleGainStep();
-            } else if (usePostGain) {
-                postGainUnavailable = true;
-                updateGain();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && usePostGain) {
+                if (applyPostGain(next)) {
+                    if (effectGainMb != target) scheduleGainStep();
+                } else {
+                    postGainUnavailable = true;
+                    updateGain();
+                }
+            } else if (applyEffect(next)) {
+                if (effectGainMb != target) {
+                    scheduleGainStep();
+                } else if (target > 0 && Settings.SMART_LOUDNESS_OTO_BOOST.get() && songBoostPercent() > 0) {
+                    Logger.printDebug(() -> "Oto-style LoudnessEnhancer accepted " + target
+                            + " mB on audio session " + sessionId);
+                }
             }
             applyVolumes(null, null);
         }
