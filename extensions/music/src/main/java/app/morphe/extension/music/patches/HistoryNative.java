@@ -10,16 +10,30 @@ public final class HistoryNative {
 
     public static synchronized void register(Object identity,Object response) {
         try {
+            if(!HistorySync.enabled()) return;
+            clear();
             HistorySync.kick();
             HistoryQueue queue=HistorySync.current();
-            if (queue==null) return;
+            if(queue==null) {
+                Object rows=response.getClass().getField("e").get(response);
+                if(rows instanceof Collection && ((Collection<?>)rows).isEmpty())
+                    HistoryLog.event("NATIVE_EMPTY local_selection=pending_or_unavailable blocked=no_singles session=unverified");
+                else HistoryLog.event("SKIP native_response_before_local_plan_or_ineligible");
+                return;
+            }
+            if(queue.hasTrial()) return;
             if (identity instanceof String) {
                 Object active=Class.forName("aach").getMethod("e").invoke(HistoryCheck.provider);
                 if (!identity.equals(Class.forName("aacg").getMethod("i").invoke(active))
                         || !queue.account.equals(HistoryAccount.key(active))) return;
             } else if (!queue.account.equals(HistoryAccount.key(identity))) return;
-            registerVerified(queue,response);
-        } catch(Exception ignored) { clear(); }
+            int groups=registerVerified(queue,response);
+            if(groups==0) {
+                boolean empty=!((Iterable<?>)response.getClass().getField("e").get(response)).iterator().hasNext();
+                HistoryLog.event((empty?"NATIVE_EMPTY":"NO_SINGLES")+" local_selected="+!queue.ids().isEmpty()
+                        +" blocked=no_native_PPSDST_singles resolver=not_called_by_SD2");
+            }
+        } catch(Exception ignored) { clear(); HistoryLog.event("BLOCKED native_identity_or_payload_unverified"); }
     }
 
     static synchronized int registerVerified(HistoryQueue queue,Object response) throws Exception {
@@ -33,24 +47,18 @@ public final class HistoryNative {
         return groups.size();
     }
 
-    public static synchronized Collection<?> order(Object group,Collection<?> entries) {
+    public static synchronized void match(Object group,Collection<?> entries) {
         try {
-            HistoryQueue queue=HistorySync.current();
-            if(queue==null || registered!=queue || entries==null) return entries;
-            for(WeakReference<Object> ref:groups) if(group!=null && group==ref.get()) {
-                Map<Object,String> ids=new IdentityHashMap<>();
+            HistoryQueue q=registered;
+            if(q==null || q!=HistorySync.current() || entries==null || group==null) return;
+            for(WeakReference<Object> ref:groups) if(group==ref.get()) {
                 for(Object item:entries) {
                     Object track=item.getClass().getField("c").get(item);
-                    ids.put(item,(String)track.getClass().getField("c").get(track));
+                    if(track!=null) q.match((String)track.getClass().getField("c").get(track),item);
                 }
-                List<Object> result=queue.order(new ArrayList<Object>(entries),ids::get);
-                if (queue==HistorySync.current()) {
-                    for(Object item:entries) queue.match(ids.get(item),item);
-                    return result;
-                }
+                break;
             }
-        } catch(Exception ignored) { }
-        return entries;
+        } catch(Exception ignored) { HistoryLog.event("BLOCKED native_payload_unreadable"); }
     }
 
     // hfz.jx, after aavm.a returned. This is NOT a download callback.
@@ -60,16 +68,20 @@ public final class HistoryNative {
     private static synchronized void record(Object request,boolean failed) {
         try {
             HistoryQueue q=registered;
-            if(q==null || q!=HistorySync.inSession()) return;
+            if(q==null || q!=HistorySync.current() || q.hasTrial()) return;
             Class<?> type=request.getClass();
             String playlist=(String)type.getField("c").get(request);
             if(!"PPSDST".equals(playlist)) return;
+            Map<String,Object> candidates=new HashMap<>();
             for(Object item:(Iterable<?>)type.getField("f").get(request)) {
                 Object track=item.getClass().getField("c").get(item);
-                if(track!=null) q.dispatch(q.account,playlist,(String)track.getClass().getField("c").get(track),item,failed);
+                if(track!=null) candidates.put((String)track.getClass().getField("c").get(track),item);
             }
-            if(!failed) HistoryTransfer.monitor(q);
-        } catch(Exception ignored) { }
+            if(q==HistorySync.current()) {
+                if(q.selectOne(candidates,failed)) { if(HistorySync.claim(q)) HistoryTransfer.monitor(q); }
+                else HistoryLog.event("BLOCKED PPSDST_no_matching_local_candidate");
+            }
+        } catch(Exception ignored) { HistoryLog.event("BLOCKED native_payload_unreadable"); }
     }
 
     static synchronized void clear() { registered=null; groups.clear(); }

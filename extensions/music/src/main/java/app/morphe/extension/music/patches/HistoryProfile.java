@@ -13,6 +13,16 @@ final class HistoryProfile {
     final Map<String,Song> songs = new LinkedHashMap<>();
     final Map<String,Integer> weights = new HashMap<>();
     final Map<String,String> home = new LinkedHashMap<>();
+    final Set<String> mix=new HashSet<>();
+    String selection(String id) {
+        Song song=songs.get(id);
+        boolean feed=home.containsKey(id);
+        String source=feed ? (mix.contains(id)?"Mix":"Home") : "History";
+        if(song!=null && feed) source="History+"+source;
+        String reason=song!=null ? (song.plays>1?"repeat_and_recency":"recency")
+                : (weights.containsKey(home.get(id))?"artist_affinity":"new_in_local_profile");
+        return "source="+source+" reason="+reason;
+    }
     int pages;
     long retryAt;
 

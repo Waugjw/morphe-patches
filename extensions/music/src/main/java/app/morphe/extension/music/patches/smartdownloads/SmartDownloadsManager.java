@@ -27,7 +27,7 @@ import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.music.shared.VideoInformation;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
-
+import app.morphe.extension.shared.patches.OfflineVideoExporter;
 import app.morphe.extension.shared.settings.preference.SeekBarPreference;
 
 /**
@@ -393,22 +393,46 @@ public final class SmartDownloadsManager {
                 track != null ? track.recommendationScore : EXPLICIT_DEFAULT_SCORE);
     }
 
-    public void onTrackDownloadStarted(String videoId) {
+    void onTrackDownloadStarted(String videoId) {
         store.markDownloading(videoId, System.currentTimeMillis());
     }
 
-    public void onTrackDownloadVerified(String videoId) {
+    void onTrackDownloadVerified(String videoId) {
         store.markCached(videoId, System.currentTimeMillis(), 0);
     }
 
-    public void onTrackDownloadFailed(String videoId, String reason) {
+    /**
+     * Called when a queued song turns out to be saved already.
+     * Songs the user saved are left alone, so they are never removed by Smart downloads.
+     */
+    void onTrackAlreadySaved(String videoId) {
+        SmartDownloadTrack track = store.getTrack(videoId);
+        if (track != null && track.isDownloading) {
+            onTrackDownloadVerified(videoId);
+        } else {
+            Logger.printDebug(() -> "Song is saved by the user: " + videoId);
+        }
+    }
+
+    void onTrackDownloadFailed(String videoId, String reason) {
         store.recordFailure(videoId, reason);
     }
 
-    public boolean trialEnabled() { return Settings.SMART_DOWNLOADS.get(); }
+    /**
+     * Updates the songs that the app finished downloading, or that were removed in the app.
+     */
+    public void syncWithOfflineStorage() {
+        for (SmartDownloadTrack track : store.getAllTracksSorted()) {
+            if (!track.isCached && !track.isDownloading) continue;
 
-    // Reconcile only a session-bound trial via HistoryTransfer. The exporter cannot prove it.
-    public void syncWithOfflineStorage() { }
+            final boolean saved = OfflineVideoExporter.isExportable(track.videoId);
+            if (track.isCached && !saved) {
+                store.markEvicted(track.videoId, str("morphe_music_smart_downloads_reason_removed_in_app"));
+            } else if (track.isDownloading && saved) {
+                onTrackDownloadVerified(track.videoId);
+            }
+        }
+    }
 
     // endregion
 
@@ -436,7 +460,7 @@ public final class SmartDownloadsManager {
      *
      * @return If there is room for one more song.
      */
-    public boolean makeRoomForNewTrack() {
+    boolean makeRoomForNewTrack() {
         List<SmartDownloadTrack> overLimits = SmartCleanupEngine.findTracksOverLimits(
                 store.getAllTracksSorted(), getMaxSongs(), getMaxStorageBytes(), getStorageMode(), true);
         if (overLimits.isEmpty()) return true;

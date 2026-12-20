@@ -162,12 +162,21 @@ public final class HistoryCheck {
     }
 
     static synchronized String browse(Context context, HistoryScan scan, HistorySync job) throws Exception {
-        return withClient(context,current -> {
-            if(current==null) {
+        CountDownLatch ready = new CountDownLatch(1);
+        ServiceConnection conn = new ServiceConnection() {
+            public void onServiceConnected(ComponentName name, IBinder binder) { ready.countDown(); }
+            public void onServiceDisconnected(ComponentName name) { client = null; }
+        };
+        Intent intent = new Intent("android.media.browse.MediaBrowserService").setClassName(
+                context.getPackageName(), "com.google.android.apps.youtube.music.mediabrowser.MusicBrowserService");
+        boolean bound = context.bindService(intent,conn,Context.BIND_AUTO_CREATE);
+        try {
+            if (!bound || !ready.await(10,TimeUnit.SECONDS) || client == null) {
                 if(scan==null) return "Home chưa sẵn sàng";
                 scan.errors++;
                 return scan.report("Kiểm tra patch Android Auto · Chạm để tiếp tục");
             }
+            PhoneBrowseClient current = client;
             if(scan==null) { job.home(current); return ""; }
             String result=scan.run(new HistoryScan.Source() {
                 public void check() throws Exception {
@@ -190,34 +199,6 @@ public final class HistoryCheck {
             });
             if (job!=null) job.home(current);
             return result;
-        });
-    }
-
-    static byte[] originalAdd(Context context,String account,String id) throws Exception {
-        return withClient(context,current -> {
-            if(current==null || current!=client || !account.equals(active(provider))) return null;
-            var future=current.patch_requestBrowse("FEmusic_history",Runnable::run);
-            try {
-                var page=future.get(20,TimeUnit.SECONDS);
-                if(current!=client || !account.equals(active(provider))) return null;
-                var response=BrowseResponse.parseFrom(page.patch_getResponse().toByteArray());
-                return HistoryOutcome.command(AndroidAutoBrowseResponseParser.sectionList(response),id);
-            } finally { if(!future.isDone()) future.cancel(true); }
-        });
-    }
-
-    private interface ClientAction<T> { T apply(PhoneBrowseClient current) throws Exception; }
-    private static synchronized <T> T withClient(Context context,ClientAction<T> action) throws Exception {
-        CountDownLatch ready = new CountDownLatch(1);
-        ServiceConnection conn = new ServiceConnection() {
-            public void onServiceConnected(ComponentName name, IBinder binder) { ready.countDown(); }
-            public void onServiceDisconnected(ComponentName name) { client = null; }
-        };
-        Intent intent = new Intent("android.media.browse.MediaBrowserService").setClassName(
-                context.getPackageName(), "com.google.android.apps.youtube.music.mediabrowser.MusicBrowserService");
-        boolean bound = context.bindService(intent,conn,Context.BIND_AUTO_CREATE);
-        try {
-            return action.apply(bound && ready.await(10,TimeUnit.SECONDS) ? client : null);
         } finally { if (bound) context.unbindService(conn); }
     }
 

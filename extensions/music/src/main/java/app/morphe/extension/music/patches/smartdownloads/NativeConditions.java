@@ -11,11 +11,10 @@ import android.preference.*;
 public final class NativeConditions {
     private static final String FILE = "morphe_native_download_conditions";
     private static final String SCREEN = "morphe_music_smart_downloads_screen";
-    private static final String[] KEYS = {"wifi", "idle", "charging", "battery", "cleanup"};
+    private static final String[] KEYS = {"wifi", "idle", "charging", "battery"};
     private static final String[] LABELS = {
         "2.0 · Chỉ tải qua Wi-Fi", "2.0 · Chỉ khi tắt màn hình và không phát nhạc",
-        "2.0 · Chỉ khi đang sạc", "2.0 · Tạm dừng khi pin dưới 20%",
-        "1.0 · Cho phép tự dọn khi vượt hạn mức"
+        "2.0 · Chỉ khi đang sạc", "2.0 · Tạm dừng khi pin dưới 20%"
     };
 
     public static void attach(Preference status) {
@@ -38,7 +37,7 @@ public final class NativeConditions {
                 option.setOrder(-100 + i);
                 option.setTitle(LABELS[i]);
                 if (i == 0) option.setSummary("Bật Tải thông minh và chọn số bài trong cài đặt tải xuống của YouTube Music.");
-                if (i == 4) option.setSummary("Chỉ áp dụng cho bài do 1.0 quản lý. Không tự xóa theo ngày nghe cuối.");
+
                 option.setChecked(prefs.getBoolean(key, false));
                 option.setOnPreferenceChangeListener((p, value) -> {
                     prefs.edit().putBoolean(key, Boolean.TRUE.equals(value)).apply();
@@ -50,7 +49,7 @@ public final class NativeConditions {
     }
 
     public static boolean cleanup(Context context) {
-        return context != null && context.getSharedPreferences(FILE, 0).getBoolean("cleanup", false);
+        return false;
     }
 
     static boolean permits(int required, int satisfied) {
@@ -82,10 +81,8 @@ public final class NativeConditions {
                 }
             }
             boolean allowed = permits(required, satisfied);
-            android.util.Log.d("MorpheNativeSD", allowed ? "Native checks pending" : "Deferred by local conditions");
             return allowed;
         } catch (RuntimeException ex) {
-            android.util.Log.w("MorpheNativeSD", "Cannot read local conditions", ex);
             return false;
         }
     }

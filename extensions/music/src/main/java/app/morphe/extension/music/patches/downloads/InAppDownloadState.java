@@ -209,7 +209,6 @@ public final class InAppDownloadState {
      */
     public static void setTrackStore(TrackStore store) {
         trackStore = store;
-        app.morphe.extension.music.patches.HistorySync.bindStore(store);
     }
 
     /**

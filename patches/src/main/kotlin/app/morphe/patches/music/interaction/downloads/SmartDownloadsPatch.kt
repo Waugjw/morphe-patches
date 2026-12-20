@@ -108,8 +108,7 @@ val smartDownloadsPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
 
     execute {
-        // 9.50.51 DefaultMusicAutoOfflineController.runAutoOffline. Return the same
-        // deferred result as the native low-battery path, before acquiring the monitor.
+        // Observe original smart singles without changing the native scheduler.
         if (packageMetadata.versionName == "9.50.51") {
             requireNotNull(mutableClassDefByOrNull("Lhmi;")).methods.single {
                 it.name == "<init>" && it.parameterTypes.size == 6 && it.parameterTypes[4].toString() == "Laach;"
@@ -148,26 +147,9 @@ val smartDownloadsPatch = patch(
             check(indexes.size == 2)
             indexes.reversed().forEach {
                 accept.addInstructions(it + 1, """
-                    invoke-static { v4, v1 }, $native->order(Ljava/lang/Object;Ljava/util/Collection;)Ljava/util/Collection;
-                    move-result-object v1
+                    invoke-static { v4, v1 }, $native->match(Ljava/lang/Object;Ljava/util/Collection;)V
                 """)
             }
-            controller.methods.single {
-                it.name == "d" && it.returnType == "I" &&
-                    it.parameterTypes.map { type -> type.toString() } == listOf("Z", "Ljava/lang/String;", "Laayh;")
-            }.addInstructions(
-                0,
-                """
-                    iget-object v0, p0, Lhmt;->b:Landroid/content/Context;
-                    invoke-static { v0 }, Lapp/morphe/extension/music/patches/smartdownloads/NativeConditions;->allow(Landroid/content/Context;)Z
-                    move-result v0
-                    if-nez v0, :allowed
-                    const/4 v0, 0x1
-                    return v0
-                    :allowed
-                    invoke-static {}, Lapp/morphe/extension/music/patches/HistorySync;->kick()V
-                """
-            )
         }
 
         // Counts the plays of the songs.

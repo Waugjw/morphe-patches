@@ -14,14 +14,17 @@ final class HistorySelector {
         } catch(IllegalArgumentException invalid) { return null; }
     }
 
-    static void audio(HistoryProfile profile,byte[] play,Map<String,String> artists) {
-        if(play==null) return;
+    static String audio(HistoryProfile profile,byte[] play,Map<String,String> artists) {
+        if(play==null) return null;
         try {
             ProtoMessage watch=new ProtoMessage(play).messageField(48687757);
             String id=watch.stringField(1);
-            if(id.matches("[a-zA-Z0-9_-]{11}") && watch.messagePath(136656028,136657325).varintField(2)==1)
+            if(id.matches("[a-zA-Z0-9_-]{11}") && watch.messagePath(136656028,136657325).varintField(2)==1) {
                 profile.recommend(id,artists.get(id));
+                return id;
+            }
         } catch(IllegalArgumentException invalid) { /* Ignore malformed optional rows. */ }
+        return null;
     }
 
     static HistoryQueue plan(String account,HistoryProfile profile,int limit,Downloaded downloaded) throws Exception {

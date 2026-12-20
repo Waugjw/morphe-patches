@@ -41,7 +41,7 @@ public final class NativeHook {
   for(int i=ins.size()-2;i>=0;i--){
    if(ins.get(i) instanceof ReferenceInstruction && ((ReferenceInstruction)ins.get(i)).getReference().toString().equals("Lamcw;->b:Laiyh;")
        && ((ReferenceInstruction)ins.get(i+1)).getReference().toString().contains("->stream(Ljava/util/Collection;)")){
-    edit.addInstructions(accept,i+1,"invoke-static {v4,v1}, "+EXT+"HistoryNative;->order(Ljava/lang/Object;Ljava/util/Collection;)Ljava/util/Collection;\nmove-result-object v1",end);
+    edit.addInstructions(accept,i+1,"invoke-static {v4,v1}, "+EXT+"HistoryNative;->match(Ljava/lang/Object;Ljava/util/Collection;)V",end);
     count++;
    }
   }
@@ -60,18 +60,6 @@ public final class NativeHook {
    }
   }
   if(!installed) throw new IllegalStateException("Missing account-scoped offline preferences");
-  var cls=PatchFunctionsKt.mutableClassDefByOrNull("Lhmt;");
-  if(cls!=null) for(Object item:cls.getMethods()){
-   MutableMethod m=(MutableMethod)item;
-   if(m.getName().equals("d") && m.getReturnType().equals("I") && m.getParameterTypes().toString().equals("[Z, Ljava/lang/String;, Laayh;]")){
-    InstructionExtensions.INSTANCE.addInstructions(m,0,
-     "iget-object v0, p0, Lhmt;->b:Landroid/content/Context;\n"+
-     "invoke-static {v0}, Lapp/morphe/extension/music/patches/smartdownloads/NativeConditions;->allow(Landroid/content/Context;)Z\n"+
-     "move-result v0\nif-nez v0, :allowed\nconst/4 v0, 0x1\nreturn v0\n:allowed\ninvoke-static {}, "+EXT+"HistorySync;->kick()V",new ExternalLabel[0]);
-    integrate();
-    return;
-   }
-  }
-  throw new IllegalStateException("9.50.51 auto-offline controller not found");
+  integrate();
  }
 }

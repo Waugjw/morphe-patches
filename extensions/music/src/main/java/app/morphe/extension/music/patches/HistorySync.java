@@ -16,13 +16,41 @@ public final class HistorySync {
     private static final AtomicBoolean busy=new AtomicBoolean();
     static volatile Context context;
     private static volatile SharedPreferences prefs;
-    static volatile TrackStore store;
+    private static volatile TrackStore store;
+    private static volatile boolean enabled;
+    private static final AtomicBoolean claimed=new AtomicBoolean();
+    static boolean claim(HistoryQueue q) {
+        return enabled && queue==q && claimed.compareAndSet(false,true);
+    }
+    private static ScheduledFuture<?> timer;
+    private static volatile Thread scanning;
+    private static TrackStore currentStore() throws Exception {
+        var field=app.morphe.extension.music.patches.downloads.InAppDownloadState.class.getDeclaredField("trackStore");
+        field.setAccessible(true);
+        return (TrackStore)field.get(null);
+    }
+    static TrackStore boundStore() { return store; }
+    static boolean enabled() { return enabled; }
+    private static synchronized void toggle(boolean on) {
+        if(on) claimed.set(false);
+        enabled=on;
+        HistoryLog.enable(on);
+        if(timer!=null) { timer.cancel(false); timer=null; }
+        if(!on) {
+            Thread task=scanning;
+            if(task!=null) task.interrupt();
+            clear();
+            return;
+        }
+        timer=jobs.scheduleWithFixedDelay(HistorySync::kick,0,60,TimeUnit.SECONDS);
+    }
     private static volatile HistoryQueue queue;
     private static volatile String status="Chờ Smart Downloads gốc";
     private static volatile int generation;
     private static final String ENABLE="enable_auto_offline";
     private static final String LIMIT="auto_offline_max_num_songs";
     private static final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->{
+        if(!enabled) return;
         if(k==null || k.endsWith("_"+ENABLE) || k.endsWith("_"+LIMIT)) {
             if (prefs==null || !prefs.getBoolean(ENABLE,false)) clear();
             else { queue=null; kick(); }
@@ -31,13 +59,13 @@ public final class HistorySync {
 
     public static synchronized void start(SharedPreferences settings, Context app) {
         if(app==null || settings==null) return;
-        boolean first=context==null;
+
         context=app.getApplicationContext();
         prefs=settings;
         try { settings.registerOnSharedPreferenceChangeListener(listener); } catch(Exception ignored) {}
-        if(first) jobs.scheduleWithFixedDelay(HistorySync::kick,10,60,TimeUnit.SECONDS);
+        if(enabled) kick();
     }
-    public static void bindStore(TrackStore value) { store=value; }
+
     static String summary() {
         try {
             HistoryQueue q=queue;
@@ -47,6 +75,15 @@ public final class HistorySync {
         } catch(Exception ignored) { return "Không xác minh được phiên"; }
     }
     static void attach(PreferenceGroup group) {
+        CheckBoxPreference opt=new CheckBoxPreference(group.getContext());
+        opt.setKey("morphe_sd2_observer");
+        opt.setPersistent(false);
+        opt.setOrder(-120);
+        opt.setTitle("2.0 · Thử một bài trong phiên này");
+        opt.setSummary("Theo dõi lệnh gốc. Bật Debug Logs trước khi thử. Tắt để dừng và xóa hồ sơ.");
+        opt.setChecked(enabled);
+        opt.setOnPreferenceChangeListener((p,v)->{ toggle(Boolean.TRUE.equals(v)); return true; });
+        group.addPreference(opt);
         Preference erase=new Preference(group.getContext());
         erase.setTitle("2.0 · Xóa hồ sơ trên máy");
         erase.setSummary("Tắt tải thông minh để ngừng đồng bộ");
@@ -62,6 +99,7 @@ public final class HistorySync {
     private static synchronized void clear() {
         generation++;
         queue=null;
+        store=null;
         HistoryNative.clear();
         jobs.execute(()->{
             try { vault().erase(); status="Đã xóa hồ sơ"; }
@@ -69,26 +107,38 @@ public final class HistorySync {
         });
     }
     private static String scope() throws Exception {
-        return prefs!=null && prefs.getBoolean(ENABLE,false) ? HistoryCheck.active(HistoryCheck.provider) : null;
+        return enabled && prefs!=null && prefs.getBoolean(ENABLE,false) ? HistoryCheck.active(HistoryCheck.provider) : null;
     }
     static HistoryQueue inSession() throws Exception {
         HistoryQueue q=queue;
-        return q!=null && q.account.equals(scope()) ? q : null;
+        return q!=null && store!=null && store==currentStore() && q.account.equals(scope()) ? q : null;
     }
     static HistoryQueue current() throws Exception {
-        HistoryQueue q=queue;
-        return q!=null && q.account.equals(scope()) && NativeConditions.allow(context) ? q : null;
+        HistoryQueue q=inSession();
+        return q!=null && NativeConditions.allow(context) ? q : null;
     }
     public static void kick() {
-        if(context==null || !busy.compareAndSet(false,true)) return;
+        if(!enabled || context==null || !busy.compareAndSet(false,true)) return;
         jobs.execute(()->{
             try {
+                scanning=Thread.currentThread();
+                if(!enabled) return;
                 String id=scope();
-                if(id==null || (queue!=null && !id.equals(queue.account))) { clear(); return; }
-                if(NativeConditions.allow(context)) new HistorySync(id).sync();
+                if(id==null || (queue!=null && !id.equals(queue.account))) {
+                    HistoryLog.event("BLOCKED native_switch_off_or_session_unverified");
+                    if(queue!=null || store!=null) clear();
+                    return;
+                }
+                if(claimed.get()) return;
+                if(!NativeConditions.allow(context)) { HistoryLog.event("DEFERRED local_conditions"); return; }
+                TrackStore value=currentStore();
+                if(value==null) { HistoryLog.event("BLOCKED no_native_track_store"); return; }
+                if(value!=store) { queue=null; store=value; }
+                new HistorySync(id).sync();
             } catch(SecurityException e) { clear(); }
-            catch(Exception e) { queue=null; status="ERROR · Không xác minh được phiên, hồ sơ hoặc dữ liệu"; }
-            finally { busy.set(false); }
+            catch(InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            catch(Exception e) { HistoryLog.event("BLOCKED sync_or_store_unavailable"); queue=null; status="ERROR · Không xác minh được phiên, hồ sơ hoặc dữ liệu"; }
+            finally { scanning=null; busy.set(false); }
         });
     }
 
@@ -138,12 +188,21 @@ public final class HistorySync {
             TrackStore tracks=store;
             HistoryQueue next=HistorySelector.plan(account,profile,slots,id -> completed(tracks,id));
             check();
-            queue=next;
+            if(tracks!=currentStore()) return;
+            for(String id:next.ids()) next.describe(id,profile.selection(id));
+            synchronized(HistorySync.class) {
+                check();
+                queue=next;
+            }
+            HistoryLog.event(next.ids().isEmpty()?"BLOCKED no_local_candidate":"LOCAL_SELECTED yes waiting_for_native_PPSDST");
+            jobs.schedule(()->{
+                if(enabled && queue==next && !next.hasTrial()) HistoryLog.event(next.waitReason());
+            },90,TimeUnit.SECONDS);
 
         }
     }
     private boolean completed(TrackStore tracks,String id) throws Exception {
-        if(tracks==null) return false; // Unknown: native still must validate every candidate.
+        if(tracks==null) return true;
         if(version!=generation || !account.equals(scope()) || tracks!=store) throw new InterruptedException();
         var result=tracks.patch_readTrackState(id);
         try {
@@ -171,7 +230,8 @@ public final class HistorySync {
                 for(var item:items) {
                     byte[] command=item.tapCommandBytes();
                     if(page==0 && browse==null) browse=HistorySelector.mix(command);
-                    HistorySelector.audio(profile,item.tapStartsPlayback()?command:item.playCommandBytes(),artists);
+                    String id=HistorySelector.audio(profile,item.tapStartsPlayback()?command:item.playCommandBytes(),artists);
+                    if(page==1 && id!=null && profile.home.containsKey(id)) profile.mix.add(id);
                 }
             } catch(ExecutionException | TimeoutException | IllegalArgumentException ex) { return; }
             finally { if(!future.isDone()) future.cancel(true); }

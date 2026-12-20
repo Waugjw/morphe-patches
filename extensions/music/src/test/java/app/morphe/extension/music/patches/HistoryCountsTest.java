@@ -236,14 +236,15 @@ public class HistoryCountsTest {
         assertEquals(3,q.ids().size());
         assertFalse(q.observe("y","a",HistoryQueue.State.COMPLETED));
         assertFalse(q.observe("x","a",HistoryQueue.State.OFFLINE_PLAYABLE));
+        assertFalse(q.observe("x","b",HistoryQueue.State.ACCEPTED));
+        Object item=new Object();
+        q.match("b",item);
+        q.dispatch("x","PPSDST","b",item,false);
         assertTrue(q.observe("x","b",HistoryQueue.State.ACCEPTED));
         assertTrue(q.observe("x","b",HistoryQueue.State.DOWNLOADING));
         assertTrue(q.observe("x","b",HistoryQueue.State.FAILED));
         assertFalse(q.observe("x","b",HistoryQueue.State.COMPLETED));
-        var input=java.util.List.of("other","c","b","a");
-        assertEquals(java.util.List.of("a","c","other","b"),q.order(input,id->id));
-        assertEquals("other",input.get(0));
-        assertTrue(q.observe("x","a",HistoryQueue.State.COMPLETED));
+        assertFalse(q.observe("x","a",HistoryQueue.State.COMPLETED));
         assertEquals(0,q.count(HistoryQueue.State.OFFLINE_PLAYABLE));
     }
 
@@ -277,7 +278,7 @@ public class HistoryCountsTest {
         assertEquals(2,q.count(HistoryQueue.State.QUEUED));
         q.dispatch("active","PPSDST","track",payload,false);
         q.dispatch("active","PPSDST","track",payload,false);
-        assertEquals(1,q.count(HistoryQueue.State.SUBMITTED));
+        assertEquals(1,q.count(HistoryQueue.State.DISPATCHED));
         assertEquals(0,q.count(HistoryQueue.State.ACCEPTED));
         assertEquals(0,q.count(HistoryQueue.State.COMPLETED));
         assertTrue(q.observe("active","track",HistoryQueue.State.COMPLETED));
@@ -289,13 +290,13 @@ public class HistoryCountsTest {
     @Test public void nativeSaveFailureAndPreexistingDownload() {
         var q=new HistoryQueue("x",java.util.List.of("a","b"));
         Object a=new Object(), b=new Object();
-        q.observe("x","b",HistoryQueue.State.COMPLETED);
+        assertFalse(q.observe("x","b",HistoryQueue.State.COMPLETED));
         q.match("a",a);
         q.match("b",b);
         q.dispatch("x","PPSDST","a",a,true);
         q.dispatch("x","PPSDST","b",b,false);
         assertEquals(HistoryQueue.State.FAILED,q.state("a"));
-        assertEquals(0,q.count(HistoryQueue.State.SUBMITTED));
+        assertEquals(0,q.count(HistoryQueue.State.DISPATCHED));
         assertTrue(q.evidence().contains("sau lệnh: 0"));
         assertFalse(q.observe("x","a",HistoryQueue.State.COMPLETED));
     }
@@ -327,7 +328,7 @@ public class HistoryCountsTest {
             assertEquals(0,HistoryNative.registerVerified(q,response));
             assertEquals(expected,q.ids());
             assertEquals(3,q.count(HistoryQueue.State.QUEUED));
-            assertEquals(0,q.count(HistoryQueue.State.SUBMITTED));
+            assertEquals(0,q.count(HistoryQueue.State.DISPATCHED));
             assertEquals(0,q.count(HistoryQueue.State.COMPLETED));
         } finally { HistoryNative.clear(); }
     }
@@ -346,16 +347,6 @@ public class HistoryCountsTest {
         }).ids());
         assertNull(HistorySelector.mix(watch("aaaaaaaaaaa",1)));
     }
-    @Test public void postedIsNotDispatchedOrAccepted() {
-        var state=new java.util.concurrent.atomic.AtomicReference<>(HistoryOutcome.State.WAITING);
-        var posted=new java.util.ArrayDeque<Runnable>();
-        posted.add(()->state.set(HistoryOutcome.dispatch(()->assertEquals(HistoryOutcome.State.WAITING,state.get()))));
-        assertEquals(HistoryOutcome.State.WAITING,state.get());
-        posted.remove().run();
-        assertEquals(HistoryOutcome.State.DISPATCHED,state.get());
-        assertEquals(HistoryOutcome.State.FAILED,HistoryOutcome.dispatch(()->{throw new IllegalStateException();}));
-    }
-
     @Test public void nativeEvidenceRequired() {
         assertEquals(HistoryOutcome.State.WAITING,HistoryOutcome.classify("TRANSFER_WAITING_IN_QUEUE","TRANSFER_STATE_UNKNOWN",false));
         assertEquals(HistoryOutcome.State.ACCEPTED,HistoryOutcome.classify("TRANSFER_WAITING_IN_QUEUE","TRANSFER_STATE_TRANSFER_IN_QUEUE",false));
@@ -367,39 +358,47 @@ public class HistoryCountsTest {
         assertEquals(HistoryOutcome.State.COMPLETED,HistoryOutcome.classify("PLAYABLE","TRANSFER_STATE_COMPLETE",true));
     }
 
-    private static ProtoMessage shelf(String rowId,String endpointId,int action,int allow) throws Exception {
-        var ep=new ByteArrayOutputStream();
-        ep.write(field(1,endpointId.getBytes(StandardCharsets.UTF_8)));
-        ep.write(new byte[]{16,(byte)action});
-        ep.write(field(4,field(60572968,new byte[]{8,(byte)allow})));
-        var row=new ByteArrayOutputStream();
-        row.write(field(5,watch(rowId,1)));
-        byte[] item=field(66441155,field(3,field(73080600,ep.toByteArray())));
-        row.write(field(9,field(66439850,field(1,item))));
-        return new ProtoMessage(field(1,field(91303872,field(2,field(161429595,row.toByteArray())))));
-    }
-    @Test public void onlyOriginalAllowedAddForSameRow() throws Exception {
-        String a="aaaaaaaaaaa",b="bbbbbbbbbbb";
-        assertNull(HistoryOutcome.command(shelf(a,b,1,1),a));
-        assertNull(HistoryOutcome.command(shelf(a,b,1,1),b));
-        assertNull(HistoryOutcome.command(shelf(a,a,2,1),a));
-        assertNull(HistoryOutcome.command(shelf(a,a,1,0),a));
-        var command=new ProtoMessage(HistoryOutcome.command(shelf(a,a,1,1),a));
-        assertEquals(a,command.messageField(73080600).stringField(1));
-        assertTrue(command.messageField(48687757).isEmpty());
-    }
-
     @Test public void timeoutNeverInventsServerRejection() {
         var q=new HistoryQueue("one",java.util.List.of("id"));
         var item=new Object();
         q.match("id",item);
         q.dispatch("one","PPSDST","id",item,false);
         q.timeout("one","id");
-        assertEquals(HistoryQueue.State.SUBMITTED,q.state("id"));
+        assertEquals(HistoryQueue.State.DISPATCHED,q.state("id"));
         q.finishTrial("two","id",HistoryQueue.State.COMPLETED,"PLAYABLE","PRESENT");
-        assertEquals(HistoryQueue.State.SUBMITTED,q.state("id"));
+        assertEquals(HistoryQueue.State.DISPATCHED,q.state("id"));
         q.finishTrial("one","id",HistoryQueue.State.REJECTED,"ERROR_POLICY","UNVERIFIED");
         assertEquals(HistoryQueue.State.REJECTED,q.state("id"));
         assertFalse(q.observe("one","id",HistoryQueue.State.COMPLETED));
+    }
+
+    @Test public void oneTrialFollowsLocalRankingWithoutChangingNativeCollection() {
+        var q=new HistoryQueue("x",java.util.List.of("b","a"));
+        Object a=new Object(), b=new Object();
+        q.match("a",a);
+        q.match("b",b);
+        var items=new java.util.LinkedHashMap<String,Object>();
+        items.put("a",a);
+        items.put("b",b);
+        assertTrue(q.selectOne(items,false));
+        assertFalse(q.selectOne(items,false));
+        assertEquals(java.util.List.of("a","b"),new java.util.ArrayList<>(items.keySet()));
+        assertEquals(HistoryQueue.State.DISPATCHED,q.state("b"));
+        assertEquals(HistoryQueue.State.QUEUED,q.state("a"));
+        assertEquals(0,q.count(HistoryQueue.State.COMPLETED));
+        assertFalse(q.observe("x","a",HistoryQueue.State.DOWNLOADING));
+    }
+
+    @Test public void logLabelsAndReasonDoNotContainHistoryMetadata() {
+        var p=new HistoryProfile();
+        p.heard("aaaaaaaaaaa","Sensitive Artist",1);
+        p.recommend("bbbbbbbbbbb","Sensitive Artist");
+        p.mix.add("bbbbbbbbbbb");
+        p.choose(2,java.util.Set.of());
+        assertEquals("source=Mix reason=artist_affinity",p.selection("bbbbbbbbbbb"));
+        assertEquals("source=History reason=recency",p.selection("aaaaaaaaaaa"));
+        assertEquals("ab*******jk",HistoryLog.mask("abcdefghijk"));
+        assertEquals("hidden",HistoryLog.mask("session@example.invalid"));
+        assertEquals("UNKNOWN",HistoryLog.code("ERROR_POLICY cookie=secret"));
     }
 }

@@ -41,3 +41,13 @@ hnx.h reads a snapshot by ID. hnx.d can return WAITING_IN_QUEUE with no transfer
 After a matching completion, read the same downloads_library singles index as hfz.jx via hov.a(gwt.j()), aofn.l() and wip.h. Verify actual collection display separately. On a device, start with a previously unsaved, uncached candidate, compare the native Smart Downloads collection before and after, force-stop, enable airplane mode, reopen from that collection, then seek past cached audio. No device result obtained in this environment.
 
 Automatic eviction and 1.0 manual removal/reset through the shared remover are disabled, since legacy flags cannot prove exclusive ownership. Exporter-based reconciliation is disabled. The test does not auto-advance to another download or automatically retry an ambiguous dispatch. Restart the process between isolated tests.
+
+## Isolated 7 — one-track observer
+
+Enable Morphe Debug Logs first, then turn on “2.0 · Thử một bài trong phiên này” in Smart Downloads. Native Smart Downloads must also be enabled. Use the Android Auto, Downloads and Smart downloads patches. The test toggle defaults off on process restart. Turn it off to invalidate the trial and erase the local profile. This does not cancel native offline work or delete saved music.
+
+The trial observes one matching item of a native PPSDST dispatch, preserving both membership and order. It does not initiate a manual download, change the native scheduler or submit IDs when Google provides no singles. DISPATCHED is a native command return. ACCEPTED requires queue/pre-transfer evidence. DOWNLOADING requires a transferring record. COMPLETED needs native transfer completion and PLAYABLE. The shared snapshot cannot prove a unique initiating request, UI membership or actual offline playback. Check those on-device. No HTTP code is inferred from policy errors.
+
+Filter logcat with adb logcat -s MorpheSD2:I or export Debug Logs and search for [MorpheSD2]. Only native status codes and fixed messages are logged, with a masked ID for the matched candidate. At most 40 distinct entries per trial. Filter other app logs before sharing. Debug buffer export requires enabling debug before the events.
+
+The personal MPP manual DownloadsPatch, InAppDownloadState and original 1.0 worker are unchanged. The 1.0 removal guard remains closed for shared PPSV ownership. Legacy 1.0 worker flags are not 2.0 evidence. The only deliverable is the five-part MPP.

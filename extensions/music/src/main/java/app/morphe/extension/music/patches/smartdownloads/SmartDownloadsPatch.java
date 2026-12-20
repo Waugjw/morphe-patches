@@ -129,11 +129,56 @@ public final class SmartDownloadsPatch {
         }
     }
 
-    static void saveTrack(String videoId,SmartDownloadsManager manager) {
-        app.morphe.extension.music.patches.HistoryTransfer.start(manager,videoId);
+    /**
+     * Saves a song with the offline video endpoint of the app.
+     *
+     * @return If the save was started.
+     */
+    static boolean saveTrack(String videoId) {
+        InAppDownloadState.EndpointResolver endpointResolver = InAppDownloadState.getEndpointResolver();
+        List<CommandResolver> resolvers = new ArrayList<>();
+        if (endpointResolver == null) {
+            for (WeakReference<CommandResolver> ref : commandResolvers) {
+                CommandResolver r = ref.get();
+                if (r != null) {
+                    resolvers.add(r);
+                }
+            }
+            if (resolvers.isEmpty()) {
+                Logger.printDebug(() -> "saveTrack: no resolvers for " + videoId);
+                return false;
+            }
+        }
+
+        byte[] command = DownloadsPatch.saveVideoCommand(videoId);
+        Utils.runOnMainThreadNowOrLater(() -> {
+            try {
+                InAppDownloadState.EndpointResolver currentEndpoint = InAppDownloadState.getEndpointResolver();
+                if (currentEndpoint != null) {
+                    Logger.printDebug(() -> "saveTrack via EndpointResolver: " + videoId);
+                    currentEndpoint.patch_resolveCommand(command);
+                    return;
+                }
+                for (CommandResolver resolver : resolvers) {
+                    Logger.printDebug(() -> "saveTrack trying CommandResolver "
+                            + Integer.toHexString(System.identityHashCode(resolver)) + " for " + videoId);
+                    resolver.patch_resolveCommand(command);
+                    if (InAppDownloadState.getEndpointResolver() != null) {
+                        Logger.printDebug(() -> "CommandResolver initialized EndpointResolver for " + videoId);
+                        break;
+                    }
+                }
+                if (InAppDownloadState.getEndpointResolver() == null) {
+                    Logger.printDebug(() -> "saveTrack: CommandResolver finished without creating EndpointResolver for " + videoId);
+                }
+            } catch (Exception ex) {
+                Logger.printException(() -> "saveTrack failure: " + videoId, ex);
+            }
+        });
+        return true;
     }
 
-    // PPSV is shared with manual downloads. Legacy flags do not establish ownership.
+    // PPSV is shared. Legacy flags do not prove exclusive ownership.
     static boolean canRemoveTracks() { return false; }
     static void removeTrack(String videoId) { }
 }

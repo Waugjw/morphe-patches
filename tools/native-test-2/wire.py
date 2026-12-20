@@ -39,75 +39,13 @@ p=sd.parent/'AndroidAutoBrowseResponseParser.smali'
 s=p.read_text().replace('.method private static sectionList(','.method public static sectionList(')
 Path('extedit/'+p.name).write_text(s)
 
-p=sd.parent/'downloads/InAppDownloadState.smali'
-s=p.read_text()
-i=s.index('\n',s.index('.registers',s.index(' setTrackStore(')))
-Path('extedit/'+p.name).write_text(s[:i]+'\n    invoke-static {p0}, Lapp/morphe/extension/music/patches/HistorySync;->bindStore(Lapp/morphe/extension/music/patches/downloads/InAppDownloadState$TrackStore;)V\n'+s[i:])
-
-# Keep the personal MPP's ABI, but replace the worker's optimistic path.
+# Do not rewrite DownloadsPatch, InAppDownloadState or the 1.0 worker.
+# PPSV cannot establish exclusive ownership of a file.
 def body(text, signature, code):
     start=text.index('\n',text.index(signature))
     end=text.index('.end method',start)
     return text[:start]+'\n'+code+'\n'+text[end:]
-prefix='Lapp/morphe/extension/music/patches/'
-manager=prefix+'smartdownloads/SmartDownloadsManager;'
-patch=prefix+'smartdownloads/SmartDownloadsPatch;'
-trial=prefix+'HistoryTransfer;'
-p=Path('extedit/SmartDownloadsManager.smali')
-s=body(p.read_text(),'.method public syncWithOfflineStorage()V','    .registers 1\n    return-void')
-s+='''
-.method public trialEnabled()Z
-    .registers 2
-    sget-object v0, Lapp/morphe/extension/music/settings/Settings;->SMART_DOWNLOADS:Lapp/morphe/extension/shared/settings/BooleanSetting;
-    invoke-virtual {v0}, Lapp/morphe/extension/shared/settings/BooleanSetting;->get()Ljava/lang/Boolean;
-    move-result-object v0
-    invoke-virtual {v0}, Ljava/lang/Boolean;->booleanValue()Z
-    move-result v0
-    return v0
-.end method
-'''
-p.write_text(s)
 p=sd/'SmartDownloadsPatch.smali'
 s=body(p.read_text(),'.method public static canRemoveTracks()Z','    .registers 1\n    const/4 v0, 0x0\n    return v0')
 s=body(s,'.method public static removeTrack(Ljava/lang/String;)V','    .registers 1\n    return-void')
-s=body(s,'.method public static saveTrack(Ljava/lang/String;)Z',f'''    .registers 2
-    invoke-static {{p1, p0}}, {trial}->start({manager}Ljava/lang/String;)V
-    return-void''').replace('.method public static saveTrack(Ljava/lang/String;)Z',f'.method public static saveTrack(Ljava/lang/String;{manager})V')
-Path('extedit/'+p.name).write_text(s)
-p=sd/'SmartDownloadWorker.smali'
-s=p.read_text()
-at=s.index('    sget-object v1,',s.index('.method private processNext()V'))
-s=s[:at]+f"""    invoke-static {{}}, {trial}->busy()Z
-    move-result v1
-    if-eqz v1, :trial_ready
-    return-void
-    :trial_ready
-"""+s[at:]
-i=s.index('    :try_start_5b' ,s.index('.method private processNext()V'))
-j=s.index('    :goto_b3',i)
-s=s[:i]+f'''    iget-object v1, v2, {prefix}smartdownloads/SmartDownloadWorker$QueueItem;->videoId:Ljava/lang/String;
-    iget-object v3, p0, {prefix}smartdownloads/SmartDownloadWorker;->manager:{manager}
-    invoke-static {{v1, v3}}, {patch}->saveTrack(Ljava/lang/String;{manager})V
-    return-void
-'''+s[j:]
-for sig in ['.method private synthetic lambda$scheduleVerify$10(','.method private scheduleVerify(']:
-    s=body(s,sig,'    .registers 3\n    return-void')
-assert 'OfflineVideoExporter;->isExportable' not in s
-Path('extedit/'+p.name).write_text(s)
-p=sd.parent/'DownloadsPatch.smali'
-s=body(p.read_text(),'.method public static replaceDeclinedOfflinePlayerResponse(', '    .registers 3\n    const/4 v0, 0x0\n    return-object v0')
-s+='''
-.method public static unlockOfflineability(Ljava/lang/Object;)[B
-    .registers 2
-    invoke-static {}, Lapp/morphe/extension/music/patches/HistoryTransfer;->originalOnly()Z
-    move-result v0
-    if-eqz v0, :manual
-    const/4 v0, 0x0
-    return-object v0
-    :manual
-    invoke-static {p0}, Lapp/morphe/extension/shared/patches/BaseInAppDownloadsPatch;->unlockOfflineability(Ljava/lang/Object;)[B
-    move-result-object v0
-    return-object v0
-.end method
-'''
 Path('extedit/'+p.name).write_text(s)
