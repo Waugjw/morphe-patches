@@ -55,9 +55,10 @@ final class HistoryQueue {
         if(account.equals(scope) && submitted.contains(id))
             trial="\n"+state(id)+" · Hết thời gian theo dõi · Chưa có kết quả cuối";
     }
-    synchronized void finishTrial(String scope,String id,State outcome,String reason,String index) {
-        if(!submitted.contains(id) || !observe(scope,id,outcome)) return;
+    synchronized boolean finishTrial(String scope,String id,State outcome,String reason,String index) {
+        if(!submitted.contains(id) || !observe(scope,id,outcome)) return false;
         trial="\n"+outcome+" · "+reason+" · Chỉ mục bài đơn: "+index;
+        return true;
     }
     synchronized String evidence() {
         int complete=0;

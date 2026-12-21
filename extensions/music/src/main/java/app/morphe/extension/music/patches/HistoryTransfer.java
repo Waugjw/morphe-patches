@@ -92,6 +92,61 @@ final class HistoryTransfer {
         } catch(Exception unavailable) { return "UNVERIFIED"; }
     }
 
+    static State snapshotState(TrackStore tracks,String id) throws Exception {
+        if(tracks==null) return State.WAITING;
+        var future=tracks.patch_readTrackState(id);
+        try {
+            Object snapshot=future.get(2,TimeUnit.SECONDS);
+            if(snapshot==null) return State.WAITING;
+            String name=nativeName(tracks,snapshot);
+            boolean present=hasRecord(snapshot);
+            return HistoryOutcome.classify(name,present?transfer(snapshot):"TRANSFER_STATE_UNKNOWN",
+                    present && tracks.patch_isDownloadComplete(snapshot));
+        } finally {
+            if(!future.isDone()) future.cancel(true);
+        }
+    }
+
+    static boolean nativePlayable(TrackStore tracks, String id) throws Exception {
+        return playableSnapshot(tracks,id)!=null;
+    }
+
+    private static Object playableSnapshot(TrackStore tracks,String id) throws Exception {
+        var future=tracks.patch_readTrackState(id);
+        try {
+            Object snapshot=future.get(2,TimeUnit.SECONDS);
+            if(snapshot==null || !hasRecord(snapshot)
+                    || HistoryOutcome.classify(nativeName(tracks,snapshot),transfer(snapshot),
+                        tracks.patch_isDownloadComplete(snapshot))!=State.COMPLETED) return null;
+            return snapshot;
+        } finally {
+            if(!future.isDone()) future.cancel(true);
+        }
+    }
+
+    static String downloadLabel(TrackStore tracks,String id,int position) throws Exception {
+        Object snapshot=playableSnapshot(tracks,id);
+        if(snapshot==null) return null;
+        // The native OfflineVideoModel uses hsm.a() -> Optional<aoqt> for the local title.
+        try {
+            Object optional=Class.forName("hsm").getMethod("a").invoke(snapshot);
+            Class<?> optionalType=Class.forName("j$.util.Optional");
+            if(Boolean.TRUE.equals(optionalType.getMethod("isPresent").invoke(optional))) {
+                Object metadata=optionalType.getMethod("get").invoke(optional);
+                Class<?> model=Class.forName("aoqt");
+                if(model.isInstance(metadata)) {
+                    if(!id.equals(model.getMethod("getVideoId").invoke(metadata))) return null;
+                    String title=(String)model.getMethod("getTitle").invoke(metadata);
+                    String artist=(String)model.getMethod("getArtistNames").invoke(metadata);
+                    return HistoryCollection.label(title,artist,position);
+                }
+            }
+        } catch(ReflectiveOperationException unavailable) {
+            // Optional presentation data must not block access to a playable download.
+        }
+        return HistoryCollection.label(null,null,position);
+    }
+
     private Object read() throws Exception {
         if(!valid()) throw new SecurityException();
         var future=tracks.patch_readTrackState(id);
@@ -117,7 +172,11 @@ final class HistoryTransfer {
                 String index=update==State.COMPLETED ? singlesIndex() : "UNVERIFIED";
                 if(!valid()) return;
                 String reason=update==State.COMPLETED?name:failureReason(snapshot,name);
-                queue.finishTrial(account,id,HistoryQueue.State.valueOf(update.name()),reason,index);
+                if(queue.finishTrial(account,id,HistoryQueue.State.valueOf(update.name()),reason,index)
+                        && update==State.COMPLETED && valid()) {
+                    try { HistorySync.rememberDownload(account,id); }
+                    catch(java.io.IOException failure) { HistoryLog.event("COLLECTION index_write_failed"); }
+                }
                 String code=HistoryLog.code(reason.substring(reason.lastIndexOf(' ')+1));
                 HistoryLog.event(update+evidence+" singles_index="+index+" PPSDST_UI=unverified"
                         +(update==State.COMPLETED?" offline_playback=untested":" code="+code+" message="

@@ -49,3 +49,31 @@ p=sd/'SmartDownloadsPatch.smali'
 s=body(p.read_text(),'.method public static canRemoveTracks()Z','    .registers 1\n    const/4 v0, 0x0\n    return v0')
 s=body(s,'.method public static removeTrack(Ljava/lang/String;)V','    .registers 1\n    return-void')
 Path('extedit/'+p.name).write_text(s)
+
+# Only observe the original command and already-existing rewrite markers.
+p=sd.parent/'DownloadsPatch.smali'
+s=p.read_text()
+methods={
+ ' replaceDownloadCommand(Lcom/google/protobuf/MessageLite;Ljava/util/Map;)':
+  'invoke-static {p0,p1}, Lapp/morphe/extension/music/patches/HistoryManual;->original(Ljava/lang/Object;Ljava/util/Map;)V',
+ ' replaceOfflineUpsell(Lcom/google/protobuf/MessageLite;Ljava/lang/Object;)':
+  'invoke-static {p0,p1}, Lapp/morphe/extension/music/patches/HistoryManual;->upsell(Ljava/lang/Object;Ljava/lang/Object;)V',
+}
+for signature,invoke in methods.items():
+    start=s.index(signature)
+    i=s.index('\n',s.index('.registers',start))
+    # Keep the existing try regions and registers intact.
+    # invoke-range handles methods whose parameter registers exceed v15.
+    if '{p0,p1}' in invoke:
+        invoke=invoke.replace('invoke-static {p0,p1}', 'invoke-static/range {p0 .. p1}')
+    else:
+        invoke=invoke.replace('invoke-static {p0}', 'invoke-static/range {p0 .. p0}')
+    s=s[:i]+'\n    '+invoke+'\n'+s[i:]
+i=s.index('    invoke-static {p0}, Lapp/morphe/extension/music/patches/DownloadsPatch;->saveVideoCommand',
+          s.index('.method private static videoDownload('))
+s=s[:i]+'    invoke-static {p0}, Lapp/morphe/extension/music/patches/HistoryManual;->generated(Ljava/lang/String;)V\n'+s[i:]
+i=s.index('    move-result-object p0',s.index('->replaceOfflineUpsell(Lcom/google/protobuf/MessageLite;Ljava/lang/Object;)[B',
+          s.index('.method public static replaceOfflineUpsell(')))
+i=s.index('\n',i)
+s=s[:i]+'\n    invoke-static {p0}, Lapp/morphe/extension/music/patches/HistoryManual;->replaced(Ljava/lang/Object;)V'+s[i:]
+Path('extedit/'+p.name).write_text(s)

@@ -1,5 +1,7 @@
 package app.morphe.extension.music.patches;
 
+import app.morphe.extension.music.patches.smartdownloads.PrivateTrackJobPolicy;
+
 import org.junit.Test;
 import static org.junit.Assert.*;
 import java.io.ByteArrayOutputStream;
@@ -401,32 +403,108 @@ public class HistoryCountsTest {
         assertEquals("hidden",HistoryLog.mask("session@example.invalid"));
         assertEquals("UNKNOWN",HistoryLog.code("ERROR_POLICY cookie=secret"));
     }
-    @Test public void nativeRefreshGuardAndNoFalseDispatch() throws Exception {
-        var refresh=new HistoryRefresh();
+    @Test public void nativeResponseDoesNotDispatchLocalRecommendation() throws Exception {
         var plan=new HistoryQueue("active",java.util.List.of("id"));
-        var requests=new java.util.concurrent.atomic.AtomicInteger();
-        assertFalse(refresh.once(plan,false,true,requests::incrementAndGet));
-        assertFalse(refresh.once(plan,true,false,requests::incrementAndGet));
-        assertFalse(refresh.once(new HistoryQueue("active",java.util.List.of()),true,true,requests::incrementAndGet));
-        assertTrue(refresh.once(plan,true,true,requests::incrementAndGet));
-        assertFalse(refresh.once(plan,true,true,requests::incrementAndGet));
-        assertEquals(1,requests.get());
-        assertEquals(HistoryQueue.State.QUEUED,plan.state("id"));
-        HistoryNative.registerVerified(plan,new NativeResponse());
-        assertFalse(new HistoryRefresh().once(plan,true,true,requests::incrementAndGet));
-        assertEquals(0,plan.count(HistoryQueue.State.DISPATCHED));
-        assertEquals(0,plan.count(HistoryQueue.State.REJECTED));
-        HistoryNative.clear();
+        assertEquals("WAIT no_verified_native_response",plan.waitReason());
+        try {
+            HistoryNative.registerVerified(plan,new NativeResponse());
+            assertEquals(HistoryQueue.State.QUEUED,plan.state("id"));
+            assertEquals(0,plan.count(HistoryQueue.State.DISPATCHED));
+            assertEquals(0,plan.count(HistoryQueue.State.REJECTED));
+        } finally {
+            HistoryNative.clear();
+        }
     }
-    @Test public void noRetryAfterUncertainSchedule() throws Exception {
-        var refresh=new HistoryRefresh();
-        var plan=new HistoryQueue("active",java.util.List.of("id"));
-        assertThrows(java.io.IOException.class,()->refresh.once(plan,true,true,()->{throw new java.io.IOException();}));
-        assertFalse(refresh.once(plan,true,true,()->fail()));
-        var empty=java.util.List.of();
-        assertTrue(HistoryRefresh.emptyIndex(empty,empty,empty));
-        assertFalse(HistoryRefresh.emptyIndex(empty,null,empty));
-        assertFalse(HistoryRefresh.emptyIndex(empty,empty,java.util.List.of("existing")));
-        assertFalse(HistoryRefresh.emptyIndex(empty,empty));
+    @Test public void smartDownloadCollectionIsAccountScopedAndDeduplicated() throws Exception {
+        var directory = java.nio.file.Files.createTempDirectory("sd2-index");
+        String first = "a".repeat(64);
+        String second = "b".repeat(64);
+        try {
+            assertTrue(HistoryCollection.read(directory.toFile(), first).isEmpty());
+            HistoryCollection.add(directory.toFile(), first, "abcdefghijk");
+            HistoryCollection.add(directory.toFile(), first, "abcdefghijk");
+            HistoryCollection.add(directory.toFile(), first, "../invalid");
+            HistoryCollection.add(directory.toFile(), first, "12345678901");
+            assertEquals(java.util.List.of("abcdefghijk", "12345678901"),
+                    HistoryCollection.read(directory.toFile(), first));
+            assertTrue(HistoryCollection.read(directory.toFile(), second).isEmpty());
+        } finally {
+            java.nio.file.Files.deleteIfExists(directory.resolve("morphe-sd2-downloads-" + first));
+            java.nio.file.Files.delete(directory);
+        }
+    }
+    @Test public void downloadLabelsUseLocalMetadataOrReadableFallback() {
+        assertEquals("Track · Artist",HistoryCollection.label(" Track "," Artist ",1));
+        assertEquals("Track",HistoryCollection.label("Track",null,1));
+        assertEquals("Bài tải xuống 2",HistoryCollection.label("  ",null,2));
+    }
+    @Test public void collectionPlayAndShufflePreserveExactlyTheVisibleTracks() {
+        var rows=java.util.List.of("a","b","a","c");
+        var ordered=HistoryCollection.playbackOrder(rows,false,new java.util.Random(1));
+        var shuffled=HistoryCollection.playbackOrder(rows,true,new java.util.Random(1));
+        assertEquals(java.util.List.of("a","b","c"),ordered);
+        assertEquals(3,shuffled.size());
+        assertEquals(new java.util.HashSet<>(ordered),new java.util.HashSet<>(shuffled));
+        assertEquals(java.util.List.of("a","b","a","c"),rows);
+    }
+
+    @Test public void removingAnIndexEntryLeavesOtherAccountsAndFilesAlone() throws Exception {
+        var folder=java.nio.file.Files.createTempDirectory("sd2-remove");
+        var audio=folder.resolve("downloaded.audio");
+        String first="a".repeat(64), second="b".repeat(64), id="abcdefghijk";
+        try {
+            java.nio.file.Files.writeString(audio,"fixture");
+            HistoryCollection.add(folder.toFile(),first,id);
+            HistoryCollection.add(folder.toFile(),second,id);
+            HistoryCollection.remove(folder.toFile(),first,id);
+            assertTrue(HistoryCollection.read(folder.toFile(),first).isEmpty());
+            assertEquals(java.util.List.of(id),HistoryCollection.read(folder.toFile(),second));
+            assertEquals("fixture",java.nio.file.Files.readString(audio));
+        } finally {
+            java.nio.file.Files.deleteIfExists(audio);
+            java.nio.file.Files.deleteIfExists(folder.resolve("morphe-sd2-downloads-"+first));
+            java.nio.file.Files.deleteIfExists(folder.resolve("morphe-sd2-downloads-"+second));
+            java.nio.file.Files.delete(folder);
+        }
+    }
+    @Test public void scheduledAudioWaitsForColdAccountAndStopsWhenAccountChanges() {
+        var run=PrivateTrackJobPolicy.Decision.RUN;
+        var wait=PrivateTrackJobPolicy.Decision.WAIT;
+        var stop=PrivateTrackJobPolicy.Decision.STOP;
+        assertEquals(wait,PrivateTrackJobPolicy.check(0,"a",null,-1));
+        assertEquals(wait,PrivateTrackJobPolicy.check(0,"a","a",-1));
+        assertEquals(run,PrivateTrackJobPolicy.check(0,"a","a",1));
+        assertEquals(stop,PrivateTrackJobPolicy.check(0,"a","b",1));
+        assertEquals(stop,PrivateTrackJobPolicy.check(0,"a","a",0));
+        assertEquals(stop,PrivateTrackJobPolicy.check(43200000,"a",null,-1));
+    }
+
+    @Test public void durableAudioJobRejectsCredentialedOrParameterizedSources() {
+        assertEquals("https://example.com/audio.ogg",
+                PrivateTrackJobPolicy.source("https://example.com/audio.ogg").toString());
+        for(String value:java.util.List.of("http://example.com/audio.ogg","https://me@example.com/audio.ogg",
+                "https://example.com/audio.ogg?key=example","https://example.com/audio.ogg#section")) {
+            assertThrows(IllegalArgumentException.class,
+                    ()->PrivateTrackJobPolicy.source(value));
+        }
+    }
+    @Test public void manualProbeDistinguishesOriginalAddFromUpsellAndRemove() throws Exception {
+        byte[] id=field(1,"abcdefghijk".getBytes(StandardCharsets.UTF_8));
+        var payload=new ByteArrayOutputStream();
+        payload.write(id);
+        payload.write(new byte[]{16,1});
+        payload.write(field(4,field(60572968,new byte[]{8,1})));
+        var add=HistoryManualCommand.classify(field(73080600,payload.toByteArray()));
+        assertEquals("ADD",add.kind);
+        assertEquals("abcdefghijk",add.id);
+        assertEquals("TRUE",add.offlineable);
+        payload.reset();
+        payload.write(id);
+        payload.write(new byte[]{16,2});
+        assertNull(HistoryManualCommand.classify(field(73080600,payload.toByteArray())));
+        var upsell=HistoryManualCommand.classify(field(133724106,id));
+        assertEquals("UPSELL",upsell.kind);
+        assertEquals("ABSENT",upsell.offlineable);
+        assertNull(HistoryManualCommand.classify(new byte[]{127}));
     }
 }

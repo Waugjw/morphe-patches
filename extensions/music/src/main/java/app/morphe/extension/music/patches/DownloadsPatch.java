@@ -337,10 +337,12 @@ public final class DownloadsPatch extends BaseInAppDownloadsPatch {
      */
     @Nullable
     public static byte[] replaceOfflineUpsell(@Nullable MessageLite command, @Nullable Object response) {
+        HistoryManual.upsell(command, response);
         if (Settings.EXTERNAL_DOWNLOADER_MENU.get()) {
             return null;
         }
         byte[] replacement = BaseInAppDownloadsPatch.replaceOfflineUpsell(command, response);
+        HistoryManual.replaced(replacement);
         if (replacement != null) {
             logDownloadSource("offline_response_replaced");
         }
@@ -370,6 +372,7 @@ public final class DownloadsPatch extends BaseInAppDownloadsPatch {
             @Nullable MessageLite command,
             @Nullable Map<Object, Object> map
     ) {
+        HistoryManual.original(command, map);
         try {
             if (!isFlyoutMenuOverridden() || command == null) {
                 return null;
@@ -543,6 +546,7 @@ public final class DownloadsPatch extends BaseInAppDownloadsPatch {
         if (isInAppDownloadMode()) {
             InAppDownloadState.onDownloadTapped(videoId);
             logDownloadSource("morphe_generated_endpoint");
+            HistoryManual.generated(videoId);
             return saveVideoCommand(videoId);
         }
         return null;

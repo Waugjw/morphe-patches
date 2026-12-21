@@ -13,6 +13,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.mutableClassDefByOrNull
 import app.morphe.patcher.patch.packageMetadata
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.patch.resourceXml
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
@@ -50,6 +51,13 @@ private val smartDownloadsResourcePatch = patch {
     dependsOn(settingsPatch)
 
     execute {
+        resourceXml("AndroidManifest.xml").use { manifest ->
+            manifest.elements("application").first().appendChild("service") {
+                setAttribute("android:name", "app.morphe.extension.music.patches.smartdownloads.PrivateTrackJob")
+                setAttribute("android:permission", "android.permission.BIND_JOB_SERVICE")
+                setAttribute("android:exported", "true")
+            }
+        }
         PreferenceScreen.PLAYER.addPreferences(
             PreferenceScreenPreference(
                 key = "morphe_music_smart_downloads_screen",
@@ -116,28 +124,10 @@ val smartDownloadsPatch = patch(
                 invoke-static { p5 }, Lapp/morphe/extension/music/patches/HistoryCheck;->accounts(Ljava/lang/Object;)V
                 invoke-static { p2, p3 }, Lapp/morphe/extension/music/patches/HistorySync;->start(Landroid/content/SharedPreferences;Landroid/content/Context;)V
             """)
+            requireNotNull(mutableClassDefByOrNull("Lhlk;")).methods.single {
+                it.name == "e" && it.parameterTypes.toString() == "[Ljava/lang/String;, Laozy;, Lxjm;, Laovj;]"
+            }.addInstruction(0, "invoke-static { p1, p2 }, Lapp/morphe/extension/music/patches/HistoryManual;->nativeSave(Ljava/lang/String;Ljava/lang/Object;)V")
             val controller = requireNotNull(mutableClassDefByOrNull("Lhmt;"))
-            val refresh = "Lapp/morphe/extension/music/patches/HistoryRefresh;"
-            val scheduler = requireNotNull(mutableClassDefByOrNull("Lhmw;")).methods.single {
-                it.name == "<init>" && it.parameterTypes.toString() == "[Lmco;, Ltmi;, Laaya;, Laach;, Lhci;, Lhsc;, Lwak;, Lwak;, Lavzw;]"
-            }
-            val body = requireNotNull(scheduler.implementation)
-            check(body.registerCount == 10 && body.instructions.last().opcode == com.android.tools.smali.dexlib2.Opcode.RETURN_VOID)
-            scheduler.addInstruction(body.instructions.count() - 1, "invoke-static { p0 }, $refresh->bind(Ljava/lang/Object;)V")
-            val runNative = controller.methods.single {
-                it.name == "d" && it.parameterTypes.toString() == "[Z, Ljava/lang/String;, Laayh;]"
-            }
-            val ops = requireNotNull(runNative.implementation).instructions.toList()
-            val result = ops.indices.single {
-                (ops[it] as? ReferenceInstruction)?.reference.toString() == "Laajx;->c(Ljava/lang/String;Laayh;)I"
-            } + 1
-            check(ops[result].opcode == com.android.tools.smali.dexlib2.Opcode.MOVE_RESULT)
-            check((ops[result] as com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction).registerA == 1)
-            runNative.addInstruction(result + 1, "invoke-static { v1 }, $refresh->serviceResult(I)V")
-            runNative.addInstruction(0, "invoke-static {}, $refresh->controller()V")
-            requireNotNull(mutableClassDefByOrNull("Lhqo;")).methods.single {
-                it.name == "b" && it.parameterTypes.toString() == "[Laacg;, Laoxf;]"
-            }.addInstruction(0, "invoke-static {}, $refresh->entity()V")
             val native = "Lapp/morphe/extension/music/patches/HistoryNative;"
             val register = "$native->register(Ljava/lang/Object;Ljava/lang/Object;)V"
             requireNotNull(mutableClassDefByOrNull("Lhqo;")).methods.single {

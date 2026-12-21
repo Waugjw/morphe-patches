@@ -11,7 +11,7 @@ final class HistoryLog {
     private static int serial;
     private static boolean active;
     static synchronized void enable(boolean on) {
-        if(on) { seen.clear(); serial++; active=true; event("ARMED one_track native_refresh_once"); }
+        if(on) { seen.clear(); serial++; active=true; event("ARMED one_track observer_only"); }
         else { event("OFF"); active=false; seen.clear(); }
     }
     static String mask(String id) {
