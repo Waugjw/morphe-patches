@@ -70,13 +70,17 @@ public final class QueueOrigin {
         return root.stringField(RENDERER_VIDEO_ID).isEmpty() ? root.messagePath(WRAPPER_RENDERER, WRAPPED_RENDERER) : root;
     }
 
+    static String videoId(byte[] payload) {
+        return renderer(payload).stringField(RENDERER_VIDEO_ID);
+    }
+
     @Nullable
     static Entry entry(byte[] payload) {
         return PlaylistTagsProto.entry(renderer(payload).messageField(RENDERER_NAVIGATION).serializedBytes());
     }
 
     @Nullable
-    private static Source source(@Nullable byte[] payload) {
+    static Source source(@Nullable byte[] payload) {
         if (payload == null) return null;
         try {
             var marker = new ProtoMessage(payload).messageField(ORIGIN);
@@ -85,11 +89,12 @@ public final class QueueOrigin {
             if (original.length == 0 || original.length > MAX_PAYLOAD_BYTES) return null;
             Entry entry = entry(original);
             String target = marker.stringField(ORIGIN_TARGET);
-            if (entry == null || !ReplacementMappings.isVideoId(target) || entry.video().equals(target)) return null;
+            if (entry == null || !entry.video().equals(videoId(original))
+                    || !ReplacementMappings.isVideoId(target) || entry.video().equals(target)) return null;
 
             boolean video = ORIGIN_VIDEO_VALUE.equals(marker.stringField(ORIGIN_VIDEO));
-            String current = renderer(payload).stringField(RENDERER_VIDEO_ID);
-            if (!current.equals(target) && !(video && current.equals(entry.video()))) return null;
+            String current = videoId(payload);
+            if (!current.equals(video ? entry.video() : target)) return null;
             return new Source(original, entry, target, video);
         } catch (IllegalArgumentException ex) {
             Logger.printException(() -> "Invalid queue origin", ex);
@@ -105,6 +110,19 @@ public final class QueueOrigin {
         marker = append(marker, ORIGIN_TARGET, utf8(target));
         if (video) marker = append(marker, ORIGIN_VIDEO, utf8(ORIGIN_VIDEO_VALUE));
         return append(without(payload, ORIGIN), ORIGIN, marker);
+    }
+
+    /**
+     * Keep the outer queue envelope. The alternate renderer belongs to the old track.
+     * Only the replacement's own navigation and menu may be active.
+     */
+    static byte[] replaceRenderer(byte[] original, Selection selection) {
+        boolean wrapped = new ProtoMessage(original).stringField(RENDERER_VIDEO_ID).isEmpty();
+        byte[] replaced = wrapped
+                ? append(without(original, WRAPPER_RENDERER, WRAPPER_FIELD_2, ORIGIN), WRAPPER_RENDERER,
+                        append(new byte[0], WRAPPED_RENDERER, selection.renderer()))
+                : selection.renderer();
+        return mark(replaced, original, selection.target(), false);
     }
 
     @Nullable
@@ -156,7 +174,10 @@ public final class QueueOrigin {
             if (original.length > MAX_PAYLOAD_BYTES) return payload;
 
             Entry entry = saved == null ? entry(original) : saved.entry;
-            if (entry == null) return payload;
+            if (entry == null || !entry.video().equals(videoId(original))) {
+                return payload;
+            }
+            if (saved == null && ManualSongReplacementPatch.directTarget(entry)) return payload;
             Selection selection = ManualSongReplacementPatch.enabled()
                     ? ReplacementMappings.selection(entry.video())
                     : null;
@@ -165,22 +186,18 @@ public final class QueueOrigin {
                 // Restore the source of a replacement that was removed.
                 return saved == null ? payload : parser.patch_parseQueuePayload(original);
             }
+            ManualSongReplacementPatch.preparedReplacement(entry);
             if (saved != null && saved.target.equals(selection.target())) return payload;
             if (saved != null && saved.video) {
                 return parser.patch_parseQueuePayload(
                         mark(PlaylistTagsPatch.serialize(payload), original, selection.target(), true));
             }
             // An item the replacement just enqueued gets its source from the replacement itself.
-            if (ManualSongReplacement.isRequestedTarget(renderer(original).stringField(RENDERER_VIDEO_ID))) {
+            if (ManualSongReplacement.isRequestedTarget(entry.video())) {
                 return payload;
             }
 
-            boolean wrapped = new ProtoMessage(original).stringField(RENDERER_VIDEO_ID).isEmpty();
-            byte[] replaced = wrapped
-                    ? append(without(original, WRAPPER_RENDERER, WRAPPER_FIELD_2, ORIGIN), WRAPPER_RENDERER,
-                            append(new byte[0], WRAPPED_RENDERER, selection.renderer()))
-                    : selection.renderer();
-            return parser.patch_parseQueuePayload(mark(replaced, original, selection.target(), false));
+            return parser.patch_parseQueuePayload(replaceRenderer(original, selection));
         } catch (Exception ex) {
             Logger.printException(() -> "prepare failure", ex);
             return payload;

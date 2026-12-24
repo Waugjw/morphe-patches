@@ -255,6 +255,9 @@ public final class EnableAudioVideoSwitchPatch {
             syncManualMode(access, row, manual);
             return;
         }
+        // The native offline player owns media selection and progress reporting for this row.
+        if (row != null && ManualSongReplacementPatch.enabled()
+                && ManualSongReplacement.replacedEntry(access, row) != null) return;
         if (keepVideo && !busy) continueVideo(id);
         if (isBackgroundSearchEnabled()) searchInBackground(id);
     }
@@ -263,7 +266,11 @@ public final class EnableAudioVideoSwitchPatch {
     private static ManualSongReplacement.Pair currentManualPair() {
         QueueAccess access = capturedQueue();
         Object row = access == null ? null : queueItem(access, access.patch_atvCurrentIndex());
-        return row == null ? null : ManualSongReplacement.manualPair(access, row);
+        if (row == null || !access.patch_atvLocal()) return null;
+        String id = VideoInformation.getVideoId();
+        if (!id.equals(access.patch_atvVideoId(row))) return null;
+        var pair = ManualSongReplacement.manualPair(access, row);
+        return pair != null && pair.includes(id) ? pair : null;
     }
 
     /**
@@ -275,10 +282,28 @@ public final class EnableAudioVideoSwitchPatch {
             if (capturedQueue() != access || queueItem(access, access.patch_atvCurrentIndex()) != row
                     || !id.equals(currentQueueVideoId(access))) return;
             AudioVideoModeAccess mode = lastMode.get();
-            if (mode == null) return;
+            if (mode == null || crossfadeBlocksSwitch() || !pair.equals(ManualSongReplacement.manualPair(access, row))) return;
             if (id.equals(pair.audio()) && !mode.patch_isAudioMode()) mode.patch_setAudioMode();
             else if (id.equals(pair.video()) && mode.patch_isAudioMode()) mode.patch_restoreVideoMode();
         });
+    }
+
+    /** Injection point at the end of the native mode dispatcher's constructor. */
+    public static void captureMode(Object dispatcher) {
+        if (dispatcher instanceof AudioVideoModeAccess mode) lastMode = new WeakReference<>(mode);
+    }
+
+    private static boolean unavailableManualVideo() {
+        QueueAccess access = capturedQueue();
+        Object row = access == null ? null : queueItem(access, access.patch_atvCurrentIndex());
+        return row != null && ManualSongReplacement.unavailableVideo(access, row, VideoInformation.getVideoId());
+    }
+
+    private static boolean consumeUnavailableVideo() {
+        if (!unavailableManualVideo()) return false;
+        int message = ResourceUtils.getStringIdentifier("av_switch_video_unavailable");
+        if (message != 0) Utils.showToastShort(Utils.getContext().getString(message));
+        return true;
     }
 
     public static void capture(QueueAccess access) {
@@ -297,6 +322,7 @@ public final class EnableAudioVideoSwitchPatch {
             AudioVideoModeAccess mode = (AudioVideoModeAccess) dispatcher;
             lastMode = new WeakReference<>(mode);
 
+            if (consumeUnavailableVideo()) return true;
             // A replaced music video switches between the video and its song replacement.
             if (currentManualPair() != null) return switchVersion(mode, false);
 
@@ -327,7 +353,7 @@ public final class EnableAudioVideoSwitchPatch {
     public static boolean onSwitchUnavailable(Object dispatcher) {
         try {
             if (!Settings.ENABLE_AUDIO_VIDEO_SWITCH.get()) return false;
-            return switchVersion((AudioVideoModeAccess) dispatcher, true);
+            return consumeUnavailableVideo() || switchVersion((AudioVideoModeAccess) dispatcher, true);
         } catch (Exception ex) {
             Logger.printException(() -> "onSwitchUnavailable failure", ex);
             return false;
@@ -365,6 +391,8 @@ public final class EnableAudioVideoSwitchPatch {
                         && (occurrence == null || queue.get() == access
                             && queueItem(access, access.patch_atvCurrentIndex()) == occurrence);
                 var manual = occurrence == null ? null : ManualSongReplacement.manualPair(access, occurrence);
+                if (pair != null && !pair.equals(manual)) return;
+                if (manual != null && !manual.includes(id)) return;
                 if (manual != null) {
                     if (!crossfadeBlocksSwitch()) {
                         applyVersion(access, id, toVideo ? manual.video() : manual.audio(), toVideo, modeRef, current);
@@ -829,6 +857,9 @@ public final class EnableAudioVideoSwitchPatch {
         synchronized (queueChanged) {
             queueChanged.notifyAll();
         }
+        if (Settings.ENABLE_AUDIO_VIDEO_SWITCH.get() && ManualSongReplacementPatch.enabled()) {
+            Utils.runOnMainThread(FoundVideoDot::update);
+        }
     }
 
     static boolean requestsVideo(String id, boolean nativeAudioMode) {
@@ -890,8 +921,9 @@ public final class EnableAudioVideoSwitchPatch {
     /**
      * Switches the current item of a manual song replacement, where the target can already be in the queue.
      */
-    static boolean switchManualInQueue(Context context, QueueAccess access, String currentId, String targetId) {
-        return switchInQueue(context, access, currentId, targetId, () -> true, () -> {}, true);
+    static boolean switchManualInQueue(Context context, QueueAccess access, String currentId, String targetId,
+                                       Condition current) {
+        return switchInQueue(context, access, currentId, targetId, current, () -> {}, true);
     }
 
     /**
@@ -946,6 +978,17 @@ public final class EnableAudioVideoSwitchPatch {
                 if (!current.ok() || capturedQueue() != access || access.patch_atvCurrentIndex() != index
                         || inserted == null || !targetId.equals(access.patch_atvVideoId(inserted))
                         || !onlyInserted(before[0], access.patch_atvItems(), index, inserted)) return;
+                if (allowDuplicate) {
+                    // Persist the mode before a next-track event can snapshot the new current row.
+                    Object source = before[0][index];
+                    var manual = ManualSongReplacement.manualPair(access, source);
+                    ManualSongReplacement.transfer(access, source, inserted, manual,
+                            manual != null && targetId.equals(manual.video()));
+                    if (!current.ok() || capturedQueue() != access || !access.patch_atvLocal()
+                            || access.patch_atvCurrentIndex() != index
+                            || !targetId.equals(access.patch_atvVideoId(inserted))
+                            || !onlyInserted(before[0], access.patch_atvItems(), index, inserted)) return;
+                }
                 prepare.run();
                 target[0] = inserted;
                 dispatchMediaKeyEvent(context);
@@ -961,12 +1004,7 @@ public final class EnableAudioVideoSwitchPatch {
                     expected[index] = target[0];
                     ManualSongReplacement.removing(expected);
                 }
-                var manual = allowDuplicate ? ManualSongReplacement.manualPair(access, before[0][index]) : null;
                 access.patch_atvRemove(before[0][index]);
-                if (allowDuplicate) {
-                    ManualSongReplacement.transfer(access, before[0][index], target[0],
-                            manual, manual != null && targetId.equals(manual.video()));
-                }
                 removed[0] = true;
             });
             boolean confirmed = removed[0] && await(() -> capturedQueue() == access
@@ -1192,7 +1230,14 @@ public final class EnableAudioVideoSwitchPatch {
                 AudioVideoModeAccess mode = lastMode.get();
                 if (mode != null && mode.patch_isAudioMode() && hasSelectedVideo()) mode.patch_restoreVideoMode();
             });
-            if (isBackgroundSearchEnabled()) FoundVideoDot.add(switchView);
+            FoundVideoDot.add(switchView);
+            switchView.post(() -> {
+                FoundVideoDot.update();
+                QueueAccess access = capturedQueue();
+                Object row = access == null ? null : queueItem(access, access.patch_atvCurrentIndex());
+                var pair = row == null ? null : ManualSongReplacement.manualPair(access, row);
+                if (pair != null) syncManualMode(access, row, pair);
+            });
         } catch (Exception ex) {
             Logger.printException(() -> "onSwitchViewInflated failure", ex);
         }
@@ -1213,6 +1258,7 @@ public final class EnableAudioVideoSwitchPatch {
 
         /** Main thread only. */
         private static boolean visible;
+        private static final Map<View, Float> dimmed = new WeakHashMap<>();
 
         private final View view;
 
@@ -1226,14 +1272,24 @@ public final class EnableAudioVideoSwitchPatch {
             for (int id : new int[]{VIDEO_ICON_ID, VIDEO_TEXT_ID}) {
                 View view = switchView.findViewById(id);
                 if (view == null) continue;
-                view.getOverlay().add(new FoundVideoDot(view));
+                if (isBackgroundSearchEnabled()) view.getOverlay().add(new FoundVideoDot(view));
                 views.add(view);
             }
         }
 
         static void update() {
             SearchedTrack searched = searchedTracks.get(VideoInformation.getVideoId());
-            boolean show = isBackgroundSearchEnabled() && searched != null && searched.hasMusicVideo;
+            boolean unavailable = Settings.ENABLE_AUDIO_VIDEO_SWITCH.get() && unavailableManualVideo();
+            for (View view : views) {
+                if (unavailable) {
+                    dimmed.putIfAbsent(view, view.getAlpha());
+                    view.setAlpha(0.38f);
+                } else {
+                    Float alpha = dimmed.remove(view);
+                    if (alpha != null) view.setAlpha(alpha);
+                }
+            }
+            boolean show = !unavailable && isBackgroundSearchEnabled() && searched != null && searched.hasMusicVideo;
             if (visible == show) return;
             visible = show;
             for (View view : views) {

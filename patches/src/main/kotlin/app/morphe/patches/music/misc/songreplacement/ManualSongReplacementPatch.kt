@@ -35,6 +35,7 @@ import app.morphe.patches.music.misc.playservice.versionCheckPatch
 import app.morphe.patches.music.misc.proto.elementProtoParserHookPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
+import app.morphe.patches.music.video.mode.AudioVideoToggleFingerprint
 import app.morphe.patches.shared.misc.fix.proto.GET_GENERATED_REGISTRY
 import app.morphe.patches.shared.misc.fix.proto.fixProtoLibraryPatch
 import app.morphe.patches.shared.misc.fix.proto.parseByteArrayWithRegistryMethodRef
@@ -149,6 +150,16 @@ val manualSongReplacementPatch = patch(
         hookPlaylistMenus()
         hookPlaylistShelf()
         hookQueue()
+
+        // A restored session can select a mode before the first tap of the switch.
+        AudioVideoToggleFingerprint.classDef.methods.filter { it.name == "<init>" }.forEach { constructor ->
+            constructor.findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
+                constructor.addInstructions(
+                    index,
+                    "invoke-static/range { p0 .. p0 }, $EXTENSION/EnableAudioVideoSwitchPatch;->captureMode(Ljava/lang/Object;)V"
+                )
+            }
+        }
 
         // The replace item has no command, so the app only closes the menu when it is clicked.
         hookMenuItemClick("$PATCH_CLASS->menuClick(Ljava/lang/Object;)V")

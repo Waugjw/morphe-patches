@@ -58,6 +58,8 @@ public final class ManualSongReplacementPatch {
         final String playlist;
         final String tappedOccurrence;
         final String tappedVideo;
+        @Nullable
+        String directTarget;
         /**
          * If the tapped track is replaced and still plays its source.
          */
@@ -114,6 +116,35 @@ public final class ManualSongReplacementPatch {
     static synchronized void begin(String playlist, String occurrence, String video) {
         listenForToggle();
         session = enabled() && PlaylistTagsProto.isPlaylistId(playlist) ? new Session(playlist, occurrence, video) : null;
+    }
+
+    static synchronized void beginDirectTap(String playlist, String occurrence, String source, String target) {
+        listenForToggle();
+        var selected = new Session(playlist, occurrence, source);
+        // The first descriptor already names the target. Do not issue a second transport command.
+        selected.switchTapped = false;
+        selected.directTarget = target;
+        session = selected;
+    }
+
+    static boolean directTarget(Entry entry) {
+        var selected = session;
+        return selected != null && entry.video().equals(selected.directTarget)
+                && selected.playlist.equals(entry.playlist()) && selected.tappedOccurrence.equals(entry.occurrence())
+                && entry.video().equals(ReplacementMappings.target(selected.tappedVideo));
+    }
+
+    /**
+     * A restored queue may have no tap session. Let mapping changes reach its marked rows,
+     * even when the last mapping is deleted before the first queue scan.
+     */
+    static synchronized void preparedReplacement(Entry entry) {
+        if (session == null) {
+            listenForToggle();
+            // No playlist was tapped. Only revisit rows with a known origin.
+            session = new Session("", "", "");
+        }
+        if (session.playlist.isEmpty() || session.playlist.equals(entry.playlist())) session.applied = true;
     }
 
     /**
@@ -229,9 +260,11 @@ public final class ManualSongReplacementPatch {
             Object row = rows[i];
             if (ManualSongReplacement.explicitVideo(queue, row)) continue;
             Entry previous = ManualSongReplacement.replacedEntry(queue, row);
+            if (previous == null && (selected.playlist.isEmpty() || !enabled())) continue;
             byte[] payload = previous == null ? QueueOrigin.payload(row) : null;
             Entry entry = previous != null ? previous : payload == null ? null : QueueOrigin.entry(payload);
-            if (entry == null || !selected.playlist.equals(entry.playlist()) || !enabled() && previous == null) continue;
+            if (entry == null || previous == null && directTarget(entry)) continue;
+            if (!selected.playlist.isEmpty() && !selected.playlist.equals(entry.playlist())) continue;
 
             // Saving a replacement never interrupts the playing track. Only tapping
             // a replaced track switches the track that plays.

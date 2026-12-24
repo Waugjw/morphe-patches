@@ -128,6 +128,12 @@ tasks {
             forkEvery = 1
             inputs.file(apk).withPathSensitivity(PathSensitivity.NONE)
         }
+        providers.gradleProperty("songReplacementApk").orNull?.let {
+            val apk = rootProject.file(it)
+            systemProperty("songReplacementApk", apk.absolutePath)
+            inputs.file(apk).withPathSensitivity(PathSensitivity.NONE)
+            maxHeapSize = "4g"
+        }
         crossfadeApks.orNull?.let {
             systemProperty("crossfadeApks", it)
             // Patching a full YouTube Music APK does not fit in the default test heap.

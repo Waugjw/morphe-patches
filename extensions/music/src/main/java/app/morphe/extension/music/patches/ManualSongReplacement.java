@@ -37,6 +37,9 @@ final class ManualSongReplacement {
      * A music video source and its song replacement, which the audio/video switch switches between.
      */
     record Pair(String video, String audio) {
+        boolean includes(String id) {
+            return video.equals(id) || audio.equals(id);
+        }
     }
 
     /**
@@ -111,7 +114,15 @@ final class ManualSongReplacement {
         var selection = ReplacementMappings.selection(entry.video());
         if (selection == null) return null;
         var saved = QueueOrigin.source(row);
-        int sourceType = musicVideoType(saved == null ? QueueOrigin.payload(row) : saved.original());
+        return pairForPayload(saved == null ? QueueOrigin.payload(row) : saved.original(), entry, selection);
+    }
+
+    @Nullable
+    static Pair pairForPayload(@Nullable byte[] original, Entry entry, ReplacementMappings.Selection selection) {
+        if (original == null || !entry.video().equals(QueueOrigin.videoId(original))
+                || !selection.target().equals(QueueOrigin.videoId(selection.renderer()))
+                || entry.video().equals(selection.target())) return null;
+        int sourceType = musicVideoType(original);
         return (sourceType == MUSIC_VIDEO_TYPE_OMV || sourceType == MUSIC_VIDEO_TYPE_UGC)
                 && musicVideoType(selection.renderer()) == MUSIC_VIDEO_TYPE_ATV
                 ? new Pair(entry.video(), selection.target())
@@ -123,7 +134,7 @@ final class ManualSongReplacement {
      */
     @Nullable
     static Pair manualPair(QueueAccess queue, Object row) {
-        if (!ManualSongReplacementPatch.enabled()) return null;
+        if (row == null || !ManualSongReplacementPatch.enabled()) return null;
         Choice choice = choice(queue, row);
         if (choice != null) {
             return choice.pair != null && choice.pair.audio.equals(ReplacementMappings.target(choice.entry.video()))
@@ -148,6 +159,24 @@ final class ManualSongReplacement {
 
         byte[] payload = QueueOrigin.payload(row);
         return payload == null ? null : pair(row, QueueOrigin.entry(payload));
+    }
+
+    /**
+     * The video side of a manual audio replacement belongs to this occurrence's original track.
+     * Never search for a different video when that source has no video version.
+     */
+    static boolean unavailableVideo(QueueAccess queue, Object row, String playing) {
+        if (!ManualSongReplacementPatch.enabled() || !queue.patch_atvLocal()
+                || !playing.equals(queue.patch_atvVideoId(row))) return false;
+        Entry entry = replacedEntry(queue, row);
+        if (entry == null) return false;
+        var selection = ReplacementMappings.selection(entry.video());
+        return selection != null && unavailableVideo(playing, selection, manualPair(queue, row));
+    }
+
+    static boolean unavailableVideo(String playing, ReplacementMappings.Selection selection, @Nullable Pair pair) {
+        return pair == null && playing.equals(selection.target())
+                && musicVideoType(selection.renderer()) == MUSIC_VIDEO_TYPE_ATV;
     }
 
     static boolean explicitVideo(QueueAccess queue, Object row) {
@@ -196,7 +225,11 @@ final class ManualSongReplacement {
         if (entry == null) return;
 
         useLane(queue.patch_atvPrimaryLane());
-        replaced.removeIf(choice -> choice.row.get() == null || choice.row.get() == before);
+        if (pair == null && !video && queue.patch_atvVideoId(after).equals(ReplacementMappings.target(entry.video()))) {
+            pair = pair(before, entry);
+        }
+        // Keep the old weak entry until removal succeeds. A cancelled move can leave it in the queue.
+        replaced.removeIf(choice -> choice.row.get() == null);
         replaced.add(new Choice(new WeakReference<>(after), entry, pair, video));
 
         // Save the source in the new item, so it is kept when the app restores the queue.
@@ -205,7 +238,8 @@ final class ManualSongReplacement {
             byte[] original = saved == null ? QueueOrigin.payload(before) : saved.original();
             byte[] payload = QueueOrigin.payload(after);
             String target = ReplacementMappings.target(entry.video());
-            if (original != null && payload != null && target != null) {
+            if (original != null && payload != null && target != null && ManualSongReplacementPatch.enabled()
+                    && (video ? entry.video() : target).equals(queue.patch_atvVideoId(after))) {
                 targetRow.patch_setPlaylistPayload(QueueOrigin.mark(payload, original, target, video));
             }
         }
@@ -320,7 +354,9 @@ final class ManualSongReplacement {
                 if (position > current) return replaceUpcoming(queue, lane, selected, target, stillSelected);
 
                 if (context == null || !sourceId.equals(VideoInformation.getVideoId())
-                        || !switchManualInQueue(context, queue, sourceId, target)) return false;
+                        || !switchManualInQueue(context, queue, sourceId, target, () -> stillSelected.getAsBoolean()
+                            && sameQueue(queue, lane) && queue.patch_atvCurrentIndex() == current
+                            && index(queue.patch_atvItems(), selected) == current)) return false;
                 Object[] after = queue.patch_atvItems();
                 if (!replaced(before, after, current) || !target.equals(queue.patch_atvVideoId(after[current]))) {
                     return false;
@@ -389,22 +425,19 @@ final class ManualSongReplacement {
                         || rows[position] != insertedItem || queue.patch_atvCurrentIndex() != current) return false;
                 Object[] expected = before.clone();
                 expected[position] = insertedItem;
+                // Save the origin on the native row before removal can trigger a queue snapshot.
+                // transfer also keeps the occurrence in memory for rows without a writable payload.
+                if (!target.equals(queue.patch_atvVideoId(insertedItem))) return false;
+                transfer(queue, selected, insertedItem, manualPair(queue, selected), false);
+                if (!stillSelected.getAsBoolean() || !sameQueue(queue, lane)
+                        || current != queue.patch_atvCurrentIndex() || !sameRows(rows, queue.patch_atvItems())
+                        || !target.equals(queue.patch_atvVideoId(insertedItem))) return false;
                 removing(expected);
                 queue.patch_atvRemove(selected);
                 return true;
             });
             if (!committed) return false;
 
-            Entry entry = replacedEntry(queue, selected);
-            if (entry == null) {
-                byte[] payload = QueueOrigin.payload(selected);
-                entry = payload == null ? null : QueueOrigin.entry(payload);
-            }
-            if (entry != null) {
-                useLane(lane);
-                replaced.removeIf(choice -> choice.row.get() == null || choice.row.get() == selected);
-                replaced.add(new Choice(new WeakReference<>(insertedItem), entry, pair(selected, entry), false));
-            }
             if (!await(() -> replaced(before, queue.patch_atvItems(), position, insertedItem), MOVE_WAIT_MILLISECONDS)) {
                 return false;
             }

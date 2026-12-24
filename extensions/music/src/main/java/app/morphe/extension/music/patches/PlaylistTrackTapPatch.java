@@ -48,6 +48,9 @@ public final class PlaylistTrackTapPatch {
          */
         Object patch_createSingleTrackCommand(Object watchEndpoint);
 
+        /** Copy the tapped playlist command, replacing only its watch extension. */
+        Object patch_copyPlaylistTrackCommand(byte[] watchEndpoint);
+
         /** Fresh watch endpoint, without the original playlist, occurrence, or tracking params. */
         Object patch_createReplacementTrackCommand(byte[] watchEndpoint);
 
@@ -81,6 +84,11 @@ public final class PlaylistTrackTapPatch {
     private static final int WATCH_ENDPOINT_PARAMS_FIELD = 5;
     private static final int WATCH_ENDPOINT_PLAYLIST_SET_VIDEO_ID_FIELD = 13;
 
+    private static final int WATCH_START_SECONDS = 7;
+    private static final int WATCH_PLAYER_PARAMS = 9;
+    private static final int WATCH_MUSIC_CONFIG = 136_656_028;
+    private static final int WATCH_MUSIC_SUPPORTED_CONFIG = 136_657_325;
+    private static final int ALTERNATE_COMMAND = 5;
     private static final int RENDERER_NAVIGATION = 7;
     private static final int WATCH_ENDPOINT = 48_687_757;
     /**
@@ -124,9 +132,19 @@ public final class PlaylistTrackTapPatch {
                 return command;
             }
 
-            WatchEndpointFields fields = WatchEndpointFields.parse(command.patch_serializeWatchEndpoint(watchEndpoint));
+            byte[] watch = command.patch_serializeWatchEndpoint(watchEndpoint);
+            WatchEndpointFields fields = WatchEndpointFields.parse(watch);
             if (replacement) {
                 if (isPlaylistTrackTap(fields)) {
+                    if (action == TapAction.DEFAULT && PlaylistTagsProto.isPlaylistId(fields.playlistId)) {
+                        var selection = ReplacementMappings.selection(fields.videoId);
+                        Object resolved = playlistTap(command, watch, selection);
+                        if (resolved != command) {
+                            ManualSongReplacementPatch.beginDirectTap(fields.playlistId, fields.playlistSetVideoId,
+                                    fields.videoId, selection.target());
+                            return resolved;
+                        }
+                    }
                     ManualSongReplacementPatch.begin(action == TapAction.DEFAULT ? fields.playlistId : "",
                             fields.playlistSetVideoId, fields.videoId);
                 } else if (!fields.params.isEmpty()) {
@@ -156,6 +174,34 @@ public final class PlaylistTrackTapPatch {
             Logger.printException(() -> "overrideCommand failure", ex);
             return command;
         }
+    }
+
+    /**
+     * Resolve the playlist page tap before the native playback descriptor is created.
+     * Never take the destination's playlist, occurrence or radio parameters.
+     */
+    static Object playlistTap(Command command, byte[] watch, @Nullable ReplacementMappings.Selection selection) {
+        if (selection == null) return command;
+        var fields = WatchEndpointFields.parse(watch);
+        if (!isPlaylistTrackTap(fields) || !PlaylistTagsProto.isPlaylistId(fields.playlistId)
+                || !ReplacementMappings.isVideoId(fields.videoId)
+                || !ReplacementMappings.isVideoId(selection.target()) || fields.videoId.equals(selection.target())
+                || !selection.target().equals(QueueOrigin.videoId(selection.renderer()))) return command;
+        var target = new ProtoMessage(selection.renderer()).messagePath(RENDERER_NAVIGATION, WATCH_ENDPOINT);
+        if (!selection.target().equals(target.stringField(WATCH_ENDPOINT_VIDEO_ID_FIELD))) return command;
+
+        byte[] context = PlaylistDisplay.without(watch, WATCH_ENDPOINT_VIDEO_ID_FIELD,
+                WATCH_START_SECONDS, WATCH_PLAYER_PARAMS, WATCH_MUSIC_CONFIG);
+        byte[] edited = PlaylistDisplay.append(context, WATCH_ENDPOINT_VIDEO_ID_FIELD, PlaylistDisplay.utf8(selection.target()));
+        // WatchEndpointCommandResolver can replace the entire command on a repeated tap.
+        // The cached target's alternate command may navigate to a different playlist.
+        var config = target.messagePath(WATCH_MUSIC_CONFIG, WATCH_MUSIC_SUPPORTED_CONFIG);
+        if (!config.isEmpty()) {
+            byte[] media = PlaylistDisplay.without(config.serializedBytes(), ALTERNATE_COMMAND);
+            edited = PlaylistDisplay.append(edited, WATCH_MUSIC_CONFIG,
+                    PlaylistDisplay.append(new byte[0], WATCH_MUSIC_SUPPORTED_CONFIG, media));
+        }
+        return command.patch_copyPlaylistTrackCommand(edited);
     }
 
     private static void startReplacementSession(Command command) {
